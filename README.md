@@ -8,9 +8,9 @@ Gomez, Guo, Jensen and Kung.
 A clean version of the research code, built on Polars and DuckDB, following the same best
 practices as [jkp-data](https://github.com/bkelly-lab/jkp-data), that we can update on a regular basis.
 
-**Target output.** One classification file per month-end `t`, from 2023-01-31 to today. For a
-given `t`, take every account that has traded on Polymarket up to `t`, apply the skill test on the
-data up to `t`, and write one row per account with the columns
+**Target output.** One classification file per month-end, from 2023-01-31 to today. Each file
+covers every account that has traded on Polymarket up to its date, applies the skill test to the
+data up to that date, and has one row per account with the columns
 
 | Column | Definition |
 |---|---|
@@ -18,13 +18,13 @@ data up to `t`, and write one row per account with the columns
 | `n` | number of trades |
 | `n_events` | number of distinct events traded |
 | `taker_share` | share of the account's orders that are taker orders |
-| `pnl` | profit and loss up to `t` |
+| `pnl` | profit and loss |
 | `p` | p-value of the skill test |
 | `class` | `skilled`, `lucky`, `unlucky` or `anti-skilled` |
 
-More columns can be added if necessary. We produce one file per month, each using data up to its
-date, and should be smart about avoiding needless computation, for example by not re-running the
-skill test for an account that has not traded since the last update. That optimisation can come later.
+More columns can be added if necessary. We should be smart about avoiding needless computation,
+for example by not re-running the skill test for an account that has not traded since the previous
+file. That optimisation can come later.
 
 ## To do
 
