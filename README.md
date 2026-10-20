@@ -6,84 +6,29 @@ Gomez, Guo, Jensen and Kung.
 ## Goal
 
 A clean version of the research code, built on Polars and DuckDB, following the same best
-practices as `jkp-data`, that we can update on a regular basis.
+practices as [jkp-data](https://github.com/bkelly-lab/jkp-data), that we can update on a regular basis.
 
-## To do
-
-Draft plan, to be refined. Phases in order; each phase ends with something that runs and is
-checked against the legacy code where a comparison exists.
-
-**Target output.** One file per month-end `t` from 2023-01-31 to today,
-`data/processed/classification/classification_YYYY-MM-DD.parquet`, with one row per account that has
-traded on Polymarket up to `t` and the columns
+**Target output.** One classification file per month-end `t`, from 2023-01-31 to today. For a
+given `t`, take every account that has traded on Polymarket up to `t`, apply the skill test on the
+data up to `t`, and write one row per account with the columns
 
 | Column | Definition |
 |---|---|
-| `account_id` | wallet address of the account (the `maker` field of the trade records) |
-| `n` | number of trades up to `t` |
-| `n_events` | number of distinct events traded up to `t` |
+| `account_id` | the account, probably the wallet address |
+| `n` | number of trades |
+| `n_events` | number of distinct events traded |
 | `taker_share` | share of the account's orders that are taker orders |
-| `pnl` | profit and loss up to `t`, in USDC |
+| `pnl` | profit and loss up to `t` |
 | `p` | p-value of the skill test |
 | `class` | `skilled`, `lucky`, `unlucky` or `anti-skilled` |
 
-### 0. Repository scaffold
+More columns can be added if necessary. We produce one file per month, each using data up to its
+date, and should be smart about avoiding needless computation, for example by not re-running the
+skill test for an account that has not traded since the last update. That optimisation can come later.
 
-- [ ] `uv` project with a `src/pms/` package and a `pms` command-line entry point (typer), as `jkp` in jkp-data.
-- [ ] `ruff`, `pyright`, `pytest` with coverage, configured in `pyproject.toml` as in jkp-data.
-- [ ] `CLAUDE.md`, `CONTRIBUTING.md`, `LICENSE` (MIT for code), `DATA_LICENSE`, `CITATION.cff`, `CHANGELOG_DATA.md`.
-- [ ] Data layout `data/raw/`, `data/interim/`, `data/processed/`, built from one `DataPaths` object; no relative paths, no `os.chdir`.
-- [ ] Secrets only through environment variables or `.env` (`.env.example` lists them). Nothing in the repo ever holds a key.
+## To do
 
-### 1. Methodology note
-
-- [ ] Write `documentation/methodology.md`: the skill test as in the paper (PnL per trade, sign randomization at the event level, 1,000 draws, mid-p, clip to the attainable range, at least ten events for the skilled and anti-skilled labels, classification rule), and the definitions of every output column.
-- [ ] Decide and write down what "data up to `t`" means for the test. Proposal: only events resolved by `t` enter the PnL and the test; open positions are excluded rather than marked to market.
-- [ ] Decide and write down the event definition (Polymarket event id, as in the paper) and the taker definition (the taker of the fill is one of the two exchange contracts).
-- [ ] Decide whether market makers get their own class or are classified by the test like everyone else (report 21 does the latter).
-
-### 2. Download layer (`pms download`)
-
-- [ ] Markets, events and tags from the Gamma API, paginated, with incremental refresh (only markets updated since the last run) and resolution status.
-- [ ] Trades from the Polymarket subgraph (`orderFilledEvents`), in time windows with a checkpoint, resumable, incremental from the last stored timestamp.
-- [ ] Raw files stored as they arrive (jsonl.gz, partitioned by month) under `data/raw/`; never modified afterwards.
-- [ ] Check: for the overlap period, daily trade counts equal those of the legacy raw files.
-- [ ] Optional, later: UMA oracle timestamps (`download_uma_events.py`).
-
-### 3. Processing layer (`pms process`)
-
-- [ ] Trades to a clean trade table (DuckDB for the large scans, Polars lazy for the rest): timestamp, maker, taker, token, market, event, direction, shares, USDC amount, price, maker/taker flag.
-- [ ] Market table with outcome per token, null until resolved; trade PnL as `d x shares x (outcome - price)`, null until resolved.
-- [ ] Account-event table (one row per account and event: PnL, trades, volume, resolution date), the input to the test.
-- [ ] Check: on 2023-01-01 to 2025-12-31, trade counts, volume and account-level PnL match the legacy parquet (`polymarket_trades_20251231`) to rounding.
-
-### 4. Skill test (`src/pms/skill.py`, `src/pms/classify.py`)
-
-- [ ] Port `flip_test`, `pvalues` and the classification rules from `legacy_code/skill_test/pmlib/`.
-- [ ] Make each draw a deterministic function of (account, event, draw number) rather than of the row order of a unit table, so that adding new units later never changes existing draws.
-- [ ] Golden test: on the paper's sample, reproduce the paper's full-sample p-values and group counts (reference files to be copied from the project folder).
-- [ ] Unit tests: mid-p and clipping arithmetic, symmetry (an account and its mirror get `p` and `1 - p`), the ten-event filter, the classification rule at the 0.05 and 0.95 boundaries.
-
-### 5. Monthly classification (`pms classify`)
-
-- [ ] For each month-end `t`: units are the account-events resolved by `t`; run the test; write the output file with the columns above.
-- [ ] Incremental update: keep per-account state (counts per draw, actual PnL, number of events) and recompute only accounts with newly resolved events since the previous file. Verify against a full recomputation on a few dates.
-- [ ] One command builds the whole history, one command extends it by one month.
-
-### 6. Tests and continuous integration
-
-- [ ] `tests/unit/`, `tests/golden/`, `tests/integration/` as in jkp-data; fixtures small enough to run in seconds.
-- [ ] GitHub Actions: lint, type check and unit tests on every pull request.
-
-### 7. Scheduling and publishing
-
-- [ ] Monthly run: a Slurm script for the Yale cluster as in jkp-data, or a scheduled job where the data fits.
-- [ ] Decide where the classification files are published and how versions are announced (`CHANGELOG_DATA.md`).
-
-### 8. Documentation
-
-- [ ] README usage section: install, set keys, `pms download`, `pms process`, `pms classify`.
-- [ ] Methodology note finished and linked from the README.
+To be written.
 
 ## Legacy code
 
