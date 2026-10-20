@@ -79,10 +79,18 @@ its PnL.
 
 ## To do
 
+For now:
+
 1. [x] **Folder structure.** `data/` with `raw/`, `interim/` and `processed/` (generated, not committed), and the code as an installable package in `src/pmskills/`, following the src layout of jkp-data and the data layout of [cookiecutter data science](https://cookiecutter-data-science.drivendata.org/).
 2. [x] **Environment pinned with uv.** `pyproject.toml`, `.python-version` and `uv.lock`; install with `uv sync --group test --group lint`.
 3. [x] **Lint and test configuration.** `ruff`, `pytest` with coverage and `pyright` configured in `pyproject.toml` as in jkp-data; tests live in `tests/` (markers `unit`, `integration`, `regression`). Run `uv run ruff check src/ tests/`, `uv run ruff format --check src/ tests/`, `uv run pyright src/`, `uv run pytest`.
 4. [x] **`CLAUDE.md`.** The conventions of this repo for Claude Code sessions.
+
+Later, when the code is ready to go public:
+
+- [ ] **Continuous integration.** A GitHub Actions workflow that runs lint, format check, lockfile check, type check and tests on every push and pull request, as in jkp-data.
+- [ ] **Release files.** `LICENSE` (MIT for the code), `DATA_LICENSE`, `CITATION.cff` and `CHANGELOG_DATA.md`, as in jkp-data.
+- [ ] **Publishing and scheduling.** Decide where the monthly classification files are published and which machine runs the monthly job.
 
 ## Legacy code
 
