@@ -48,8 +48,11 @@ so the null treats them as one decision. This keeps the correlation between trad
 market (a position built up or reversed over several trades) and between markets in the same event
 (betting on "Trump wins" and against "Harris wins" is one bet).
 
-The $p$-value is the fraction of random PnLs above the actual PnL, with ties counting half. With
-$E$ events there are at most $2^E$ distinct random PnLs, so the $p$-value is clipped to
+The $p$-value is the fraction of random PnLs above the actual PnL, with ties counting half:
+
+$$p = \frac{\#\{\text{Random PnL} > \text{Actual PnL}\} + \tfrac{1}{2}\, \#\{\text{Random PnL} = \text{Actual PnL}\}}{1{,}000}$$
+
+With $E$ events there are at most $2^E$ distinct random PnLs, so the $p$-value is clipped to
 $[2^{-(E+1)},\, 1 - 2^{-(E+1)}]$.
 
 An account is skilled if $p < 0.05$, anti-skilled if $p > 0.95$, and otherwise lucky or unlucky
