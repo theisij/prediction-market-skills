@@ -32,14 +32,14 @@ An account's actual PnL reflects both skill and luck. Summing over events $e$ an
 each event, with $q_k$ the number of shares, $d_k = +1$ for a buy and $-1$ for a sell,
 $Y_k \in \{0, 1\}$ the outcome and $p_k$ the price,
 
-$$\text{Actual PnL} = \sum_{e} \sum_{k \in e} q_k\, d_k\, (Y_k - p_k)$$
+$$\text{Actual PnL} = \sum_{e} \sum_{k \in e} q_k d_k (Y_k - p_k)$$
 
 The idea is to compare the actual PnL to a no-skill null distribution, generated as follows:
 
 1. Draw a random sign for each event, $\varepsilon_e^{(b)} = \pm 1$ with equal probability.
 2. Calculate the random PnL
 
-$$\text{Random PnL}^{(b)} = \sum_{e} \varepsilon_e^{(b)} \sum_{k \in e} q_k\, d_k\, (Y_k - p_k)$$
+$$\text{Random PnL}^{(b)} = \sum_{e} \varepsilon_e^{(b)} \sum_{k \in e} q_k d_k (Y_k - p_k)$$
 
 3. Repeat for $b = 1, \dots, 1{,}000$.
 
@@ -48,12 +48,14 @@ so the null treats them as one decision. This keeps the correlation between trad
 market (a position built up or reversed over several trades) and between markets in the same event
 (betting on "Trump wins" and against "Harris wins" is one bet).
 
-The $p$-value is the fraction of random PnLs above the actual PnL, with ties counting half:
+The $p$-value is the fraction of random PnLs above the actual PnL, with ties counting half. With
+$n_{>}$ the number of draws whose random PnL exceeds the actual PnL and $n_{=}$ the number that
+equal it,
 
-$$p = \frac{\#\{\text{Random PnL} > \text{Actual PnL}\} + \tfrac{1}{2}\, \#\{\text{Random PnL} = \text{Actual PnL}\}}{1{,}000}$$
+$$p = \frac{n_{>} + \tfrac{1}{2} n_{=}}{1000}$$
 
 With $E$ events there are at most $2^E$ distinct random PnLs, so the $p$-value is clipped to
-$[2^{-(E+1)},\, 1 - 2^{-(E+1)}]$.
+$[2^{-(E+1)}, 1 - 2^{-(E+1)}]$.
 
 An account is skilled if $p < 0.05$, anti-skilled if $p > 0.95$, and otherwise lucky or unlucky
 according to the sign of its PnL. The skilled and anti-skilled labels require at least ten events;
