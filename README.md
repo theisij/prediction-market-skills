@@ -26,6 +26,39 @@ More columns can be added if necessary. We should be smart about avoiding needle
 for example by not re-running the skill test for an account that has not traded since the previous
 file. That optimisation can come later.
 
+## The skill test
+
+An account's actual PnL reflects both skill and luck. Summing over events $e$ and the trades $k$ in
+each event, with $q_k$ the number of shares, $d_k = +1$ for a buy and $-1$ for a sell,
+$Y_k \in \{0, 1\}$ the outcome and $p_k$ the price,
+
+$$\text{Actual PnL} = \sum_{e} \sum_{k \in e} q_k\, d_k\, (Y_k - p_k)$$
+
+The idea is to compare the actual PnL to a no-skill null distribution, generated as follows:
+
+1. Draw a random sign for each event, $\varepsilon_e^{(b)} = \pm 1$ with equal probability.
+2. Calculate the random PnL
+
+$$\text{Random PnL}^{(b)} = \sum_{e} \varepsilon_e^{(b)} \sum_{k \in e} q_k\, d_k\, (Y_k - p_k)$$
+
+3. Repeat for $b = 1, \dots, 1{,}000$.
+
+The sign is drawn per event, not per trade: all of an account's trades in an event flip together,
+so the null treats them as one decision. This keeps the correlation between trades in the same
+market (a position built up or reversed over several trades) and between markets in the same event
+(betting on "Trump wins" and against "Harris wins" is one bet).
+
+The $p$-value is the fraction of random PnLs above the actual PnL, with ties counting half. With
+$E$ events there are at most $2^E$ distinct random PnLs, so the $p$-value is clipped to
+$[2^{-(E+1)},\, 1 - 2^{-(E+1)}]$.
+
+An account is skilled if $p < 0.05$, anti-skilled if $p > 0.95$, and otherwise lucky or unlucky
+according to the sign of its PnL. The skilled and anti-skilled labels require at least ten events;
+with fewer, the test has too little resolution, and the account is lucky or unlucky by the sign of
+its PnL.
+
+![Applying the skill test](documentation/figures/skill_test.png)
+
 ## To do
 
 1. [x] **Folder structure.** `data/` with `raw/`, `interim/` and `processed/` (generated, not committed), and the code as an installable package in `src/pmskills/`, following the src layout of jkp-data and the data layout of [cookiecutter data science](https://cookiecutter-data-science.drivendata.org/).
