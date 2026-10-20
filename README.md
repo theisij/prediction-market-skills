@@ -94,38 +94,41 @@ its PnL.
 
 ### Code
 
+Each item is a GitHub issue with the details, the relevant legacy code and the definition of done; the
+number in parentheses links to it. Items are in dependency order.
+
 Decisions taken: only events resolved by a file's date enter its PnL and skill test, open positions
 are left out; the account id is the `maker` address of the fill records, the user's proxy wallet;
 market makers are classified by the test like every other account, so there is no market-maker class.
 
 Foundations
 
-1. [ ] **Paths and constants** (`paths.py`, `config.py`). One `DataPaths` object for the raw, interim and processed folders, and the constants in one place: sample start, the two exchange contract addresses that mark taker orders, the number of draws, the 0.05 and 0.95 cutoffs, the ten-event rule.
+1. [ ] **Paths and constants** (#1) (`paths.py`, `config.py`). One `DataPaths` object for the raw, interim and processed folders, and the constants in one place: sample start, the two exchange contract addresses that mark taker orders, the number of draws, the 0.05 and 0.95 cutoffs, the ten-event rule.
 
 Download: raw data as it arrives, never modified
 
-2. [ ] **Markets and events from the Gamma API.** Paginated, with resolution status and token ids per market, refreshed incrementally by last update time. Writes jsonl.gz to `data/raw/markets/`.
-3. [ ] **Trades from the Polymarket subgraph.** The `orderFilledEvents` records, pulled in time windows with a checkpoint so a run can resume, and extended from the last stored timestamp on later runs. Writes to `data/raw/trades/`, partitioned by month.
+2. [ ] **Markets and events from the Gamma API.** (#2) Paginated, with resolution status and token ids per market, refreshed incrementally by last update time. Writes jsonl.gz to `data/raw/markets/`.
+3. [ ] **Trades from the Polymarket subgraph.** (#3) The `orderFilledEvents` records, pulled in time windows with a checkpoint so a run can resume, and extended from the last stored timestamp on later runs. Writes to `data/raw/trades/`, partitioned by month.
 
 Process: raw to analysis tables in `data/interim/`
 
-4. [ ] **Market table.** One row per market: event id, the two token ids, the outcome of each token once resolved, creation and resolution times.
-5. [ ] **Trade table.** One row per fill: timestamp, account (`maker`), counterparty (`taker`), token, direction, shares, USDC, price, taker flag, market and event ids from the market table. Partitioned by month; DuckDB for the scan.
-6. [ ] **Account-event table.** One row per account and event: PnL (null until the event has resolved), number of trades, volume, taker share, resolution date. The input to the test and the source of every column of the output file.
+4. [ ] **Market table.** (#4) One row per market: event id, the two token ids, the outcome of each token once resolved, creation and resolution times.
+5. [ ] **Trade table.** (#5) One row per fill: timestamp, account (`maker`), counterparty (`taker`), token, direction, shares, USDC, price, taker flag, market and event ids from the market table. Partitioned by month; DuckDB for the scan.
+6. [ ] **Account-event table.** (#6) One row per account and event: PnL (null until the event has resolved), number of trades, volume, taker share, resolution date. The input to the test and the source of every column of the output file.
 
 Skill test: pure functions on the account-event table
 
-7. [ ] **The test** (`skill.py`). The draws, the counts of random PnLs above and equal to the actual one, the mid-p value and the clip. Ported from `legacy_code`, with one change: each draw is a deterministic function of (account, event, draw number) rather than of the row order of a table, so that adding account-events later never changes existing draws.
-8. [ ] **Classification** (`classify.py`). The four classes from the p-value, the sign of the PnL and the ten-event rule.
+7. [ ] **The test** (#7) (`skill.py`). The draws, the counts of random PnLs above and equal to the actual one, the mid-p value and the clip. Ported from `legacy_code`, with one change: each draw is a deterministic function of (account, event, draw number) rather than of the row order of a table, so that adding account-events later never changes existing draws.
+8. [ ] **Classification** (#8) (`classify.py`). The four classes from the p-value, the sign of the PnL and the ten-event rule.
 
 Output
 
-9. [ ] **Monthly classification.** For each month-end from 2023-01-31: take the account-events resolved by that date, compute the account statistics, run the test, label, and write `data/processed/classification_YYYY-MM-DD.parquet`. Full history in one command; the incremental update is a later item.
-10. [ ] **Command line** (`cli.py`). `pmskills download`, `pmskills process`, `pmskills classify`, each calling one stage.
+9. [ ] **Monthly classification.** (#9) For each month-end from 2023-01-31: take the account-events resolved by that date, compute the account statistics, run the test, label, and write `data/processed/classification_YYYY-MM-DD.parquet`. Full history in one command; the incremental update is a later item.
+10. [ ] **Command line** (#10) (`cli.py`). `pmskills download`, `pmskills process`, `pmskills classify`, each calling one stage.
 
 Validation
 
-11. [ ] **Reproduce the paper.** On the paper's sample, the pipeline's p-values and class counts match the paper's stored classification. The reference files come from the project folder.
+11. [ ] **Reproduce the paper.** (#11) On the paper's sample, the pipeline's p-values and class counts match the paper's stored classification. The reference files come from the project folder.
 
 ## Legacy code
 
