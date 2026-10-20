@@ -34,7 +34,8 @@ $Y_k \in \{0, 1\}$ the outcome and $p_k$ the price,
 
 $$\text{Actual PnL} = \sum_{e} \sum_{k \in e} q_k d_k (Y_k - p_k)$$
 
-The idea is to compare the actual PnL to a no-skill null distribution, generated as follows:
+The idea is to compare the actual PnL to a no-skill null distribution, to extract the skill
+component. The no-skill null distribution is generated as follows:
 
 1. Draw a random sign for each event, $\varepsilon_e^{(b)} = \pm 1$ with equal probability.
 2. Calculate the random PnL
