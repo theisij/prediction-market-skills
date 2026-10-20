@@ -29,6 +29,7 @@ file. That optimisation can come later.
 ## To do
 
 1. [x] **Folder structure.** `data/` with `raw/`, `interim/` and `processed/` (generated, not committed), and the code as an installable package in `src/pmskills/`, following the src layout of jkp-data and the data layout of [cookiecutter data science](https://cookiecutter-data-science.drivendata.org/).
+2. [x] **Environment pinned with uv.** `pyproject.toml`, `.python-version` and `uv.lock`; install with `uv sync --group test --group lint`.
 
 ## Legacy code
 

@@ -1,0 +1,80 @@
+Metadata-Version: 2.4
+Name: pmskills
+Version: 0.1.0
+Summary: Skill classification of Polymarket accounts.
+Requires-Python: >=3.11
+Description-Content-Type: text/markdown
+Requires-Dist: duckdb>=1.4
+Requires-Dist: numpy>=1.26
+Requires-Dist: polars>=1.40
+Requires-Dist: pyarrow>=16.1
+Requires-Dist: requests>=2.32
+
+# prediction-market-skills
+
+Skill classification of Polymarket accounts, based on the sign-randomization skill test of
+Gomez, Guo, Jensen and Kung.
+
+## Goal
+
+A clean version of the research code, built on Polars and DuckDB, following the same best
+practices as [jkp-data](https://github.com/bkelly-lab/jkp-data), that we can update on a regular basis.
+
+**Target output.** One classification file per month-end, from 2023-01-31 to today. Each file
+covers every account that has traded on Polymarket up to its date, applies the skill test to the
+data up to that date, and has one row per account with the columns
+
+| Column | Definition |
+|---|---|
+| `account_id` | the account, probably the wallet address |
+| `n` | number of trades |
+| `n_events` | number of distinct events traded |
+| `taker_share` | share of the account's orders that are taker orders |
+| `pnl` | profit and loss |
+| `p` | p-value of the skill test |
+| `class` | `skilled`, `lucky`, `unlucky` or `anti-skilled` |
+
+More columns can be added if necessary. We should be smart about avoiding needless computation,
+for example by not re-running the skill test for an account that has not traded since the previous
+file. That optimisation can come later.
+
+## To do
+
+1. [x] **Folder structure.** `data/` with `raw/`, `interim/` and `processed/` (generated, not committed), and the code as an installable package in `src/pmskills/`, following the src layout of jkp-data and the data layout of [cookiecutter data science](https://cookiecutter-data-science.drivendata.org/).
+
+## Legacy code
+
+`legacy_code/` holds the research code as it stands, copied on 2026-10-20 from the project folder.
+It is the reference for what the clean version has to reproduce. Nothing in it has been adapted.
+
+`legacy_code/download/`, getting the data from Polymarket:
+
+- `polymarket_download.ipynb`: raw extraction. Events, markets and tags from the Gamma API
+  (section 2); the account list from The Graph subgraph and account profiles from the Data API
+  (section 5); all trades, the subgraph's `orderFilledEvents`, in daily windows with checkpoint and
+  resume (section 7).
+- `polymarket_process.ipynb`: raw jsonl to parquet. The trades file (about 100 GB of jsonl) becomes a
+  parquet with integer id mappings for accounts, markets and tokens (section 1); tags and markets
+  follow (sections 2 and 3).
+- `download_uma_events.py`: UMA oracle proposal, dispute and settle timestamps per market from the
+  Etherscan API. Only needed for the pre-proposal robustness.
+
+`legacy_code/skill_test/`, the skill measure (Yunhan Guo's rewrite of the classification pipeline,
+October 2026, checked against the paper's numbers):
+
+- `pmlib/config.py`: input file names, sample dates, split seed, exchange contract addresses that
+  mark taker orders.
+- `pmlib/data.py`: markets, trades, maker PnL per trade as d x shares x (outcome - price), account
+  statistics, the 50/50 random event split, and the account-event PnL table the test runs on.
+- `pmlib/skill.py`: the sign-randomization test. `make_flips` draws 1,000 packed sign vectors,
+  `flip_test` counts simulated PnLs above and equal to the realized one, `pvalues` applies the mid-p
+  rule and the clip to the attainable range.
+- `pmlib/classify.py`: the market-maker rule, the skilled and anti-skilled flags with the ten-event
+  filter and optional Benjamini-Hochberg, and the group labels.
+- `pmlib/groups.py`, `pmlib/checks.py`: persistence tables and comparison helpers used by the notebooks.
+- `01_sample.ipynb`, `03_skill_test.ipynb`, `04_classification.ipynb`: driver notebooks in call order.
+  Their check sections compare against stored outputs of the project folder and do not run here.
+
+Sanitization: the Graph API keys hard-coded in `polymarket_download.ipynb` were replaced by
+`os.environ["GRAPH_API_KEY"]`, `download_uma_events.py` reads `ETHERSCAN_API_KEY` from the
+environment (see `.env.example`), and all notebook outputs were cleared.

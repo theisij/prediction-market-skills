@@ -1,0 +1,8 @@
+README.md
+pyproject.toml
+src/pmskills/__init__.py
+src/pmskills.egg-info/PKG-INFO
+src/pmskills.egg-info/SOURCES.txt
+src/pmskills.egg-info/dependency_links.txt
+src/pmskills.egg-info/requires.txt
+src/pmskills.egg-info/top_level.txt
