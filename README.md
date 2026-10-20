@@ -1,7 +1,19 @@
 # prediction-market-skills
 
-Skill classification of Polymarket accounts, based on the sign-randomization skill test of
-Gomez, Guo, Jensen and Kung.
+Skill classification of Polymarket accounts, based on the skill test of
+[Gómez-Cram, Guo, Jensen and Kung (2026), "Prediction Market Accuracy: Crowd Wisdom or Informed Minority?"](https://papers.ssrn.com/sol3/papers.cfm?abstract_id=6617059)
+
+If you use the data or the code, please cite the paper:
+
+```bibtex
+@article{gomezcram2026prediction,
+  title   = {Prediction Market Accuracy: Crowd Wisdom or Informed Minority?},
+  author  = {G{\'o}mez-Cram, Roberto and Guo, Yunhan and Jensen, Theis Ingerslev and Kung, Howard},
+  journal = {SSRN Working Paper},
+  year    = {2026},
+  url     = {https://papers.ssrn.com/sol3/papers.cfm?abstract_id=6617059}
+}
+```
 
 ## Goal
 
