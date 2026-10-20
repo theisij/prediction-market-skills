@@ -28,7 +28,7 @@ file. That optimisation can come later.
 
 ## To do
 
-To be written.
+1. [x] **Folder structure.** `data/` with `raw/`, `interim/` and `processed/` (generated, not committed), and the code as an installable package in `src/pmskills/`, following the src layout of jkp-data and the data layout of [cookiecutter data science](https://cookiecutter-data-science.drivendata.org/).
 
 ## Legacy code
 

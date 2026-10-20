@@ -2,7 +2,12 @@
 __pycache__/
 *.pyc
 .ipynb_checkpoints/
-*.parquet
-*.jsonl
-*.jsonl.gz
-*.pkl
+# data is generated, never committed; keep the folder skeleton
+data/*
+!data/raw/
+!data/interim/
+!data/processed/
+data/raw/*
+data/interim/*
+data/processed/*
+!data/**/.gitkeep
