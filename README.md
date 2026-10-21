@@ -108,7 +108,7 @@ Foundations
 Download: raw data as it arrives, never modified
 
 2. [x] **Markets and events from the Gamma API.** (#2) Paginated, with resolution status and token ids per market, refreshed incrementally by last update time. Writes jsonl.gz to `data/raw/markets/`.
-3. [ ] **Trades from the Polymarket subgraph.** (#3) The `orderFilledEvents` records, pulled in time windows with a checkpoint so a run can resume, and extended from the last stored timestamp on later runs. Writes to `data/raw/trades/`, partitioned by month.
+3. [ ] **Trades from the Polymarket subgraph.** (#3) Exchange V1, whose fills end at the 2026-04-28 cutover to exchange V2 (#13). The `orderFilledEvents` records, pulled in time windows with a checkpoint so a run can resume, and extended from the last stored timestamp on later runs. Writes to `data/raw/trades/`, partitioned by month.
 
 Process: raw to analysis tables in `data/interim/`
 
@@ -129,6 +129,10 @@ Output
 Validation
 
 11. [ ] **Reproduce the paper.** (#11) On the paper's sample, the pipeline's p-values and class counts match the paper's stored classification. The reference files come from the project folder.
+
+Exchange V2, once the V1 pipeline is done and tested
+
+12. [ ] **Exchange V2 trades.** (#13) Fills from the V2 exchanges (live 2026-04-28) from the community V2 orderbook subgraph, checked against the Polygon logs, mapped to the same trade-table columns. Until then 2026-03-31 is the last complete classification file.
 
 ## Legacy code
 

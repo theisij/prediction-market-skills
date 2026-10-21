@@ -91,6 +91,15 @@ There is no filter for a missing end date, so the first download requests every 
 page by `updatedAt`. The live spec is at
 `https://gamma-api.polymarket.com/openapi.json`.
 
+"V2" means three things at Polymarket; never write a bare "V2":
+- **Exchange V1 / exchange V2** (Polymarket: "CLOB V2"): the exchange contracts trades settle on.
+  Exchange V2 went live 2026-04-28 ~11:00 UTC; the V1 exchanges have emitted no `OrderFilled`
+  since, so V1 sources (the legacy subgraph `81Dm16…`) end there. V2 fills carry `side` and one
+  `tokenId`, and fees are set at match time.
+- **Gamma market version** (`version=v1|v2` on events and markets): a protocol and oracle label,
+  unrelated to the exchange; most markets created after the cutover are still `v1`.
+- **Data API v2**: a REST API version, not used here.
+
 The legacy code uses pandas and hard-coded paths into the original project folder (`Output/`,
 `Data/polymarket/`); none of those exist here, so its notebooks' check sections cannot run.
 `pmlib/groups.py`, `pmlib/checks.py` and `download_uma_events.py` serve the paper's tables and
