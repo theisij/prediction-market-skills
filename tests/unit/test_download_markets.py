@@ -214,3 +214,15 @@ def test_rate_limiter_caps_rate_across_threads(monkeypatch: pytest.MonkeyPatch) 
     assert len(stamps) == 80
     # 80 calls at 500/s span at least 79 intervals of 2 ms (small allowance for clock jitter).
     assert stamps[-1] - stamps[0] >= 0.95 * 79 / 500
+
+
+@pytest.mark.unit
+def test_scan_ids_bounds_blocks_in_flight(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Blocks are fetched only a few ahead of the reader, so a slow writer cannot fill memory."""
+    monkeypatch.setattr(markets, "GAMMA_CONNECTIONS", 2)
+    rows = [record(i, T0) for i in range(40)]
+    session = FakeSession(gamma({"markets": rows}))
+    stream = markets.scan_ids(session, "markets", 39)  # type: ignore[arg-type]
+    next(stream)
+    assert len(session.calls) <= 2 * 2 + 1
+    assert len(list(stream)) == 39

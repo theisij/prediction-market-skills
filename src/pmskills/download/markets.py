@@ -15,11 +15,12 @@ import json
 import logging
 import threading
 import time
+from collections import deque
 from collections.abc import Iterable, Iterator
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, date, datetime, timedelta
 from functools import partial
-from itertools import chain, takewhile
+from itertools import chain, islice, takewhile
 from pathlib import Path
 from typing import Any
 
@@ -31,6 +32,7 @@ from pmskills.config import (
     GAMMA_API_URL,
     GAMMA_BACKOFF,
     GAMMA_CONNECTIONS,
+    GAMMA_GZIP_LEVEL,
     GAMMA_PAGE_SIZE,
     GAMMA_RATE,
     GAMMA_REFRESH_OVERLAP,
@@ -139,9 +141,16 @@ def scan_ids(session: requests.Session, name: str, top: int) -> Iterator[dict[st
     step = max(1, len(starts) // 100)
     t0 = time.monotonic()
     n = 0
+    fetch = partial(fetch_id_block, session, name)
+    todo = iter(starts)
     pool = ThreadPoolExecutor(GAMMA_CONNECTIONS)
     try:
-        for i, block in enumerate(pool.map(partial(fetch_id_block, session, name), starts), 1):
+        # At most two blocks per connection in flight, so blocks fetched faster than they are
+        # written cannot pile up in memory.
+        pending = deque(pool.submit(fetch, s) for s in islice(todo, 2 * GAMMA_CONNECTIONS))
+        for i in range(1, len(starts) + 1):
+            block = pending.popleft().result()
+            pending.extend(pool.submit(fetch, s) for s in islice(todo, 1))
             yield from block
             n += len(block)
             if i % step == 0 or i == len(starts):
@@ -157,7 +166,7 @@ def scan_ids(session: requests.Session, name: str, top: int) -> Iterator[dict[st
                     timedelta(seconds=round((len(starts) - i) / rate)),
                 )
     finally:
-        # On an error, drop the blocks not yet started instead of fetching them all first.
+        # On an error, drop the blocks not yet started.
         pool.shutdown(cancel_futures=True)
 
 
@@ -213,7 +222,7 @@ def write_jsonl_gz(records: Iterable[dict[str, Any]], path: Path) -> int:
     """
     tmp = path.with_name(path.name + ".part")
     n = 0
-    with gzip.open(tmp, "wt", encoding="utf-8") as f:
+    with gzip.open(tmp, "wt", compresslevel=GAMMA_GZIP_LEVEL, encoding="utf-8") as f:
         for record in records:
             f.write(json.dumps(record) + "\n")
             n += 1

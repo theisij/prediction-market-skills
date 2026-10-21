@@ -83,9 +83,13 @@ Where the legacy code made a deliberate numerical choice, keep it:
   (`pmlib/classify.py` `skill_flags`, `exact=True`).
 
 The Gamma API changed since the legacy download: `/events` and `/markets` reject offsets above a few
-thousand, so `download/markets.py` pages `/events/keyset` and `/markets/keyset` (cursor
-`after_cursor`, 100 per page, sorted by `updatedAt`). `/markets/keyset` hides closed markets unless
-`closed=true` is passed.
+thousand, so `download/markets.py` uses `/events/keyset` and `/markets/keyset` (cursor
+`after_cursor`, 100 per page). These return only protocol v1 records unless asked for
+`version=v1&version=v2`, and `/markets/keyset` hides closed markets unless `closed` is given.
+There is no filter for a missing end date, so the first download requests every id in blocks of
+100 (`closed=any`, 32 connections, each endpoint capped below its documented rate); later runs
+page by `updatedAt`. The live spec is at
+`https://gamma-api.polymarket.com/openapi.json`.
 
 The legacy code uses pandas and hard-coded paths into the original project folder (`Output/`,
 `Data/polymarket/`); none of those exist here, so its notebooks' check sections cannot run.
