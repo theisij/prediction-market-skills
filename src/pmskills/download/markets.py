@@ -15,7 +15,7 @@ import logging
 import time
 from collections.abc import Iterable, Iterator
 from concurrent.futures import ThreadPoolExecutor
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
 from functools import partial
 from itertools import chain, takewhile
 from pathlib import Path
@@ -109,15 +109,31 @@ def fetch_id_block(session: requests.Session, name: str, start: int) -> list[dic
 
 
 def scan_ids(session: requests.Session, name: str, top: int) -> Iterator[dict[str, Any]]:
-    """Every record of `name` with an id up to `top`, in id blocks over parallel connections."""
+    """Every record of `name` with an id up to `top`, in id blocks over parallel connections.
+
+    Logs progress at every percent: blocks done, records found, request rate and time left.
+    """
     starts = range(0, top + 1, GAMMA_PAGE_SIZE)
-    step = max(1, len(starts) // 10)
+    step = max(1, len(starts) // 100)
+    t0 = time.monotonic()
+    n = 0
     pool = ThreadPoolExecutor(GAMMA_CONNECTIONS)
     try:
         for i, block in enumerate(pool.map(partial(fetch_id_block, session, name), starts), 1):
             yield from block
-            if i % step == 0:
-                log.info("%s: %d of %d id blocks", name, i, len(starts))
+            n += len(block)
+            if i % step == 0 or i == len(starts):
+                rate = i / max(time.monotonic() - t0, 1e-9)
+                log.info(
+                    "%s: %d/%d id blocks (%.0f%%), %d records, %.1f req/s, %s left",
+                    name,
+                    i,
+                    len(starts),
+                    100 * i / len(starts),
+                    n,
+                    rate,
+                    timedelta(seconds=round((len(starts) - i) / rate)),
+                )
     finally:
         # On an error, drop the blocks not yet started instead of fetching them all first.
         pool.shutdown(cancel_futures=True)

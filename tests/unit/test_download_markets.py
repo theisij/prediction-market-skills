@@ -98,18 +98,21 @@ def test_fetch_keyset_follows_cursor() -> None:
 
 
 @pytest.mark.unit
-def test_scan_ids_finds_every_record() -> None:
-    """The id scan returns every record up to the highest id, open or closed, in id order."""
+def test_scan_ids_finds_every_record(caplog: pytest.LogCaptureFixture) -> None:
+    """The id scan returns every record up to the highest id, open or closed, in id order,
+    and logs its progress through to the last block."""
     ids = [0, 3, 4, 7]  # sparse, and the highest id is closed
     rows = [record(i, T0 - timedelta(days=i), closed=i != 7 and i % 2 == 0) for i in ids]
     session = FakeSession(gamma({"markets": rows}))
     top = markets.max_id(session, "markets")  # type: ignore[arg-type]
     assert top == 7
-    got = list(markets.scan_ids(session, "markets", top))  # type: ignore[arg-type]
+    with caplog.at_level("INFO"):
+        got = list(markets.scan_ids(session, "markets", top))  # type: ignore[arg-type]
     assert [r["id"] for r in got] == ["0", "3", "4", "7"]
     blocks = [p for _, p in session.calls if "id" in p]
     assert [b["id"] for b in blocks] == [["0", "1"], ["2", "3"], ["4", "5"], ["6", "7"]]
     assert all(b["closed"] == "any" for b in blocks)
+    assert "4/4 id blocks (100%), 4 records" in caplog.text
 
 
 @pytest.mark.unit
