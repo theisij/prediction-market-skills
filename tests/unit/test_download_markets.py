@@ -3,7 +3,7 @@
 import gzip
 import json
 from collections.abc import Callable
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -143,3 +143,22 @@ def test_session_retries_rate_limits() -> None:
     retry = markets.make_session().get_adapter("https://").max_retries  # type: ignore[attr-defined]
     assert retry.total == config.GAMMA_RETRIES
     assert 429 in retry.status_forcelist
+
+
+@pytest.mark.unit
+def test_end_date_window_is_sent_to_events_and_markets(tmp_path: Path) -> None:
+    """The window reaches every keyset request as Gamma's end_date filters, and no tags request."""
+    db: dict[str, list[dict[str, Any]]] = {"events": [], "markets": [], "tags": []}
+    session = FakeSession(gamma(db))
+    markets.download_markets(
+        DataPaths(tmp_path),
+        session,  # type: ignore[arg-type]
+        T0,
+        end_date_min=date(2025, 1, 1),
+        end_date_max=date(2025, 1, 8),
+    )
+    keyset = [p for url, p in session.calls if url.endswith("/keyset")]
+    assert len(keyset) == 4
+    assert all(p["end_date_min"] == "2025-01-01T00:00:00Z" for p in keyset)
+    assert all(p["end_date_max"] == "2025-01-08T00:00:00Z" for p in keyset)
+    assert all("end_date_min" not in p for url, p in session.calls if url.endswith("/tags"))

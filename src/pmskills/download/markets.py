@@ -12,7 +12,7 @@ import json
 import logging
 import time
 from collections.abc import Iterable, Iterator
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from itertools import chain, takewhile
 from pathlib import Path
 from typing import Any
@@ -120,8 +120,24 @@ def write_jsonl_gz(records: Iterable[dict[str, Any]], path: Path) -> int:
     return n
 
 
-def download_markets(paths: DataPaths, session: requests.Session, now: datetime) -> dict[str, Path]:
-    """Download events and markets updated since the last run, and all tags; return the files."""
+def download_markets(
+    paths: DataPaths,
+    session: requests.Session,
+    now: datetime,
+    end_date_min: date | None = None,
+    end_date_max: date | None = None,
+) -> dict[str, Path]:
+    """Download events and markets updated since the last run, and all tags; return the files.
+
+    `end_date_min` and `end_date_max` restrict events and markets to those ending in that window,
+    a small universe for development. Use a separate data folder for such runs: the next run's
+    cutoff comes from the file names and does not know about the window.
+    """
+    window = {
+        param: f"{d.isoformat()}T00:00:00Z"
+        for param, d in (("end_date_min", end_date_min), ("end_date_max", end_date_max))
+        if d is not None
+    }
     out_dir = paths.raw_markets_dir
     out_dir.mkdir(parents=True, exist_ok=True)
     stamp = now.astimezone(UTC).strftime(STAMP_FORMAT)
@@ -138,7 +154,7 @@ def download_markets(paths: DataPaths, session: requests.Session, now: datetime)
                     session,
                     f"{GAMMA_API_URL}/{name}/keyset",
                     name,
-                    {"order": "updatedAt", "ascending": "false", "closed": closed},
+                    {"order": "updatedAt", "ascending": "false", "closed": closed, **window},
                 ),
                 cutoff,
             )
