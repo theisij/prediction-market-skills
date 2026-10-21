@@ -42,8 +42,8 @@ EVENT_SCHEMA: dict[str, pl.DataType] = {
 
 # A JSON list of strings, the only content `json_decode` is given: it fails the whole column on
 # anything else, where legacy dropped the market.
-JSON_STRING = r'"(?:[^"\\]|\\.)*"'
-JSON_STRING_LIST = rf"^\[\s*(?:{JSON_STRING}\s*(?:,\s*{JSON_STRING}\s*)*)?\]$"
+JSON_STRING = r'"(?:[^"\\]|\\(?:["\\/bfnrt]|u[0-9a-fA-F]{4}))*"'
+JSON_STRING_LIST = rf"^\s*\[\s*(?:{JSON_STRING}\s*(?:,\s*{JSON_STRING}\s*)*)?\]\s*$"
 
 # Gamma timestamps: createdAt and updatedAt as 2023-01-02T03:04:05.123456Z, closedTime as
 # 2023-01-02 03:04:05.123456+00; the number of decimals varies.
@@ -91,10 +91,10 @@ def event_tags(events: pl.LazyFrame) -> pl.LazyFrame:
     for main in TAGS_MAIN:
         topic = pl.when(labels.list.contains(main)).then(pl.lit(main)).otherwise(topic)
     start = pl.col("startDate").str.to_datetime(ISO_FORMAT, time_zone="UTC", strict=False)
-    end = pl.col("endDate").str.to_datetime(ISO_FORMAT, time_zone="UTC", strict=False)
     return (
         events.filter(
-            (start >= pl.lit(SAMPLE_START).cast(pl.Datetime("us", "UTC"))) & end.is_not_null()
+            (start >= pl.lit(SAMPLE_START).cast(pl.Datetime("us", "UTC")))
+            & pl.col("endDate").is_not_null()
         )
         .select(
             event_id=pl.col("id").cast(pl.Int64),
@@ -117,8 +117,8 @@ def build_markets(markets: pl.LazyFrame, tags: pl.LazyFrame) -> pl.LazyFrame:
     """The market table from deduplicated raw markets and `event_tags`.
 
     Markets created before SAMPLE_START are dropped (legacy l.39). Markets per event are counted
-    before the binary filter, as legacy counts them on all markets, and null for markets without
-    an event.
+    before the binary filter and only among closed markets, as legacy counts them on all markets
+    it keeps (created from SAMPLE_START and closed); null for markets without an event.
     """
     event = pl.col("events").list.first()
     closed_at = pl.col("closedTime").str.to_datetime(CLOSED_FORMAT, time_zone="UTC")
@@ -156,7 +156,13 @@ def build_markets(markets: pl.LazyFrame, tags: pl.LazyFrame) -> pl.LazyFrame:
         .filter(pl.col("created_at") >= pl.lit(SAMPLE_START).cast(pl.Datetime("us", "UTC")))
         .with_columns(
             num_markets_per_event=pl.when(pl.col("event_id").is_not_null())
-            .then(pl.col("condition_id").drop_nulls().n_unique().over("event_id"))
+            .then(
+                pl.col("condition_id")
+                .filter(pl.col("closed_at").is_not_null())
+                .drop_nulls()
+                .n_unique()
+                .over("event_id")
+            )
             .cast(pl.Int64)
         )
         .filter((pl.col("n_outcomes") == 2) & (pl.col("n_tokens") == 2))
@@ -203,7 +209,7 @@ def token_coverage(markets: pl.LazyFrame, trades_dir: Path) -> dict[str, float]:
         select
             avg((t.token_id is null)::double) as fills,
             sum(if(t.token_id is null, usdc, 0)) / sum(usdc) as volume
-        from fills left join tokens t on fills.token = t.token_id
+        from fills left join (select distinct token_id from tokens) t on fills.token = t.token_id
     """).fetchone()
     assert shares is not None
     return {"fills": shares[0], "volume": shares[1]}

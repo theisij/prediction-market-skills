@@ -77,6 +77,8 @@ def table(tmp_path: Path) -> pl.DataFrame:
             market(8, event=30),
             market(9, event=40),
             market(10, outcomes="[Yes, No]"),
+            market(11, event=50, clobTokenIds=' ["111", "112"] ', outcomes='["A\\u00e9", "B"]'),
+            market(12, outcomes='["A\\x", "B"]'),  # not a JSON escape: dropped, not a crash
         ],
     )
     write(raw / f"markets_{NEW}.jsonl.gz", [market(1, updatedAt="2026-10-21T00:00:00Z")])
@@ -101,7 +103,7 @@ def table(tmp_path: Path) -> pl.DataFrame:
 @pytest.mark.unit
 def test_keeps_binary_markets_since_sample_start(table: pl.DataFrame) -> None:
     """Non-binary, token-less, malformed and pre-2023 markets are dropped; the rest kept once."""
-    assert table["market_id"].to_list() == [1, 2, 6, 7, 8, 9]
+    assert table["market_id"].to_list() == [1, 2, 6, 7, 8, 9, 11]
 
 
 @pytest.mark.unit
@@ -139,6 +141,7 @@ def test_event_fields_and_topic(table: pl.DataFrame) -> None:
     assert rows[7]["topic"] == "Politics"
     assert rows[6]["event_id"] is None
     assert rows[6]["num_markets_per_event"] is None
+    assert rows[7]["num_markets_per_event"] == 0  # open markets are not counted
     assert rows[6]["topic"] == "Others"
     # Events starting before SAMPLE_START are not tagged; events without tags get [null].
     assert (rows[8]["topic"], rows[8]["flag_Sports"], rows[8]["tag_label"]) == (
@@ -164,6 +167,7 @@ def test_token_coverage(table: pl.DataFrame, tmp_path: Path) -> None:
     """Fills on a token of no market count as unmatched, by number and by USDC volume."""
 
     def fill(maker_asset: str, taker_asset: str, maker_amt: int, taker_amt: int) -> dict[str, Any]:
+        """A fill record with its two assets and amounts."""
         return {
             "makerAssetId": maker_asset,
             "takerAssetId": taker_asset,
