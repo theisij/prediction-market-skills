@@ -70,7 +70,9 @@ def build_month(files: list[Path], tokens: pl.DataFrame, out: Path) -> int:
     tmp = out.with_suffix(".tmp")
     with duckdb.connect() as con:
         con.register("tokens", tokens)
-        n = con.execute(f"copy ({fills_sql(files)}) to '{tmp.as_posix()}' (format parquet)").fetchone()
+        n = con.execute(
+            f"copy ({fills_sql(files)}) to '{tmp.as_posix()}' (format parquet)"
+        ).fetchone()
     tmp.rename(out)
     assert n is not None
     return n[0]

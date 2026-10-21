@@ -17,7 +17,13 @@ ALICE, BOB = "0xa11ce", "0xb0b"
 
 
 def fill(
-    ts: int, maker: str, taker: str, maker_asset: str, taker_asset: str, maker_amt: int, taker_amt: int
+    ts: int,
+    maker: str,
+    taker: str,
+    maker_asset: str,
+    taker_asset: str,
+    maker_amt: int,
+    taker_amt: int,
 ) -> dict[str, Any]:
     """A raw `orderFilledEvents` record; amounts in millionths."""
     return {
