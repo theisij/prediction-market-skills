@@ -56,3 +56,23 @@ GAMMA_BACKOFF: float = 1.0  # retry waits: 0, then GAMMA_BACKOFF * 2, 4, 8, 16 s
 # A refresh fetches records updated since the previous run's start minus this overlap, so a clock
 # difference with the server cannot drop records.
 GAMMA_REFRESH_OVERLAP: timedelta = timedelta(hours=1)
+
+# Exchange V1 fills from the Polymarket subgraph on The Graph, one file per UTC day from
+# SAMPLE_START to TRADES_LAST_DAY, the day of the cutover to exchange V2 (last V1 fill
+# 2026-04-28 11:00:40 UTC). Billing is per query, whatever its size.
+GRAPH_GATEWAY_URL: str = "https://gateway.thegraph.com/api/subgraphs/id"
+V1_SUBGRAPH_ID: str = "81Dm16JjuFSrqz813HysXoUPvzTwE7fsfPk2RTf66nyC"
+TRADES_LAST_DAY: date = date(2026, 4, 28)
+GRAPH_PAGE_SIZE: int = 1000  # the subgraph's maximum `first`
+# Billing is per request, so each request asks for this many pages as aliased fields. Measured
+# 2026-10-21 at 32 connections: 10 pages take 11 s (max 12 s), as fast per page as single pages;
+# 15 failed 6 of 64 requests (the gateway gives an indexer 20 s).
+GRAPH_PAGES_PER_QUERY: int = 10
+# Parallel days. Measured 2026-10-21 from Yale with single pages: 24.6 pages/s at 32 with flat
+# latency (1.1 s); 36 at 64 and 41 at 128 with latency up to 2.5 s, as the V1 indexers saturate.
+GRAPH_CONNECTIONS: int = 32
+GRAPH_TIMEOUT: float = 120.0  # seconds; the gateway itself tries indexers for up to 60 s
+GRAPH_RETRIES: int = 8  # attempts per request on transient errors before the run stops
+GRAPH_BACKOFF: float = 2.0  # retry waits: 2, 4, 8, ... s, capped at GRAPH_BACKOFF_MAX
+GRAPH_BACKOFF_MAX: float = 60.0
+TRADES_GZIP_LEVEL: int = 6
