@@ -35,7 +35,7 @@ def fills_sql(files: list[Path]) -> str:
     """DuckDB query of the trade table columns of `files`, joined to a `tokens` table in scope.
 
     Amounts are cast to DOUBLE before dividing, so later sums keep full precision. Rows are in
-    time order, which costs ~1 s per 18M fills and makes the file 8% smaller (measured on Yale).
+    time order, which makes the file 8% smaller (measured on Yale).
     """
     paths = ", ".join(f"'{f.as_posix()}'" for f in files)
     columns = ", ".join(f"{k}: '{v}'" for k, v in RAW_COLUMNS.items())
@@ -68,9 +68,15 @@ def build_month(files: list[Path], tokens: pl.DataFrame, out: Path) -> int:
     `tokens` maps each token id to its market and event id, one row per token, so the join keeps
     one row per fill. The file is written next to `out` and renamed, so a killed run leaves no
     partial month.
+
+    DuckDB gets at most one thread per file: with more threads than gzipped files its JSON reader
+    is 5-18x slower (DuckDB 1.5.6, measured on Yale: 30 files in 1.8 s on 30 threads, 33.7 s on 31).
     """
     tmp = out.with_suffix(".tmp")
     with duckdb.connect() as con:
+        threads = con.execute("select current_setting('threads')").fetchone()
+        assert threads is not None
+        con.execute(f"set threads = {min(threads[0], len(files))}")
         con.register("tokens", tokens)
         n = con.execute(
             f"copy ({fills_sql(files)}) to '{tmp.as_posix()}' (format parquet)"
