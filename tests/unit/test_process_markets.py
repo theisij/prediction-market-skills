@@ -43,9 +43,21 @@ def market(id_: int, event: int | None = 10, **fields: Any) -> dict[str, Any]:
     }
 
 
-def event(id_: int, *labels: str, updated: str = "2026-10-01T00:00:00Z") -> dict[str, Any]:
-    """An event with tags."""
-    return {"id": str(id_), "updatedAt": updated, "tags": [{"label": t, "id": "1"} for t in labels]}
+def event(
+    id_: int,
+    *labels: str,
+    updated: str = "2026-10-01T00:00:00Z",
+    start: str = "2024-01-01T00:00:00Z",
+) -> dict[str, Any]:
+    """An event with tags, their ids in reverse order of the labels."""
+    tags = [{"label": t, "id": str(len(labels) - i)} for i, t in enumerate(labels)]
+    return {
+        "id": str(id_),
+        "updatedAt": updated,
+        "startDate": start,
+        "endDate": "2024-03-01T00:00:00Z",
+        "tags": tags,
+    }
 
 
 @pytest.fixture
@@ -62,10 +74,21 @@ def table(tmp_path: Path) -> pl.DataFrame:
             market(5, createdAt="2022-12-31T23:59:59Z"),
             market(6, event=None),
             market(7, event=20, closedTime=None, outcomePrices='["0.6", "0.4"]'),
+            market(8, event=30),
+            market(9, event=40),
+            market(10, outcomes="[Yes, No]"),
         ],
     )
     write(raw / f"markets_{NEW}.jsonl.gz", [market(1, updatedAt="2026-10-21T00:00:00Z")])
-    write(raw / f"events_{OLD}.jsonl.gz", [event(10, "Crypto"), event(20, "Sports", "Politics")])
+    write(
+        raw / f"events_{OLD}.jsonl.gz",
+        [
+            event(10, "Crypto"),
+            event(20, "Sports", "Politics"),
+            event(30, "Sports", start="2022-12-31T00:00:00Z"),
+            event(40),
+        ],
+    )
     write(
         raw / f"events_{NEW}.jsonl.gz",
         [event(10, "Politics", "Tech", "Crypto", updated="2026-10-21T00:00:00Z")],
@@ -77,8 +100,8 @@ def table(tmp_path: Path) -> pl.DataFrame:
 
 @pytest.mark.unit
 def test_keeps_binary_markets_since_sample_start(table: pl.DataFrame) -> None:
-    """Non-binary, token-less and pre-2023 markets are dropped; the rest kept once each."""
-    assert table["market_id"].to_list() == [1, 2, 6, 7]
+    """Non-binary, token-less, malformed and pre-2023 markets are dropped; the rest kept once."""
+    assert table["market_id"].to_list() == [1, 2, 6, 7, 8, 9]
 
 
 @pytest.mark.unit
@@ -108,14 +131,22 @@ def test_event_fields_and_topic(table: pl.DataFrame) -> None:
     rows = {r["market_id"]: r for r in table.iter_rows(named=True)}
     assert rows[1]["event_id"] == 10
     assert rows[1]["event_volume"] == 7.0
-    # Counted before the binary filter: markets 1 to 4 of event 10 (5 is pre-2023).
-    assert rows[1]["num_markets_per_event"] == 4
-    assert rows[1]["tag_label"] == ["Politics", "Tech", "Crypto"]
+    # Counted before the binary filter: markets 1 to 4 and 10 of event 10 (5 is pre-2023).
+    assert rows[1]["num_markets_per_event"] == 5
+    assert rows[1]["tag_label"] == ["Crypto", "Tech", "Politics"]  # by tag id
     assert rows[1]["topic"] == "Tech"
     assert (rows[1]["flag_Politics"], rows[1]["flag_Sports"]) == (1, 0)
     assert rows[7]["topic"] == "Politics"
     assert rows[6]["event_id"] is None
+    assert rows[6]["num_markets_per_event"] is None
     assert rows[6]["topic"] == "Others"
+    # Events starting before SAMPLE_START are not tagged; events without tags get [null].
+    assert (rows[8]["topic"], rows[8]["flag_Sports"], rows[8]["tag_label"]) == (
+        "Others",
+        None,
+        None,
+    )
+    assert (rows[9]["topic"], rows[9]["flag_Sports"], rows[9]["tag_label"]) == ("Others", 0, [None])
 
 
 @pytest.mark.unit

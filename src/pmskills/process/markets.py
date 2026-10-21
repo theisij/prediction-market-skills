@@ -35,8 +35,15 @@ MARKET_SCHEMA: dict[str, pl.DataType] = {
 EVENT_SCHEMA: dict[str, pl.DataType] = {
     "id": pl.String(),
     "updatedAt": pl.String(),
-    "tags": pl.List(pl.Struct({"label": pl.String})),
+    "startDate": pl.String(),
+    "endDate": pl.String(),
+    "tags": pl.List(pl.Struct({"id": pl.String, "label": pl.String})),
 }
+
+# A JSON list of strings, the only content `json_decode` is given: it fails the whole column on
+# anything else, where legacy dropped the market.
+JSON_STRING = r'"(?:[^"\\]|\\.)*"'
+JSON_STRING_LIST = rf"^\[\s*(?:{JSON_STRING}\s*(?:,\s*{JSON_STRING}\s*)*)?\]$"
 
 # Gamma timestamps: createdAt and updatedAt as 2023-01-02T03:04:05.123456Z, closedTime as
 # 2023-01-02 03:04:05.123456+00; the number of decimals varies.
@@ -62,36 +69,53 @@ def read_raw(raw_dir: Path, name: str, schema: dict[str, pl.DataType]) -> pl.Laz
 
 
 def json_list(col: str) -> pl.Expr:
-    """A JSON-encoded list of strings as a list; null if missing or not a list."""
+    """A JSON-encoded list of strings as a list; null if missing or not such a list."""
     c = pl.col(col)
-    return (
-        pl.when(c.str.starts_with("[") & c.str.ends_with("]"))
-        .then(c)
-        .str.json_decode(pl.List(pl.String))
-    )
+    return pl.when(c.str.contains(JSON_STRING_LIST)).then(c).str.json_decode(pl.List(pl.String))
 
 
 def event_tags(events: pl.LazyFrame) -> pl.LazyFrame:
     """Event -> tag labels, one 0/1 flag per main tag, and topic: the last main tag in
-    `TAGS_MAIN` order the event carries (legacy `load_event_tags`)."""
+    `TAGS_MAIN` order the event carries (legacy `load_event_tags`, notebook cells 30-32).
+
+    As in legacy, only events starting on or after SAMPLE_START with an end date are tagged,
+    labels are sorted by tag id, and an event without tags gets the labels [null]. Legacy's upper
+    cutoff on the end date is not applied, like the one on market closing times.
+    """
     labels = pl.col("tag_label")
+    tag = pl.element().struct
     topic = pl.lit(None, pl.String)
-    for tag in TAGS_MAIN:
-        topic = pl.when(labels.list.contains(tag)).then(pl.lit(tag)).otherwise(topic)
-    return events.select(
-        event_id=pl.col("id").cast(pl.Int64),
-        tag_label=pl.col("tags").list.eval(pl.element().struct.field("label")),
-    ).with_columns(
-        *(labels.list.contains(tag).cast(pl.Int64).alias(f"flag_{tag}") for tag in TAGS_MAIN),
-        topic=topic,
+    for main in TAGS_MAIN:
+        topic = pl.when(labels.list.contains(main)).then(pl.lit(main)).otherwise(topic)
+    start = pl.col("startDate").str.to_datetime(ISO_FORMAT, time_zone="UTC", strict=False)
+    end = pl.col("endDate").str.to_datetime(ISO_FORMAT, time_zone="UTC", strict=False)
+    return (
+        events.filter(
+            (start >= pl.lit(SAMPLE_START).cast(pl.Datetime("us", "UTC"))) & end.is_not_null()
+        )
+        .select(
+            event_id=pl.col("id").cast(pl.Int64),
+            tag_label=pl.when(pl.col("tags").list.len() > 0)
+            .then(
+                pl.col("tags").list.eval(
+                    pl.element().sort_by(tag.field("id"), tag.field("label")).struct.field("label")
+                )
+            )
+            .otherwise(pl.concat_list(pl.lit(None, pl.String))),
+        )
+        .with_columns(
+            *(labels.list.contains(m).cast(pl.Int64).alias(f"flag_{m}") for m in TAGS_MAIN),
+            topic=topic,
+        )
     )
 
 
 def build_markets(markets: pl.LazyFrame, tags: pl.LazyFrame) -> pl.LazyFrame:
     """The market table from deduplicated raw markets and `event_tags`.
 
-    Markets created before SAMPLE_START are dropped (legacy l.39); markets per event are counted
-    before the binary filter, as legacy counts them on all markets.
+    Markets created before SAMPLE_START are dropped (legacy l.39). Markets per event are counted
+    before the binary filter, as legacy counts them on all markets, and null for markets without
+    an event.
     """
     event = pl.col("events").list.first()
     closed_at = pl.col("closedTime").str.to_datetime(CLOSED_FORMAT, time_zone="UTC")
@@ -128,7 +152,9 @@ def build_markets(markets: pl.LazyFrame, tags: pl.LazyFrame) -> pl.LazyFrame:
         )
         .filter(pl.col("created_at") >= pl.lit(SAMPLE_START).cast(pl.Datetime("us", "UTC")))
         .with_columns(
-            num_markets_per_event=pl.col("condition_id").n_unique().over("event_id").cast(pl.Int64)
+            num_markets_per_event=pl.when(pl.col("event_id").is_not_null())
+            .then(pl.col("condition_id").drop_nulls().n_unique().over("event_id"))
+            .cast(pl.Int64)
         )
         .filter((pl.col("n_outcomes") == 2) & (pl.col("n_tokens") == 2))
         .drop("n_outcomes", "n_tokens")
