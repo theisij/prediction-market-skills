@@ -86,6 +86,7 @@ def table(tmp_path: Path) -> pl.DataFrame:
     )
     files = process_trades(paths)
     assert [f.name for f in files] == ["2024-01.parquet", "2024-02.parquet"]
+    assert all(pl.read_parquet(f)["timestamp"].is_sorted() for f in files)
     return pl.read_parquet(files).sort("timestamp", "account")
 
 
