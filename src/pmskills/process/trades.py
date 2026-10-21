@@ -10,6 +10,7 @@ six decimals. Fills of tokens in no market of the market table keep null market 
 so each month has exactly as many rows as its raw files.
 """
 
+import logging
 from pathlib import Path
 
 import duckdb
@@ -18,6 +19,8 @@ import polars as pl
 from pmskills.config import CTF_EXCHANGE, NEGRISK_EXCHANGE
 from pmskills.paths import DataPaths
 from pmskills.process.markets import market_tokens
+
+log = logging.getLogger(__name__)
 
 # The fields read from the raw files, as DuckDB types; the rest of each record is skipped.
 RAW_COLUMNS = {
@@ -95,6 +98,7 @@ def process_trades(paths: DataPaths) -> list[Path]:
     tokens = (
         market_tokens(pl.scan_parquet(paths.interim_markets_file))
         .select("token_id", "market_id", "event_id")
+        .drop_nulls("token_id")
         .collect()
     )
     assert tokens["token_id"].is_unique().all(), "a token id maps to several markets"
@@ -104,6 +108,7 @@ def process_trades(paths: DataPaths) -> list[Path]:
         files = sorted(month.glob("trades_*.jsonl.gz"))
         if files:
             out = paths.interim_trades_dir / f"{month.name}.parquet"
-            build_month(files, tokens, out)
+            n = build_month(files, tokens, out)
+            log.info("%s: %d fills from %d days", month.name, n, len(files))
             written.append(out)
     return written
