@@ -125,7 +125,8 @@ def test_pnl_null_until_every_market_resolved(table: pl.DataFrame) -> None:
 
 @pytest.mark.unit
 def test_activity_columns(table: pl.DataFrame) -> None:
-    """Number of fills, of taker fills and USDC volume per account and event."""
+    """Number of fills, of taker fills and USDC volume per account and event; counts are integers."""
+    assert table.schema["n_trades"] == table.schema["n_taker"] == pl.Int64
     assert table["n_trades"].to_list() == [2, 3, 1]
     assert table["n_taker"].to_list() == [1, 0, 0]
     assert table["volume"].to_list() == pytest.approx([6.8, 0.6, 1.0])

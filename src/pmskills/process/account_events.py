@@ -46,7 +46,7 @@ def account_events_sql(files: list[Path]) -> str:
                 event_id,
                 sum(direction * shares * (payoff - price)) as pnl,
                 count(*) as n_trades,
-                count_if(is_taker) as n_taker,
+                count_if(is_taker)::bigint as n_taker,  -- HUGEINT, written to parquet as DOUBLE
                 sum(usdc) as volume
             from read_parquet([{paths}]) join tokens using (token_id)
             where event_id is not null
