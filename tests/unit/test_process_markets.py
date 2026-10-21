@@ -133,8 +133,8 @@ def test_event_fields_and_topic(table: pl.DataFrame) -> None:
     rows = {r["market_id"]: r for r in table.iter_rows(named=True)}
     assert rows[1]["event_id"] == 10
     assert rows[1]["event_volume"] == 7.0
-    # Counted before the binary filter: markets 1 to 4 and 10 of event 10 (5 is pre-2023).
-    assert rows[1]["num_markets_per_event"] == 5
+    # Counted before the binary filter: markets 1 to 4, 10 and 12 of event 10 (5 is pre-2023).
+    assert rows[1]["num_markets_per_event"] == 6
     assert rows[1]["tag_label"] == ["Crypto", "Tech", "Politics"]  # by tag id
     assert rows[1]["topic"] == "Tech"
     assert (rows[1]["flag_Politics"], rows[1]["flag_Sports"]) == (1, 0)
