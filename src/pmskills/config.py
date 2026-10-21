@@ -24,6 +24,18 @@ MIN_EVENTS: int = 10
 # summation order.
 PNL_ZERO_TOL: float = 1e-9
 
+# Main event tags. A market's topic is the last of them, in this order, that its event carries;
+# "Others" if none.
+TAGS_MAIN: tuple[str, ...] = (
+    "Sports",
+    "Politics",
+    "Crypto",
+    "Culture",
+    "Economy",
+    "Finance",
+    "Tech",
+)
+
 # Gamma API (markets, events, tags). Keyset pages hold at most 100 records.
 GAMMA_API_URL: str = "https://gamma-api.polymarket.com"
 GAMMA_PAGE_SIZE: int = 100

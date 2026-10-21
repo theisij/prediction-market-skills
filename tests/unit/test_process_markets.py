@@ -1,0 +1,149 @@
+"""Tests for pmskills.process.markets, on hand-written Gamma records."""
+
+import gzip
+import json
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Any
+
+import polars as pl
+import pytest
+
+from pmskills.paths import DataPaths
+from pmskills.process import markets
+
+OLD, NEW = "20261001T000000Z", "20261021T000000Z"
+
+
+def write(path: Path, records: list[dict[str, Any]]) -> None:
+    """Write records as a gzipped JSON lines file."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with gzip.open(path, "wt", encoding="utf-8") as f:
+        for r in records:
+            f.write(json.dumps(r) + "\n")
+
+
+def market(id_: int, event: int | None = 10, **fields: Any) -> dict[str, Any]:
+    """A resolved binary market of `event`, created in 2024; `fields` override."""
+    return {
+        "id": str(id_),
+        "conditionId": f"0xc{id_}",
+        "question": f"Q{id_}?",
+        "slug": f"q{id_}",
+        "volume": "100.5",
+        "createdAt": "2024-01-02T03:04:05.123Z",
+        "closedTime": "2024-02-01 00:00:00+00",
+        "updatedAt": "2026-10-01T00:00:00.5Z",
+        "clobTokenIds": json.dumps([f"{id_}1", f"{id_}2"]),
+        "outcomes": '["Yes", "No"]',
+        "outcomePrices": '["1", "0"]',
+        "events": [] if event is None else [{"id": str(event), "title": "E", "volume": 7}],
+        "description": "ignored",
+        **fields,
+    }
+
+
+def event(id_: int, *labels: str, updated: str = "2026-10-01T00:00:00Z") -> dict[str, Any]:
+    """An event with tags."""
+    return {"id": str(id_), "updatedAt": updated, "tags": [{"label": t, "id": "1"} for t in labels]}
+
+
+@pytest.fixture
+def table(tmp_path: Path) -> pl.DataFrame:
+    """The market table built from two download runs."""
+    raw = DataPaths(tmp_path).raw_markets_dir
+    write(
+        raw / f"markets_{OLD}.jsonl.gz",
+        [
+            market(1, question="old"),  # refreshed in NEW
+            market(2, closedTime="2024-02-01 00:00:00.25+00", outcomePrices='["0.5", "0.5"]'),
+            market(3, outcomes='["A", "B", "C"]', clobTokenIds='["31", "32", "33"]'),
+            market(4, clobTokenIds=None),
+            market(5, createdAt="2022-12-31T23:59:59Z"),
+            market(6, event=None),
+            market(7, event=20, closedTime=None, outcomePrices='["0.6", "0.4"]'),
+        ],
+    )
+    write(raw / f"markets_{NEW}.jsonl.gz", [market(1, updatedAt="2026-10-21T00:00:00Z")])
+    write(raw / f"events_{OLD}.jsonl.gz", [event(10, "Crypto"), event(20, "Sports", "Politics")])
+    write(
+        raw / f"events_{NEW}.jsonl.gz",
+        [event(10, "Politics", "Tech", "Crypto", updated="2026-10-21T00:00:00Z")],
+    )
+    out = markets.process_markets(DataPaths(tmp_path))
+    assert out == DataPaths(tmp_path).interim_markets_file
+    return pl.read_parquet(out).sort("market_id")
+
+
+@pytest.mark.unit
+def test_keeps_binary_markets_since_sample_start(table: pl.DataFrame) -> None:
+    """Non-binary, token-less and pre-2023 markets are dropped; the rest kept once each."""
+    assert table["market_id"].to_list() == [1, 2, 6, 7]
+
+
+@pytest.mark.unit
+def test_latest_download_wins(table: pl.DataFrame) -> None:
+    """A market refreshed in a later run takes the later record."""
+    assert table.filter(market_id=1)["question"].item() == "Q1?"
+
+
+@pytest.mark.unit
+def test_tokens_payoffs_and_times(table: pl.DataFrame) -> None:
+    """First token and its payoff as given; open markets have null payoffs and closing time."""
+    row = table.filter(market_id=2).row(0, named=True)
+    assert (row["token_first"], row["token_second"]) == ("21", "22")
+    assert (row["outcome_first"], row["outcome_second"]) == ("Yes", "No")
+    assert (row["payoff_first"], row["payoff_second"]) == (0.5, 0.5)
+    assert row["created_at"] == datetime(2024, 1, 2, 3, 4, 5, 123000, tzinfo=UTC)
+    assert row["closed_at"] == datetime(2024, 2, 1, 0, 0, 0, 250000, tzinfo=UTC)
+    assert row["volume"] == 100.5
+    open_ = table.filter(market_id=7).row(0, named=True)
+    assert open_["closed_at"] is None
+    assert (open_["payoff_first"], open_["payoff_second"]) == (None, None)
+
+
+@pytest.mark.unit
+def test_event_fields_and_topic(table: pl.DataFrame) -> None:
+    """Event fields from the first event; topic is the last main tag in TAGS_MAIN order."""
+    rows = {r["market_id"]: r for r in table.iter_rows(named=True)}
+    assert rows[1]["event_id"] == 10
+    assert rows[1]["event_volume"] == 7.0
+    # Counted before the binary filter: markets 1 to 4 of event 10 (5 is pre-2023).
+    assert rows[1]["num_markets_per_event"] == 4
+    assert rows[1]["tag_label"] == ["Politics", "Tech", "Crypto"]
+    assert rows[1]["topic"] == "Tech"
+    assert (rows[1]["flag_Politics"], rows[1]["flag_Sports"]) == (1, 0)
+    assert rows[7]["topic"] == "Politics"
+    assert rows[6]["event_id"] is None
+    assert rows[6]["topic"] == "Others"
+
+
+@pytest.mark.unit
+def test_market_tokens_one_row_per_token(table: pl.DataFrame) -> None:
+    """Each market gives a first and a second token with their own payoff."""
+    tokens = markets.market_tokens(table.lazy()).collect().filter(market_id=1).sort("token_id")
+    assert tokens.select("token_id", "outcome", "payoff", "is_first").rows() == [
+        ("11", "Yes", 1.0, True),
+        ("12", "No", 0.0, False),
+    ]
+
+
+@pytest.mark.unit
+def test_token_coverage(table: pl.DataFrame, tmp_path: Path) -> None:
+    """Fills on a token of no market count as unmatched, by number and by USDC volume."""
+
+    def fill(maker_asset: str, taker_asset: str, maker_amt: int, taker_amt: int) -> dict[str, Any]:
+        return {
+            "makerAssetId": maker_asset,
+            "takerAssetId": taker_asset,
+            "makerAmountFilled": str(maker_amt),
+            "takerAmountFilled": str(taker_amt),
+        }
+
+    trades = tmp_path / "trades"
+    write(trades / "2024-01" / "trades_2024-01-02.jsonl.gz", [fill("0", "11", 30, 60)])
+    write(trades / "2024-01" / "trades_2024-01-03.jsonl.gz", [fill("22", "0", 50, 10)])
+    write(trades / "2024-02" / "trades_2024-02-01.jsonl.gz", [fill("99", "0", 10, 10)])
+    shares = markets.token_coverage(table.lazy(), trades)
+    assert shares["fills"] == pytest.approx(1 / 3)
+    assert shares["volume"] == pytest.approx(10 / 50)

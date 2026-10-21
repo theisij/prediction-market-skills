@@ -1,0 +1,190 @@
+"""The market table: data/interim/markets.parquet, one row per binary market.
+
+Reproduces legacy `load_markets`, `load_event_tags` and `build_market_tokens`
+(legacy_code/skill_test/pmlib/data.py) from the Gamma jsonl.gz files in data/raw/markets/. Each
+download run writes new files, so a market can appear in several; its latest `updatedAt` wins.
+
+As in legacy, the first token of `clobTokenIds` is the first outcome, and a token's payoff is its
+final `outcomePrices` entry, used as is (1/0, 0.5/0.5, 0/0). Unlike legacy, open markets stay in,
+with null payoffs and closing time: which events count as resolved is decided per output file.
+"""
+
+from pathlib import Path
+
+import duckdb
+import polars as pl
+
+from pmskills.config import SAMPLE_START, TAGS_MAIN
+from pmskills.paths import DataPaths
+
+# The fields read from the raw files; the rest of each record is skipped by the parser.
+MARKET_SCHEMA: dict[str, pl.DataType] = {
+    "id": pl.String(),
+    "conditionId": pl.String(),
+    "question": pl.String(),
+    "slug": pl.String(),
+    "volume": pl.String(),
+    "createdAt": pl.String(),
+    "closedTime": pl.String(),
+    "updatedAt": pl.String(),
+    "clobTokenIds": pl.String(),
+    "outcomes": pl.String(),
+    "outcomePrices": pl.String(),
+    "events": pl.List(pl.Struct({"id": pl.String, "title": pl.String, "volume": pl.Float64})),
+}
+EVENT_SCHEMA: dict[str, pl.DataType] = {
+    "id": pl.String(),
+    "updatedAt": pl.String(),
+    "tags": pl.List(pl.Struct({"label": pl.String})),
+}
+
+# Gamma timestamps: createdAt and updatedAt as 2023-01-02T03:04:05.123456Z, closedTime as
+# 2023-01-02 03:04:05.123456+00; the number of decimals varies.
+ISO_FORMAT = "%Y-%m-%dT%H:%M:%S%.fZ"
+CLOSED_FORMAT = "%Y-%m-%d %H:%M:%S%.f%#z"
+
+
+def read_raw(raw_dir: Path, name: str, schema: dict[str, pl.DataType]) -> pl.LazyFrame:
+    """The `name` records of every download in `raw_dir`, latest `updatedAt` per id.
+
+    Files are named by their run's start time, so on equal `updatedAt` the later file wins.
+    """
+    files = sorted(raw_dir.glob(f"{name}_*.jsonl.gz"))
+    scans = [
+        pl.scan_ndjson(f, schema=schema).with_columns(file=pl.lit(i)) for i, f in enumerate(files)
+    ]
+    return (
+        pl.concat(scans)
+        .sort(pl.col("updatedAt").str.to_datetime(ISO_FORMAT, time_zone="UTC"), "file")
+        .unique("id", keep="last")
+        .drop("file")
+    )
+
+
+def json_list(col: str) -> pl.Expr:
+    """A JSON-encoded list of strings as a list; null if missing or not a list."""
+    c = pl.col(col)
+    return (
+        pl.when(c.str.starts_with("[") & c.str.ends_with("]"))
+        .then(c)
+        .str.json_decode(pl.List(pl.String))
+    )
+
+
+def event_tags(events: pl.LazyFrame) -> pl.LazyFrame:
+    """Event -> tag labels, one 0/1 flag per main tag, and topic: the last main tag in
+    `TAGS_MAIN` order the event carries (legacy `load_event_tags`)."""
+    labels = pl.col("tag_label")
+    topic = pl.lit(None, pl.String)
+    for tag in TAGS_MAIN:
+        topic = pl.when(labels.list.contains(tag)).then(pl.lit(tag)).otherwise(topic)
+    return events.select(
+        event_id=pl.col("id").cast(pl.Int64),
+        tag_label=pl.col("tags").list.eval(pl.element().struct.field("label")),
+    ).with_columns(
+        *(labels.list.contains(tag).cast(pl.Int64).alias(f"flag_{tag}") for tag in TAGS_MAIN),
+        topic=topic,
+    )
+
+
+def build_markets(markets: pl.LazyFrame, tags: pl.LazyFrame) -> pl.LazyFrame:
+    """The market table from deduplicated raw markets and `event_tags`.
+
+    Markets created before SAMPLE_START are dropped (legacy l.39); markets per event are counted
+    before the binary filter, as legacy counts them on all markets.
+    """
+    event = pl.col("events").list.first()
+    closed_at = pl.col("closedTime").str.to_datetime(CLOSED_FORMAT, time_zone="UTC")
+    tokens, outcomes, prices = (
+        json_list("clobTokenIds"),
+        json_list("outcomes"),
+        json_list("outcomePrices"),
+    )
+    payoff = prices.cast(pl.List(pl.Float64))
+    return (
+        markets.select(
+            market_id=pl.col("id").cast(pl.Int64),
+            condition_id=pl.col("conditionId"),
+            question=pl.col("question"),
+            slug=pl.col("slug"),
+            volume=pl.col("volume").cast(pl.Float64),
+            created_at=pl.col("createdAt").str.to_datetime(ISO_FORMAT, time_zone="UTC"),
+            closed_at=closed_at,
+            token_first=tokens.list.get(0, null_on_oob=True),
+            token_second=tokens.list.get(1, null_on_oob=True),
+            outcome_first=outcomes.list.get(0, null_on_oob=True),
+            outcome_second=outcomes.list.get(1, null_on_oob=True),
+            payoff_first=pl.when(closed_at.is_not_null()).then(
+                payoff.list.get(0, null_on_oob=True)
+            ),
+            payoff_second=pl.when(closed_at.is_not_null()).then(
+                payoff.list.get(1, null_on_oob=True)
+            ),
+            event_id=event.struct.field("id").cast(pl.Int64),
+            event_title=event.struct.field("title"),
+            event_volume=event.struct.field("volume"),
+            n_outcomes=outcomes.list.len(),
+            n_tokens=tokens.list.len(),
+        )
+        .filter(pl.col("created_at") >= pl.lit(SAMPLE_START).cast(pl.Datetime("us", "UTC")))
+        .with_columns(
+            num_markets_per_event=pl.col("condition_id").n_unique().over("event_id").cast(pl.Int64)
+        )
+        .filter((pl.col("n_outcomes") == 2) & (pl.col("n_tokens") == 2))
+        .drop("n_outcomes", "n_tokens")
+        .join(tags, on="event_id", how="left")
+        .with_columns(pl.col("topic").fill_null("Others"))
+    )
+
+
+def market_tokens(markets: pl.LazyFrame) -> pl.LazyFrame:
+    """One row per token of the market table: token id, outcome label, payoff and whether it is
+    the first outcome, plus the market columns (legacy `build_market_tokens`)."""
+    per_token = ("token", "outcome", "payoff")
+    rest = pl.exclude([f"{c}_{side}" for c in per_token for side in ("first", "second")])
+    return pl.concat(
+        markets.select(
+            rest,
+            token_id=pl.col(f"token_{side}"),
+            outcome=pl.col(f"outcome_{side}"),
+            payoff=pl.col(f"payoff_{side}"),
+            is_first=pl.lit(side == "first"),
+        )
+        for side in ("first", "second")
+    )
+
+
+def token_coverage(markets: pl.LazyFrame, trades_dir: Path) -> dict[str, float]:
+    """Share of fills, and of their USDC volume, whose token is in no market of the table.
+
+    Reads every `trades_*.jsonl.gz` under `trades_dir` with DuckDB. A fill exchanges a token for
+    USDC (asset id "0"); the token is the other asset.
+    """
+    tokens = market_tokens(markets).select("token_id").collect()  # noqa: F841 (read by DuckDB)
+    files = (trades_dir / "**" / "trades_*.jsonl.gz").as_posix()
+    shares = duckdb.sql(f"""
+        with fills as (
+            select
+                if(makerAssetId = '0', takerAssetId, makerAssetId) as token,
+                if(makerAssetId = '0', makerAmountFilled, takerAmountFilled)::double as usdc
+            from read_ndjson('{files}', columns = {{
+                makerAssetId: 'VARCHAR', takerAssetId: 'VARCHAR',
+                makerAmountFilled: 'VARCHAR', takerAmountFilled: 'VARCHAR'}})
+        )
+        select
+            avg((t.token_id is null)::double) as fills,
+            sum(if(t.token_id is null, usdc, 0)) / sum(usdc) as volume
+        from fills left join tokens t on fills.token = t.token_id
+    """).fetchone()
+    assert shares is not None
+    return {"fills": shares[0], "volume": shares[1]}
+
+
+def process_markets(paths: DataPaths) -> Path:
+    """Build the market table from the raw files and write it; return its path."""
+    raw = paths.raw_markets_dir
+    out = paths.interim_markets_file
+    out.parent.mkdir(parents=True, exist_ok=True)
+    tags = event_tags(read_raw(raw, "events", EVENT_SCHEMA))
+    build_markets(read_raw(raw, "markets", MARKET_SCHEMA), tags).sink_parquet(out)
+    return out
