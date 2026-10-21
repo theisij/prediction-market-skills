@@ -35,6 +35,11 @@ class DataPaths:
         return self.base_dir / "interim"
 
     @property
+    def interim_markets_file(self) -> Path:
+        """The market table, one row per binary market."""
+        return self.interim_dir / "markets.parquet"
+
+    @property
     def processed_dir(self) -> Path:
         """The monthly classification files."""
         return self.base_dir / "processed"
