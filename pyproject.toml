@@ -14,7 +14,11 @@ dependencies = [
     "polars>=1.40",
     "pyarrow>=16.1",
     "requests>=2.32",
+    "urllib3>=2.0",
 ]
+
+[project.scripts]
+pmskills = "pmskills.cli:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]
