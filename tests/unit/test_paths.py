@@ -1,0 +1,25 @@
+"""Tests for pmskills.paths."""
+
+import dataclasses
+from pathlib import Path
+
+import pytest
+
+from pmskills.paths import DataPaths
+
+
+@pytest.mark.unit
+def test_folders_are_distinct_and_under_base_dir(tmp_path: Path) -> None:
+    """Each stage writes to its own folder under the base directory."""
+    paths = DataPaths(tmp_path)
+    folders = [paths.raw_dir, paths.interim_dir, paths.processed_dir]
+    assert all(f.parent == tmp_path for f in folders)
+    assert len(set(folders)) == 3
+
+
+@pytest.mark.unit
+def test_is_frozen(tmp_path: Path) -> None:
+    """The base directory cannot be changed after construction."""
+    paths = DataPaths(tmp_path)
+    with pytest.raises(dataclasses.FrozenInstanceError):
+        paths.base_dir = tmp_path / "other"  # type: ignore[misc]

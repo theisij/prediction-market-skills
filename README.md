@@ -85,10 +85,10 @@ its PnL.
 2. [x] **Environment pinned with uv.** `pyproject.toml`, `.python-version` and `uv.lock`; install with `uv sync --group test --group lint`.
 3. [x] **Lint and test configuration.** `ruff`, `pytest` with coverage and `pyright` configured in `pyproject.toml` as in jkp-data; tests live in `tests/` (markers `unit`, `integration`, `regression`). Run `uv run ruff check src/ tests/`, `uv run ruff format --check src/ tests/`, `uv run pyright src/`, `uv run pytest`.
 4. [x] **`CLAUDE.md`.** The conventions of this repo for Claude Code sessions.
+5. [x] **Continuous integration.** `.github/workflows/ci.yml` runs lint, format check, lockfile check, type check and tests on every push and pull request to `main`, as in jkp-data.
 
 ### Setup (later, when the code is ready to go public)
 
-- [ ] **Continuous integration.** A GitHub Actions workflow that runs lint, format check, lockfile check, type check and tests on every push and pull request, as in jkp-data.
 - [ ] **Release files.** `LICENSE` (MIT for the code), `DATA_LICENSE`, `CITATION.cff` and `CHANGELOG_DATA.md`, as in jkp-data.
 - [ ] **Publishing and scheduling.** Decide where the monthly classification files are published and which machine runs the monthly job.
 
@@ -103,7 +103,7 @@ market makers are classified by the test like every other account, so there is n
 
 Foundations
 
-1. [ ] **Paths and constants** (#1) (`paths.py`, `config.py`). One `DataPaths` object for the raw, interim and processed folders, and the constants in one place: sample start, the two exchange contract addresses that mark taker orders, the number of draws, the 0.05 and 0.95 cutoffs, the ten-event rule.
+1. [x] **Paths and constants** (#1) (`paths.py`, `config.py`). One `DataPaths` object for the raw, interim and processed folders, and the constants in one place: sample start, the two exchange contract addresses that mark taker orders, the number of draws, the 0.05 and 0.95 cutoffs, the ten-event rule.
 
 Download: raw data as it arrives, never modified
 
