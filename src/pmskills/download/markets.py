@@ -4,7 +4,8 @@ The first download asks the keyset endpoints for every id from 0 to the highest,
 request over parallel connections, so no record is missed whatever its fields. Later runs page
 the keyset endpoints newest update first and stop at the first record not updated since the
 previous run, so they fetch only what changed. (Offset paging on /events and /markets is capped
-at a few thousand records.) Every request asks for both protocol versions. Tags are few and
+at a few thousand records.) Every request asks for both protocol versions, and requests to each
+endpoint are spaced to stay under its rate limit, whatever the number of threads. Tags are few and
 fetched in full on every run. Each run writes new files named by its start time; existing files
 are never touched, so a record can appear in several files and the latest `updatedAt` wins.
 """
@@ -12,6 +13,7 @@ are never touched, so a record can appear in several files and the latest `updat
 import gzip
 import json
 import logging
+import threading
 import time
 from collections.abc import Iterable, Iterator
 from concurrent.futures import ThreadPoolExecutor
@@ -30,9 +32,9 @@ from pmskills.config import (
     GAMMA_BACKOFF,
     GAMMA_CONNECTIONS,
     GAMMA_PAGE_SIZE,
+    GAMMA_RATE,
     GAMMA_REFRESH_OVERLAP,
     GAMMA_RETRIES,
-    GAMMA_SLEEP,
     GAMMA_TIMEOUT,
     GAMMA_VERSIONS,
 )
@@ -43,6 +45,26 @@ log = logging.getLogger(__name__)
 STAMP_FORMAT = "%Y%m%dT%H%M%SZ"
 
 Params = dict[str, str | list[str]]
+
+
+class RateLimiter:
+    """Spaces calls at least 1 / `rate` seconds apart, across all threads that share it."""
+
+    def __init__(self, rate: float) -> None:
+        self.interval = 1 / rate
+        self.lock = threading.Lock()
+        self.next_slot = time.monotonic()
+
+    def wait(self) -> None:
+        """Block until this caller's slot, then reserve the next one."""
+        with self.lock:
+            now = time.monotonic()
+            slot = max(self.next_slot, now)
+            self.next_slot = slot + self.interval
+        time.sleep(slot - now)
+
+
+LIMITERS: dict[str, RateLimiter] = {name: RateLimiter(rate) for name, rate in GAMMA_RATE.items()}
 
 
 def make_session() -> requests.Session:
@@ -64,6 +86,7 @@ def fetch_keyset(
     """Yield every record of a keyset endpoint, all versions, following `next_cursor`."""
     params = {**params, "limit": str(GAMMA_PAGE_SIZE), "version": list(GAMMA_VERSIONS)}
     while True:
+        LIMITERS[key].wait()
         resp = session.get(url, params=params, timeout=GAMMA_TIMEOUT)
         resp.raise_for_status()
         body = resp.json()
@@ -73,22 +96,21 @@ def fetch_keyset(
         if not records or not cursor:
             return
         params = {**params, "after_cursor": cursor}
-        time.sleep(GAMMA_SLEEP)
 
 
-def fetch_offset(session: requests.Session, url: str) -> Iterator[dict[str, Any]]:
-    """Yield every record of a limit/offset endpoint, until a page comes back short."""
+def fetch_offset(session: requests.Session, name: str) -> Iterator[dict[str, Any]]:
+    """Yield every record of the limit/offset endpoint `name`, until a page comes back short."""
     offset = 0
     while True:
         params = {"limit": GAMMA_PAGE_SIZE, "offset": offset}
-        resp = session.get(url, params=params, timeout=GAMMA_TIMEOUT)
+        LIMITERS[name].wait()
+        resp = session.get(f"{GAMMA_API_URL}/{name}", params=params, timeout=GAMMA_TIMEOUT)
         resp.raise_for_status()
         records = resp.json()
         yield from records
         if len(records) < GAMMA_PAGE_SIZE:
             return
         offset += GAMMA_PAGE_SIZE
-        time.sleep(GAMMA_SLEEP)
 
 
 def max_id(session: requests.Session, name: str) -> int:
@@ -236,6 +258,6 @@ def download_markets(
         n = write_jsonl_gz(records, files[name])
         log.info("%s: %d records written to %s", name, n, files[name])
     files["tags"] = out_dir / f"tags_{stamp}.jsonl.gz"
-    n = write_jsonl_gz(fetch_offset(session, f"{GAMMA_API_URL}/tags"), files["tags"])
+    n = write_jsonl_gz(fetch_offset(session, "tags"), files["tags"])
     log.info("tags: %d records written to %s", n, files["tags"])
     return files

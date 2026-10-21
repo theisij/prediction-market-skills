@@ -2,6 +2,8 @@
 
 import gzip
 import json
+import threading
+import time
 from collections.abc import Callable
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
@@ -14,6 +16,7 @@ from pmskills.download import markets
 from pmskills.paths import DataPaths
 
 T0 = datetime(2026, 1, 1, tzinfo=UTC)
+REAL_SLEEP = time.sleep  # captured before the autouse fixture stubs it out
 
 
 class FakeResponse:
@@ -119,7 +122,7 @@ def test_scan_ids_finds_every_record(caplog: pytest.LogCaptureFixture) -> None:
 def test_fetch_offset_stops_on_short_page() -> None:
     """Offsets advance by the page size and paging stops at the first short page."""
     session = FakeSession(gamma({"tags": [{"id": str(i)} for i in range(5)]}))
-    got = list(markets.fetch_offset(session, "x/tags"))  # type: ignore[arg-type]
+    got = list(markets.fetch_offset(session, "tags"))  # type: ignore[arg-type]
     assert len(got) == 5
     assert [p["offset"] for _, p in session.calls] == [0, 2, 4]
 
@@ -188,3 +191,26 @@ def test_end_date_window_is_sent_to_events_and_markets(tmp_path: Path) -> None:
     assert all(p["end_date_min"] == "2025-01-01T00:00:00Z" for p in keyset)
     assert all(p["end_date_max"] == "2025-01-08T00:00:00Z" for p in keyset)
     assert all("end_date_min" not in p for url, p in session.calls if url.endswith("/tags"))
+
+
+@pytest.mark.unit
+def test_rate_limiter_caps_rate_across_threads(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Eight threads sharing one limiter together make no more calls than its rate allows."""
+    monkeypatch.setattr(time, "sleep", REAL_SLEEP)
+    limiter = markets.RateLimiter(rate=500)
+    stamps: list[float] = []
+
+    def worker() -> None:
+        for _ in range(10):
+            limiter.wait()
+            stamps.append(time.monotonic())
+
+    threads = [threading.Thread(target=worker) for _ in range(8)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    stamps.sort()
+    assert len(stamps) == 80
+    # 80 calls at 500/s span at least 79 intervals of 2 ms (small allowance for clock jitter).
+    assert stamps[-1] - stamps[0] >= 0.95 * 79 / 500
