@@ -18,6 +18,13 @@ def test_folders_are_distinct_and_under_base_dir(tmp_path: Path) -> None:
 
 
 @pytest.mark.unit
+def test_interim_markets_file_is_under_interim(tmp_path: Path) -> None:
+    """The market table is written inside the interim folder."""
+    paths = DataPaths(tmp_path)
+    assert paths.interim_markets_file.parent == paths.interim_dir
+
+
+@pytest.mark.unit
 def test_is_frozen(tmp_path: Path) -> None:
     """The base directory cannot be changed after construction."""
     paths = DataPaths(tmp_path)
@@ -30,10 +37,3 @@ def test_raw_markets_dir_is_under_raw(tmp_path: Path) -> None:
     """The Gamma download writes inside the raw folder."""
     paths = DataPaths(tmp_path)
     assert paths.raw_markets_dir.parent == paths.raw_dir
-
-
-@pytest.mark.unit
-def test_interim_markets_file_is_under_interim(tmp_path: Path) -> None:
-    """The market table is written inside the interim folder."""
-    paths = DataPaths(tmp_path)
-    assert paths.interim_markets_file.parent == paths.interim_dir
