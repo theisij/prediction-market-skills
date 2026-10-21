@@ -20,6 +20,7 @@ class FakeResponse:
     """A 200 response with a fixed JSON body."""
 
     def __init__(self, body: Any) -> None:
+        """Hold the body."""
         self.status_code, self.body, self.text = 200, body, json.dumps(body)
 
     def json(self) -> Any:
@@ -31,7 +32,10 @@ class FakeSubgraph:
     """Serves `rows` like the subgraph: filtered by timestamp, ordered by (timestamp, id), each
     alias p<j> skipping $s<j> rows. `fail(n)` may return an error body for the n-th request."""
 
-    def __init__(self, rows: list[dict[str, Any]], fail: Callable[[int], Any] = lambda n: None):
+    def __init__(
+        self, rows: list[dict[str, Any]], fail: Callable[[int], Any] = lambda n: None
+    ) -> None:
+        """Serve `rows`, failing request n with the message `fail(n)` unless it is None."""
         self.rows = sorted(rows, key=lambda r: (int(r["timestamp"]), r["id"]))
         self.fail = fail
         self.calls: list[dict[str, Any]] = []
@@ -146,9 +150,35 @@ def test_duplicate_rows_stop_the_run(tmp_path: Path) -> None:
     """A response repeating a fill is never written."""
     subgraph = FakeSubgraph(ROWS)
     subgraph.rows = [subgraph.rows[1], *subgraph.rows]  # the first fill of the day, twice
-    with pytest.raises(trades.FatalError, match="duplicate"):
+    with pytest.raises(trades.FatalError, match="order"):
         run(tmp_path, subgraph)
     assert (
         trades.part_file(trades.day_file(DataPaths(tmp_path).raw_trades_dir, DAY)).stat().st_size
         == 0
+    )
+
+
+@pytest.mark.unit
+def test_tie_order_changing_between_requests_stops_the_run(tmp_path: Path) -> None:
+    """If a later request orders a second's fills differently (another indexer), skipping by
+    count would drop one fill and repeat another, so the run stops instead."""
+    subgraph = FakeSubgraph(ROWS)
+    post = subgraph.post
+
+    def reorder(url: str, json: dict[str, Any], timeout: float) -> FakeResponse:
+        """From the second request on, serve ties in descending id order."""
+        if subgraph.calls:
+            subgraph.rows.sort(key=lambda r: (int(r["timestamp"]), [-ord(c) for c in r["id"]]))
+        return post(url, json, timeout)
+
+    subgraph.post = reorder  # type: ignore[method-assign]
+    with pytest.raises(trades.FatalError, match="order"):
+        run(tmp_path, subgraph)
+    assert (
+        len(
+            trades.part_file(trades.day_file(DataPaths(tmp_path).raw_trades_dir, DAY))
+            .read_text()
+            .splitlines()
+        )
+        == 6
     )

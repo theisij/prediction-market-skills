@@ -33,6 +33,8 @@ def main(argv: list[str] | None = None) -> None:
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(name)s %(message)s")
     paths = DataPaths(args.data_dir)
     if args.source == "trades":
+        if args.end_date_min or args.end_date_max:
+            parser.error("the end-date window applies to markets only")
         key = os.environ.get("GRAPH_API_KEY")
         if not key:
             parser.error("GRAPH_API_KEY is not set (uv run --env-file .env pmskills ...)")

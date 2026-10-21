@@ -22,6 +22,7 @@ import threading
 import time
 from concurrent.futures import FIRST_EXCEPTION, ThreadPoolExecutor, wait
 from datetime import UTC, date, datetime, timedelta
+from itertools import pairwise
 from pathlib import Path
 from typing import Any
 
@@ -161,6 +162,8 @@ def fetch(
                 json={"query": build_query(pages), "variables": variables},
                 timeout=GRAPH_TIMEOUT,
             )
+            if resp.status_code in (401, 402, 403):
+                raise FatalError(f"HTTP {resp.status_code}: {resp.text[:200]}")
             if resp.status_code == 429 or resp.status_code >= 500:
                 error = f"HTTP {resp.status_code}"
             else:
@@ -170,7 +173,7 @@ def fetch(
                     data = body["data"]
                     return [r for j in range(pages) for r in data[f"p{j}"]], pages
                 error = str(errors or f"HTTP {resp.status_code}: {resp.text[:200]}")
-        except (requests.RequestException, ValueError, KeyError, TypeError) as e:
+        except (requests.RequestException, ValueError, KeyError, TypeError, AttributeError) as e:
             error = repr(e)
         if any(f in error.lower() for f in FATAL_ERRORS):
             raise FatalError(error)
@@ -178,13 +181,20 @@ def fetch(
     raise FatalError(f"ts={ts} skip={skip} failed {GRAPH_RETRIES} times: {error[:300]}")
 
 
-def check_rows(rows: list[dict[str, Any]], ts: int, end: int, pages: int) -> None:
-    """Raise FatalError unless the rows are in timestamp order, within [ts, end), ids unique."""
-    stamps = [int(r["timestamp"]) for r in rows]
-    if len(rows) > pages * GRAPH_PAGE_SIZE or len({r["id"] for r in rows}) != len(rows):
-        raise FatalError(f"response at ts={ts}: too many or duplicate rows")
-    if stamps and not (ts <= stamps[0] and stamps[-1] < end and stamps == sorted(stamps)):
-        raise FatalError(f"response at ts={ts}: timestamps out of order or outside the day")
+def check_rows(rows: list[dict[str, Any]], after: tuple[int, str], end: int, pages: int) -> None:
+    """Raise FatalError unless the rows continue strictly in (timestamp, id) order from `after`,
+    the last stored fill, and end before `end`.
+
+    The skip over a second's stored rows is exact only if every request returns that second's
+    fills in id order; this catches an indexer that does not.
+    """
+    keys = [(int(r["timestamp"]), r["id"]) for r in rows]
+    if len(rows) > pages * GRAPH_PAGE_SIZE:
+        raise FatalError(f"response after {after}: more rows than asked for")
+    if keys and not (
+        after < keys[0] and keys[-1][0] < end and all(a < b for a, b in pairwise(keys))
+    ):
+        raise FatalError(f"response after {after}: not in (timestamp, id) order or outside the day")
 
 
 def tied(rows: list[dict[str, Any]]) -> int:
@@ -204,8 +214,8 @@ def next_position(rows: list[dict[str, Any]], ts: int, skip: int) -> tuple[int, 
     return (last, skip + len(rows)) if last == ts else (last, tied(rows))
 
 
-def resume_point(part: Path, start: int) -> tuple[int, int]:
-    """The (timestamp, skip) to resume a day from its `.part` file; (start, 0) if it is empty.
+def resume_point(part: Path, start: int) -> tuple[int, int, tuple[int, str]]:
+    """The (timestamp, skip, last stored fill) to resume a day from its `.part` file.
 
     A line cut short by a crash is truncated first. Then the tail is read, doubling the read
     until it holds a row of an earlier second, to count the rows of the last second.
@@ -230,9 +240,10 @@ def resume_point(part: Path, start: int) -> tuple[int, int]:
             rows = [json.loads(line) for line in lines]
             n = tied(rows)
             if n < len(rows) or begin == 0:
-                return int(rows[-1]["timestamp"]), n
+                last = (int(rows[-1]["timestamp"]), rows[-1]["id"])
+                return last[0], n, last
             chunk *= 2
-    return start, 0
+    return start, 0, (start - 1, "")
 
 
 def finish_day(part: Path, out: Path) -> int:
@@ -267,17 +278,18 @@ def download_day(
     part = part_file(out)
     out.parent.mkdir(parents=True, exist_ok=True)
     start, end = day_bounds(day)
-    ts, skip = resume_point(part, start) if part.exists() else (start, 0)
+    ts, skip, after = resume_point(part, start) if part.exists() else (start, 0, (start - 1, ""))
     with open(part, "ab") as f:
         while not stop.is_set():
             t = time.monotonic()
             rows, pages = fetch(session, url, ts, end, skip, stats)
-            check_rows(rows, ts, end, pages)
+            check_rows(rows, after, end, pages)
             if rows:
                 f.write("".join(json.dumps(r) + "\n" for r in rows).encode())
                 f.flush()
                 os.fsync(f.fileno())
                 ts, skip = next_position(rows, ts, skip)
+                after = (int(rows[-1]["timestamp"]), rows[-1]["id"])
             stats.response(len(rows), time.monotonic() - t)
             if len(rows) < pages * GRAPH_PAGE_SIZE:
                 break
@@ -311,13 +323,15 @@ def download_trades(
     stop, stats = threading.Event(), Stats(len(todo))
     with ThreadPoolExecutor(connections) as pool:
         futures = [pool.submit(download_day, session, url, raw_dir, d, stop, stats) for d in todo]
-        done, _ = wait(futures, return_when=FIRST_EXCEPTION)
-        failed = [f for f in done if f.exception()]
-        if failed:
-            # Running days store their current response and stop; queued days never start.
+        try:
+            wait(futures, return_when=FIRST_EXCEPTION)
+        finally:
+            # After a failed day or Ctrl-C, running days store their current response and stop,
+            # and queued days never start.
             stop.set()
             for f in futures:
                 f.cancel()
+    failed = [f for f in futures if not f.cancelled() and f.exception()]
     with stats.lock:
         stats.log()
     if failed:
