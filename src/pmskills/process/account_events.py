@@ -33,10 +33,13 @@ def event_resolution(markets: pl.LazyFrame) -> pl.LazyFrame:
 
 def account_events_sql(files: list[Path]) -> str:
     """DuckDB query of the account-event table of the trade files `files`, with a `tokens` table
-    (token id, payoff) and an `events` table (`event_resolution`) in scope.
+    (token id, event id, payoff) and an `events` table (`event_resolution`) in scope.
 
-    The PnL is set to null explicitly for open events, as `sum` skips the null payoffs of open
-    markets. A summed PnL with |PnL| < PNL_ZERO_TOL is set to exactly 0.
+    The event id comes from `tokens`, not from the trade files, so a market table rebuilt after
+    the trade table cannot leave the two out of step. The PnL is set to null explicitly for open
+    events, as `sum` skips the null payoffs of open markets. A summed PnL with
+    |PnL| < PNL_ZERO_TOL is set to exactly 0. Rows are sorted by account, so the skill test can
+    take accounts in batches of consecutive rows.
     """
     paths = ", ".join(f"'{f.as_posix()}'" for f in files)
     return f"""
@@ -48,8 +51,10 @@ def account_events_sql(files: list[Path]) -> str:
                 count(*) as n_trades,
                 count_if(is_taker)::bigint as n_taker,  -- HUGEINT, written to parquet as DOUBLE
                 sum(usdc) as volume
-            from read_parquet([{paths}]) join tokens using (token_id)
-            where event_id is not null
+            from (
+                select account, token_id, direction, shares, price, usdc, is_taker
+                from read_parquet([{paths}])
+            ) join tokens using (token_id)
             group by account, event_id
         )
         select
@@ -71,8 +76,15 @@ def process_account_events(paths: DataPaths) -> Path:
     The file is written next to its final path and renamed, so a killed run leaves no partial table.
     """
     markets = pl.scan_parquet(paths.interim_markets_file)
-    tokens = market_tokens(markets).select("token_id", "payoff").collect()
-    events = event_resolution(markets).collect()
+    tokens, events = pl.collect_all(
+        [
+            market_tokens(markets)
+            .filter(pl.col("event_id").is_not_null())
+            .select("token_id", "event_id", "payoff"),
+            event_resolution(markets),
+        ]
+    )
+    assert tokens["token_id"].is_unique().all(), "a token id maps to several markets"
     files = sorted(paths.interim_trades_dir.glob("*.parquet"))
     out = paths.interim_account_events_file
     tmp = out.with_suffix(".tmp")

@@ -63,7 +63,8 @@ def table(tmp_path: Path) -> pl.DataFrame:
     """The account-event table of two months of fills.
 
     Event 10 (market 1) resolved; event 20 has a resolved market 2 and an open market 3; event 30
-    has two resolved markets, 4 and 5. Token 99 is in no market.
+    has two resolved markets, 4 and 5. Token 99 is in no market. Two event ids in the trade files
+    are stale, as if the market table had been rebuilt since: a null for token 41 and 99 for 99.
     """
     paths = DataPaths(tmp_path)
     paths.interim_trades_dir.mkdir(parents=True)
@@ -82,13 +83,13 @@ def table(tmp_path: Path) -> pl.DataFrame:
             (BOB, "21", 1, 2.0, 0.50, False, 20),
             (ALICE, "41", 1, 1.0, 0.10, False, 30),
             (ALICE, "41", 1, 1.0, 0.20, False, 30),
-            (ALICE, "99", 1, 5.0, 0.50, True, None),
+            (ALICE, "99", 1, 5.0, 0.50, True, 99),
         ]
     ).write_parquet(paths.interim_trades_dir / "2024-01.parquet")
     trades(
         [
             (ALICE, "11", -1, 4.0, 0.70, False, 10),
-            (ALICE, "41", -1, 2.0, 0.15, False, 30),
+            (ALICE, "41", -1, 2.0, 0.15, False, None),
         ]
     ).write_parquet(paths.interim_trades_dir / "2024-02.parquet")
     return pl.read_parquet(process_account_events(paths))
@@ -96,8 +97,9 @@ def table(tmp_path: Path) -> pl.DataFrame:
 
 @pytest.mark.unit
 def test_one_row_per_account_event(table: pl.DataFrame) -> None:
-    """Fills of one account and event in different months share a row; fills in no event are
-    dropped; rows are sorted by account and event."""
+    """Fills of one account and event in different months share a row; the event comes from the
+    market table, so fills of tokens in no market are dropped whatever event id the trade files
+    hold; rows are sorted by account and event."""
     assert table.select("account", "event_id").rows() == [(ALICE, 10), (ALICE, 30), (BOB, 20)]
 
 
