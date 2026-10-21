@@ -17,7 +17,8 @@ def main(argv: list[str] | None = None) -> None:
     download = stages.add_parser("download", help="download raw data")
     download.add_argument("source", choices=["markets"])
     window = (
-        "only events and markets ending in this window (development; use a separate --data-dir)"
+        "only events and markets ending between 00:00 UTC of these dates "
+        "(development; use a separate --data-dir)"
     )
     download.add_argument("--end-date-min", type=date.fromisoformat, help=window)
     download.add_argument("--end-date-max", type=date.fromisoformat, help=window)

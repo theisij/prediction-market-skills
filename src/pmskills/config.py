@@ -39,7 +39,7 @@ GAMMA_GZIP_LEVEL: int = 1
 GAMMA_VERSIONS: tuple[str, ...] = ("v1", "v2")
 GAMMA_TIMEOUT: float = 30.0  # seconds per request
 GAMMA_RETRIES: int = 5
-GAMMA_BACKOFF: float = 1.0  # retry waits grow as GAMMA_BACKOFF * 2^n seconds
+GAMMA_BACKOFF: float = 1.0  # retry waits: 0, then GAMMA_BACKOFF * 2, 4, 8, 16 s (urllib3 2.x)
 
 # A refresh fetches records updated since the previous run's start minus this overlap, so a clock
 # difference with the server cannot drop records.

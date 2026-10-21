@@ -126,10 +126,14 @@ def max_id(session: requests.Session, name: str) -> int:
 
 
 def fetch_id_block(session: requests.Session, name: str, start: int) -> list[dict[str, Any]]:
-    """Every record of `name` with an id in [start, start + GAMMA_PAGE_SIZE), open or closed."""
+    """Every record of `name` with an id in [start, start + GAMMA_PAGE_SIZE), open or closed.
+
+    One request: the block fits in one page, and the API sends a cursor after a full page anyway.
+    """
     ids = [str(i) for i in range(start, start + GAMMA_PAGE_SIZE)]
     url = f"{GAMMA_API_URL}/{name}/keyset"
-    return list(fetch_keyset(session, url, name, {"id": ids, "closed": "any"}))
+    records = fetch_keyset(session, url, name, {"id": ids, "closed": "any"})
+    return list(islice(records, GAMMA_PAGE_SIZE))
 
 
 def scan_ids(session: requests.Session, name: str, top: int) -> Iterator[dict[str, Any]]:

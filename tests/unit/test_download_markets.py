@@ -56,7 +56,11 @@ def gamma(db: dict[str, list[dict[str, Any]]]) -> Callable[[str, dict[str, Any]]
             return db["tags"][params["offset"] : params["offset"] + limit]
         name = url.split("/")[-2]
         if "id" in params:
-            return {name: [r for r in db[name] if r["id"] in params["id"]]}
+            # Like the live API: a cursor after a full page, then an empty page.
+            rows = (
+                [] if "after_cursor" in params else [r for r in db[name] if r["id"] in params["id"]]
+            )
+            return {name: rows, **({"next_cursor": "end"} if len(rows) == limit else {})}
         rows = sorted(
             (r for r in db[name] if str(r["closed"]).lower() == params["closed"]),
             key=lambda r: int(r["id"]) if params["order"] == "id" else r["updatedAt"],
@@ -226,3 +230,5 @@ def test_scan_ids_bounds_blocks_in_flight(monkeypatch: pytest.MonkeyPatch) -> No
     next(stream)
     assert len(session.calls) <= 2 * 2 + 1
     assert len(list(stream)) == 39
+    # Every block is full, and still costs one request, not a second one for the empty page.
+    assert len(session.calls) == 20
