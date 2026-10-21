@@ -30,6 +30,11 @@ class DataPaths:
         return self.raw_dir / "markets"
 
     @property
+    def raw_trades_dir(self) -> Path:
+        """Exchange fills from the subgraph, one folder per month, one file per day."""
+        return self.raw_dir / "trades"
+
+    @property
     def interim_dir(self) -> Path:
         """Analysis tables built from the raw data."""
         return self.base_dir / "interim"
