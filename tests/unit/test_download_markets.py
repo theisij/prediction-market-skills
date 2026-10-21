@@ -44,16 +44,19 @@ class FakeSession:
 
 
 def gamma(db: dict[str, list[dict[str, Any]]]) -> Callable[[str, dict[str, Any]], Any]:
-    """A fake Gamma API serving `db`: keyset events/markets by update time, offset tags."""
+    """A fake Gamma API serving `db`: offset tags; keyset events/markets by id list, or open or
+    closed sorted newest first by `order` (update time or id)."""
 
     def route(url: str, params: dict[str, Any]) -> Any:
         limit = int(params["limit"])
         if url.endswith("/tags"):
             return db["tags"][params["offset"] : params["offset"] + limit]
         name = url.split("/")[-2]
+        if "id" in params:
+            return {name: [r for r in db[name] if r["id"] in params["id"]]}
         rows = sorted(
             (r for r in db[name] if str(r["closed"]).lower() == params["closed"]),
-            key=lambda r: r["updatedAt"],
+            key=lambda r: int(r["id"]) if params["order"] == "id" else r["updatedAt"],
             reverse=True,
         )
         start = int(params.get("after_cursor", 0))
@@ -86,9 +89,27 @@ def test_fetch_keyset_follows_cursor() -> None:
     """All pages are read in order, each request carrying the previous page's cursor."""
     rows = [record(i, T0 - timedelta(days=i)) for i in range(5)]
     session = FakeSession(gamma({"markets": rows}))
-    got = list(markets.fetch_keyset(session, "x/markets/keyset", "markets", {"closed": "true"}))  # type: ignore[arg-type]
+    params = {"closed": "true", "order": "updatedAt"}
+    got = list(markets.fetch_keyset(session, "x/markets/keyset", "markets", params))  # type: ignore[arg-type]
     assert [r["id"] for r in got] == ["0", "1", "2", "3", "4"]
     assert [p.get("after_cursor") for _, p in session.calls] == [None, "2", "4"]
+    # The API returns v1 records only, unless asked for every version.
+    assert all(p["version"] == list(config.GAMMA_VERSIONS) for _, p in session.calls)
+
+
+@pytest.mark.unit
+def test_scan_ids_finds_every_record() -> None:
+    """The id scan returns every record up to the highest id, open or closed, in id order."""
+    ids = [0, 3, 4, 7]  # sparse, and the highest id is closed
+    rows = [record(i, T0 - timedelta(days=i), closed=i != 7 and i % 2 == 0) for i in ids]
+    session = FakeSession(gamma({"markets": rows}))
+    top = markets.max_id(session, "markets")  # type: ignore[arg-type]
+    assert top == 7
+    got = list(markets.scan_ids(session, "markets", top))  # type: ignore[arg-type]
+    assert [r["id"] for r in got] == ["0", "3", "4", "7"]
+    blocks = [p for _, p in session.calls if "id" in p]
+    assert [b["id"] for b in blocks] == [["0", "1"], ["2", "3"], ["4", "5"], ["6", "7"]]
+    assert all(b["closed"] == "any" for b in blocks)
 
 
 @pytest.mark.unit
@@ -105,7 +126,9 @@ def test_updated_since_stops_requesting_pages() -> None:
     """A cutoff inside the first page costs one request, not one per page."""
     rows = [record(i, T0 - timedelta(days=i)) for i in range(6)]
     session = FakeSession(gamma({"markets": rows}))
-    stream = markets.fetch_keyset(session, "x/markets/keyset", "markets", {"closed": "true"})  # type: ignore[arg-type]
+    stream = markets.fetch_keyset(
+        session, "x/markets/keyset", "markets", {"closed": "true", "order": "updatedAt"}
+    )  # type: ignore[arg-type]
     got = list(markets.updated_since(stream, T0 - timedelta(hours=12)))
     assert [r["id"] for r in got] == ["0"]
     assert len(session.calls) == 1

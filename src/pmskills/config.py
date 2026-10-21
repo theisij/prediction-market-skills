@@ -28,6 +28,9 @@ PNL_ZERO_TOL: float = 1e-9
 GAMMA_API_URL: str = "https://gamma-api.polymarket.com"
 GAMMA_PAGE_SIZE: int = 100
 GAMMA_SLEEP: float = 0.1  # seconds between pages
+GAMMA_CONNECTIONS: int = 8  # parallel requests in the first, full download
+# Protocol versions to request; the API returns only v1 unless asked for both.
+GAMMA_VERSIONS: tuple[str, ...] = ("v1", "v2")
 GAMMA_TIMEOUT: float = 30.0  # seconds per request
 GAMMA_RETRIES: int = 5
 GAMMA_BACKOFF: float = 1.0  # retry waits grow as GAMMA_BACKOFF * 2^n seconds

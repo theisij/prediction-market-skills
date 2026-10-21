@@ -1,8 +1,10 @@
 """Events, markets and tags from the Gamma API, as jsonl.gz files in data/raw/markets/.
 
-Events and markets come from the keyset endpoints, newest update first; offset paging on
-/events and /markets is capped at a few thousand records. A later run stops paging at the first
-record not updated since the previous run, so it fetches only what changed. Tags are few and
+The first download asks the keyset endpoints for every id from 0 to the highest, 100 ids per
+request over parallel connections, so no record is missed whatever its fields. Later runs page
+the keyset endpoints newest update first and stop at the first record not updated since the
+previous run, so they fetch only what changed. (Offset paging on /events and /markets is capped
+at a few thousand records.) Every request asks for both protocol versions. Tags are few and
 fetched in full on every run. Each run writes new files named by its start time; existing files
 are never touched, so a record can appear in several files and the latest `updatedAt` wins.
 """
@@ -12,7 +14,9 @@ import json
 import logging
 import time
 from collections.abc import Iterable, Iterator
+from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, date, datetime
+from functools import partial
 from itertools import chain, takewhile
 from pathlib import Path
 from typing import Any
@@ -24,17 +28,21 @@ from urllib3.util.retry import Retry
 from pmskills.config import (
     GAMMA_API_URL,
     GAMMA_BACKOFF,
+    GAMMA_CONNECTIONS,
     GAMMA_PAGE_SIZE,
     GAMMA_REFRESH_OVERLAP,
     GAMMA_RETRIES,
     GAMMA_SLEEP,
     GAMMA_TIMEOUT,
+    GAMMA_VERSIONS,
 )
 from pmskills.paths import DataPaths
 
 log = logging.getLogger(__name__)
 
 STAMP_FORMAT = "%Y%m%dT%H%M%SZ"
+
+Params = dict[str, str | list[str]]
 
 
 def make_session() -> requests.Session:
@@ -46,15 +54,15 @@ def make_session() -> requests.Session:
         respect_retry_after_header=True,
     )
     session = requests.Session()
-    session.mount("https://", HTTPAdapter(max_retries=retry))
+    session.mount("https://", HTTPAdapter(max_retries=retry, pool_maxsize=GAMMA_CONNECTIONS))
     return session
 
 
 def fetch_keyset(
-    session: requests.Session, url: str, key: str, params: dict[str, str]
+    session: requests.Session, url: str, key: str, params: Params
 ) -> Iterator[dict[str, Any]]:
-    """Yield every record of a keyset endpoint, following `next_cursor` page by page."""
-    params = {**params, "limit": str(GAMMA_PAGE_SIZE)}
+    """Yield every record of a keyset endpoint, all versions, following `next_cursor`."""
+    params = {**params, "limit": str(GAMMA_PAGE_SIZE), "version": list(GAMMA_VERSIONS)}
     while True:
         resp = session.get(url, params=params, timeout=GAMMA_TIMEOUT)
         resp.raise_for_status()
@@ -83,6 +91,38 @@ def fetch_offset(session: requests.Session, url: str) -> Iterator[dict[str, Any]
         time.sleep(GAMMA_SLEEP)
 
 
+def max_id(session: requests.Session, name: str) -> int:
+    """The highest id of `name` ("events" or "markets"), open or closed."""
+    url = f"{GAMMA_API_URL}/{name}/keyset"
+    params: Params = {"order": "id", "ascending": "false"}
+    return max(
+        int(next(fetch_keyset(session, url, name, {**params, "closed": closed}))["id"])
+        for closed in ("true", "false")
+    )
+
+
+def fetch_id_block(session: requests.Session, name: str, start: int) -> list[dict[str, Any]]:
+    """Every record of `name` with an id in [start, start + GAMMA_PAGE_SIZE), open or closed."""
+    ids = [str(i) for i in range(start, start + GAMMA_PAGE_SIZE)]
+    url = f"{GAMMA_API_URL}/{name}/keyset"
+    return list(fetch_keyset(session, url, name, {"id": ids, "closed": "any"}))
+
+
+def scan_ids(session: requests.Session, name: str, top: int) -> Iterator[dict[str, Any]]:
+    """Every record of `name` with an id up to `top`, in id blocks over parallel connections."""
+    starts = range(0, top + 1, GAMMA_PAGE_SIZE)
+    step = max(1, len(starts) // 10)
+    pool = ThreadPoolExecutor(GAMMA_CONNECTIONS)
+    try:
+        for i, block in enumerate(pool.map(partial(fetch_id_block, session, name), starts), 1):
+            yield from block
+            if i % step == 0:
+                log.info("%s: %d of %d id blocks", name, i, len(starts))
+    finally:
+        # On an error, drop the blocks not yet started instead of fetching them all first.
+        pool.shutdown(cancel_futures=True)
+
+
 def updated_since(
     records: Iterable[dict[str, Any]], cutoff: datetime | None
 ) -> Iterable[dict[str, Any]]:
@@ -93,6 +133,29 @@ def updated_since(
     if cutoff is None:
         return records
     return takewhile(lambda r: datetime.fromisoformat(r["updatedAt"]) >= cutoff, records)
+
+
+def fetch_updated(
+    session: requests.Session, name: str, cutoff: datetime | None, window: Params
+) -> Iterator[dict[str, Any]]:
+    """Records of `name` updated since `cutoff` (all if None), restricted to `window`."""
+    url = f"{GAMMA_API_URL}/{name}/keyset"
+    # Without ids, closed=any is refused and /markets/keyset defaults to open markets only, so
+    # ask for closed and open separately. Each stream is sorted by update time on its own, so
+    # the cutoff applies per stream.
+    streams = (
+        updated_since(
+            fetch_keyset(
+                session,
+                url,
+                name,
+                {"order": "updatedAt", "ascending": "false", "closed": closed, **window},
+            ),
+            cutoff,
+        )
+        for closed in ("true", "false")
+    )
+    return chain.from_iterable(streams)
 
 
 def last_download(raw_dir: Path, name: str) -> datetime | None:
@@ -127,13 +190,14 @@ def download_markets(
     end_date_min: date | None = None,
     end_date_max: date | None = None,
 ) -> dict[str, Path]:
-    """Download events and markets updated since the last run, and all tags; return the files.
+    """Download events and markets (all on the first run, else those updated since the last
+    run) and all tags; return the files written.
 
     `end_date_min` and `end_date_max` restrict events and markets to those ending in that window,
     a small universe for development. Use a separate data folder for such runs: the next run's
     cutoff comes from the file names and does not know about the window.
     """
-    window = {
+    window: Params = {
         param: f"{d.isoformat()}T00:00:00Z"
         for param, d in (("end_date_min", end_date_min), ("end_date_max", end_date_max))
         if d is not None
@@ -144,24 +208,16 @@ def download_markets(
     files: dict[str, Path] = {}
     for name in ("events", "markets"):
         last = last_download(out_dir, name)
-        cutoff = None if last is None else last - GAMMA_REFRESH_OVERLAP
-        log.info("%s: fetching %s", name, "all" if cutoff is None else f"updated since {cutoff}")
-        # /markets/keyset hides closed markets by default, so ask for both explicitly. Each
-        # stream is sorted by update time on its own, so the cutoff applies per stream.
-        streams = (
-            updated_since(
-                fetch_keyset(
-                    session,
-                    f"{GAMMA_API_URL}/{name}/keyset",
-                    name,
-                    {"order": "updatedAt", "ascending": "false", "closed": closed, **window},
-                ),
-                cutoff,
-            )
-            for closed in ("true", "false")
-        )
+        if last is None and not window:
+            top = max_id(session, name)
+            log.info("%s: first download, every id up to %d", name, top)
+            records: Iterable[dict[str, Any]] = scan_ids(session, name, top)
+        else:
+            cutoff = None if last is None else last - GAMMA_REFRESH_OVERLAP
+            log.info("%s: fetching %s", name, "all" if cutoff is None else f"since {cutoff}")
+            records = fetch_updated(session, name, cutoff, window)
         files[name] = out_dir / f"{name}_{stamp}.jsonl.gz"
-        n = write_jsonl_gz(chain.from_iterable(streams), files[name])
+        n = write_jsonl_gz(records, files[name])
         log.info("%s: %d records written to %s", name, n, files[name])
     files["tags"] = out_dir / f"tags_{stamp}.jsonl.gz"
     n = write_jsonl_gz(fetch_offset(session, f"{GAMMA_API_URL}/tags"), files["tags"])
