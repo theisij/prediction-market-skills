@@ -23,3 +23,10 @@ def test_is_frozen(tmp_path: Path) -> None:
     paths = DataPaths(tmp_path)
     with pytest.raises(dataclasses.FrozenInstanceError):
         paths.base_dir = tmp_path / "other"  # type: ignore[misc]
+
+
+@pytest.mark.unit
+def test_raw_markets_dir_is_under_raw(tmp_path: Path) -> None:
+    """The Gamma download writes inside the raw folder."""
+    paths = DataPaths(tmp_path)
+    assert paths.raw_markets_dir.parent == paths.raw_dir

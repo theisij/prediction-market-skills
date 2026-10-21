@@ -1,6 +1,6 @@
 """Constants of the pipeline. No other module hard-codes a number or an address."""
 
-from datetime import date
+from datetime import date, timedelta
 
 # First day of trades in the sample; the first classification file is for 2023-01-31.
 SAMPLE_START: date = date(2023, 1, 1)
@@ -23,3 +23,15 @@ MIN_EVENTS: int = 10
 # A summed PnL with |PnL| below this ($) is set to exactly 0, so its sign does not depend on
 # summation order.
 PNL_ZERO_TOL: float = 1e-9
+
+# Gamma API (markets, events, tags). Keyset pages hold at most 100 records.
+GAMMA_API_URL: str = "https://gamma-api.polymarket.com"
+GAMMA_PAGE_SIZE: int = 100
+GAMMA_SLEEP: float = 0.1  # seconds between pages
+GAMMA_TIMEOUT: float = 30.0  # seconds per request
+GAMMA_RETRIES: int = 5
+GAMMA_BACKOFF: float = 1.0  # retry waits grow as GAMMA_BACKOFF * 2^n seconds
+
+# A refresh fetches records updated since the previous run's start minus this overlap, so a clock
+# difference with the server cannot drop records.
+GAMMA_REFRESH_OVERLAP: timedelta = timedelta(hours=1)

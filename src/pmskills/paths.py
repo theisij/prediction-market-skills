@@ -3,6 +3,9 @@
 from dataclasses import dataclass
 from pathlib import Path
 
+# The repo's data/ folder, the default base directory of the command line.
+DEFAULT_DATA_DIR: Path = Path(__file__).resolve().parents[2] / "data"
+
 
 @dataclass(frozen=True)
 class DataPaths:
@@ -20,6 +23,11 @@ class DataPaths:
     def raw_dir(self) -> Path:
         """Downloaded data."""
         return self.base_dir / "raw"
+
+    @property
+    def raw_markets_dir(self) -> Path:
+        """Events, markets and tags from the Gamma API."""
+        return self.raw_dir / "markets"
 
     @property
     def interim_dir(self) -> Path:

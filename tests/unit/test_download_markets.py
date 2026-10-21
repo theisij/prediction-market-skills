@@ -1,0 +1,145 @@
+"""Tests for pmskills.download.markets, against a fake Gamma API."""
+
+import gzip
+import json
+from collections.abc import Callable
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from pmskills import config
+from pmskills.download import markets
+from pmskills.paths import DataPaths
+
+T0 = datetime(2026, 1, 1, tzinfo=UTC)
+
+
+class FakeResponse:
+    """A response with a fixed JSON body."""
+
+    def __init__(self, body: Any) -> None:
+        self.body = body
+
+    def raise_for_status(self) -> None:
+        """Never fails."""
+
+    def json(self) -> Any:
+        """The fixed body."""
+        return self.body
+
+
+class FakeSession:
+    """Answers each GET with `route(url, params)` and records the calls."""
+
+    def __init__(self, route: Callable[[str, dict[str, Any]], Any]) -> None:
+        self.route = route
+        self.calls: list[tuple[str, dict[str, Any]]] = []
+
+    def get(self, url: str, params: dict[str, Any], timeout: float) -> FakeResponse:
+        """Record the call and return the routed body."""
+        self.calls.append((url, dict(params)))
+        return FakeResponse(self.route(url, params))
+
+
+def gamma(db: dict[str, list[dict[str, Any]]]) -> Callable[[str, dict[str, Any]], Any]:
+    """A fake Gamma API serving `db`: keyset events/markets by update time, offset tags."""
+
+    def route(url: str, params: dict[str, Any]) -> Any:
+        limit = int(params["limit"])
+        if url.endswith("/tags"):
+            return db["tags"][params["offset"] : params["offset"] + limit]
+        name = url.split("/")[-2]
+        rows = sorted(
+            (r for r in db[name] if str(r["closed"]).lower() == params["closed"]),
+            key=lambda r: r["updatedAt"],
+            reverse=True,
+        )
+        start = int(params.get("after_cursor", 0))
+        end = start + limit
+        return {name: rows[start:end], **({"next_cursor": str(end)} if end < len(rows) else {})}
+
+    return route
+
+
+def record(id_: int, updated: datetime, closed: bool = True) -> dict[str, Any]:
+    """A Gamma record with an id, an update time and a closed flag."""
+    return {"id": str(id_), "updatedAt": updated.isoformat(), "closed": closed}
+
+
+def read_ids(path: Path) -> set[str]:
+    """The record ids in a jsonl.gz file."""
+    with gzip.open(path, "rt", encoding="utf-8") as f:
+        return {json.loads(line)["id"] for line in f}
+
+
+@pytest.fixture(autouse=True)
+def small_pages(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Two records per page so a few records span several pages; no sleeping."""
+    monkeypatch.setattr(markets, "GAMMA_PAGE_SIZE", 2)
+    monkeypatch.setattr(markets.time, "sleep", lambda _: None)
+
+
+@pytest.mark.unit
+def test_fetch_keyset_follows_cursor() -> None:
+    """All pages are read in order, each request carrying the previous page's cursor."""
+    rows = [record(i, T0 - timedelta(days=i)) for i in range(5)]
+    session = FakeSession(gamma({"markets": rows}))
+    got = list(markets.fetch_keyset(session, "x/markets/keyset", "markets", {"closed": "true"}))  # type: ignore[arg-type]
+    assert [r["id"] for r in got] == ["0", "1", "2", "3", "4"]
+    assert [p.get("after_cursor") for _, p in session.calls] == [None, "2", "4"]
+
+
+@pytest.mark.unit
+def test_fetch_offset_stops_on_short_page() -> None:
+    """Offsets advance by the page size and paging stops at the first short page."""
+    session = FakeSession(gamma({"tags": [{"id": str(i)} for i in range(5)]}))
+    got = list(markets.fetch_offset(session, "x/tags"))  # type: ignore[arg-type]
+    assert len(got) == 5
+    assert [p["offset"] for _, p in session.calls] == [0, 2, 4]
+
+
+@pytest.mark.unit
+def test_updated_since_stops_requesting_pages() -> None:
+    """A cutoff inside the first page costs one request, not one per page."""
+    rows = [record(i, T0 - timedelta(days=i)) for i in range(6)]
+    session = FakeSession(gamma({"markets": rows}))
+    stream = markets.fetch_keyset(session, "x/markets/keyset", "markets", {"closed": "true"})  # type: ignore[arg-type]
+    got = list(markets.updated_since(stream, T0 - timedelta(hours=12)))
+    assert [r["id"] for r in got] == ["0"]
+    assert len(session.calls) == 1
+
+
+@pytest.mark.unit
+def test_second_run_fetches_only_changes(tmp_path: Path) -> None:
+    """A refresh writes new files with only the updated records and leaves earlier files intact."""
+    old = T0 - timedelta(days=10)
+    db = {
+        "events": [record(i, old, closed=i % 2 == 0) for i in range(5)],
+        "markets": [record(i, old, closed=i % 2 == 0) for i in range(5)],
+        "tags": [{"id": str(i)} for i in range(3)],
+    }
+    paths = DataPaths(tmp_path)
+    first = markets.download_markets(paths, FakeSession(gamma(db)), T0)  # type: ignore[arg-type]
+    assert read_ids(first["markets"]) == {"0", "1", "2", "3", "4"}  # open and closed
+    first_bytes = first["markets"].read_bytes()
+
+    later = T0 + timedelta(days=1)
+    for name in ("events", "markets"):
+        db[name][1] = record(1, later, closed=True)  # an open record resolves
+        db[name].append(record(9, later, closed=False))  # a new record
+    second = markets.download_markets(paths, FakeSession(gamma(db)), T0 + timedelta(days=2))  # type: ignore[arg-type]
+
+    assert read_ids(second["events"]) == read_ids(second["markets"]) == {"1", "9"}
+    assert read_ids(second["tags"]) == {"0", "1", "2"}
+    assert first["markets"].read_bytes() == first_bytes
+    assert not list(paths.raw_markets_dir.glob("*.part"))
+
+
+@pytest.mark.unit
+def test_session_retries_rate_limits() -> None:
+    """HTTPS requests retry on 429 with the configured number of attempts."""
+    retry = markets.make_session().get_adapter("https://").max_retries  # type: ignore[attr-defined]
+    assert retry.total == config.GAMMA_RETRIES
+    assert 429 in retry.status_forcelist

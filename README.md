@@ -107,7 +107,7 @@ Foundations
 
 Download: raw data as it arrives, never modified
 
-2. [ ] **Markets and events from the Gamma API.** (#2) Paginated, with resolution status and token ids per market, refreshed incrementally by last update time. Writes jsonl.gz to `data/raw/markets/`.
+2. [x] **Markets and events from the Gamma API.** (#2) Paginated, with resolution status and token ids per market, refreshed incrementally by last update time. Writes jsonl.gz to `data/raw/markets/`.
 3. [ ] **Trades from the Polymarket subgraph.** (#3) The `orderFilledEvents` records, pulled in time windows with a checkpoint so a run can resume, and extended from the last stored timestamp on later runs. Writes to `data/raw/trades/`, partitioned by month.
 
 Process: raw to analysis tables in `data/interim/`

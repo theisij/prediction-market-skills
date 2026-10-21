@@ -82,6 +82,11 @@ Where the legacy code made a deliberate numerical choice, keep it:
   (`10 (2 gt + eq) < N`), so floating point cannot decide boundary accounts
   (`pmlib/classify.py` `skill_flags`, `exact=True`).
 
+The Gamma API changed since the legacy download: `/events` and `/markets` reject offsets above a few
+thousand, so `download/markets.py` pages `/events/keyset` and `/markets/keyset` (cursor
+`after_cursor`, 100 per page, sorted by `updatedAt`). `/markets/keyset` hides closed markets unless
+`closed=true` is passed.
+
 The legacy code uses pandas and hard-coded paths into the original project folder (`Output/`,
 `Data/polymarket/`); none of those exist here, so its notebooks' check sections cannot run.
 `pmlib/groups.py`, `pmlib/checks.py` and `download_uma_events.py` serve the paper's tables and
