@@ -29,8 +29,12 @@ lint = [
     "pyright>=1.1.350",
 ]
 
+[tool.uv]
+default-groups = ["test", "lint"]
+
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+pythonpath = ["src"]
 python_files = ["test_*.py"]
 python_functions = ["test_*"]
 addopts = [

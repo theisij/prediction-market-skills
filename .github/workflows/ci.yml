@@ -25,7 +25,7 @@ jobs:
           enable-cache: true
 
       - name: Install dependencies
-        run: uv sync --frozen --group test --group lint
+        run: uv sync --frozen
 
       - name: Check lockfile in sync with pyproject.toml
         run: uv lock --check

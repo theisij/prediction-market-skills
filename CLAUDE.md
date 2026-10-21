@@ -12,7 +12,7 @@ Each code to-do item is a GitHub issue (`gh issue view <n>`) with the definition
 ## Commands
 
 ```bash
-uv sync --group test --group lint          # install
+uv sync                                    # install, test and lint groups included
 uv run ruff check src/ tests/              # lint
 uv run ruff format --check src/ tests/     # format check
 uv run pyright src/                        # type check
@@ -23,6 +23,12 @@ uv run pytest -m unit                      # by marker: unit, integration, regre
 
 CI (`.github/workflows/ci.yml`) runs `uv lock --check` and the four checks above on every push and
 pull request to `main`.
+
+Always go through `uv run`: conda `base` is active on the dev machine, so bare `python`, `pytest` and
+`ruff` are conda's. The repo and `.venv` live in iCloud-synced `~/Documents`, and iCloud sets the
+macOS `hidden` flag on `.pth` files, which Python skips. pytest is unaffected (`pythonpath = ["src"]`);
+if `uv run python -c "import pmskills"` fails, run
+`chflags nohidden .venv/lib/python3.12/site-packages/*.pth`.
 
 ## Layout
 
