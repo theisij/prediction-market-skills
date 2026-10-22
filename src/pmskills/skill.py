@@ -77,7 +77,7 @@ def skill_test(
     account_events: pl.LazyFrame, n_draws: int = N_DRAWS, seed: int = SEED
 ) -> pl.LazyFrame:
     """Per account: number of events, actual PnL, counts of draws whose random PnL is above (`gt`)
-    and equal to (`eq`) the actual PnL, and the p-value.
+    and equal to (`eq`) the actual PnL, the number of draws and the p-value.
 
     `account_events` holds `account`, `event_id` and `pnl_nano`, one row per account and event, and
     only the events that enter the test (resolved, so `pnl_nano` is not null). The output `pnl` is
@@ -105,6 +105,7 @@ def skill_test(
             eq=pl.sum_horizontal(sims == pnl),
         )
         .with_columns(
+            n_draws=pl.lit(n_draws, pl.UInt32),
             p=((pl.col("gt") + 0.5 * pl.col("eq")) / n_draws).clip(lo, 1 - lo),
         )
     )

@@ -1,6 +1,7 @@
 """Constants of the pipeline. No other module hard-codes a number or an address."""
 
 from datetime import date, timedelta
+from fractions import Fraction
 
 # First day of trades in the sample; the first classification file is for 2023-01-31.
 SAMPLE_START: date = date(2023, 1, 1)
@@ -21,8 +22,9 @@ SEED: int = 0
 PNL_SCALE: int = 10**9
 
 # p-value cutoffs, both strict: skilled if p < P_SKILLED, anti-skilled if p > P_ANTI_SKILLED.
-P_SKILLED: float = 0.05
-P_ANTI_SKILLED: float = 0.95
+# Exact fractions, so the classification compares them with the draw counts in integers.
+P_SKILLED: Fraction = Fraction(1, 20)
+P_ANTI_SKILLED: Fraction = Fraction(19, 20)
 
 # Minimum number of events for the skilled and anti-skilled labels.
 MIN_EVENTS: int = 10
