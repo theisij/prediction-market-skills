@@ -19,6 +19,7 @@ uv run pyright src/                        # type check
 uv run pytest                              # tests with coverage
 uv run pytest tests/unit/test_skill.py::test_name --no-cov   # one test
 uv run pytest -m unit                      # by marker: unit, integration, regression
+PMSKILLS_REFERENCE_DIR=~/ReferenceFilesForFernando uv run pytest -m regression --no-cov   # #11, Yale: paper's reference files, full data
 uv run pmskills --help                     # the pipeline: download markets|trades, process, classify, run, status
 uv run pmskills connect [--reset]          # enter, check or remove GRAPH_API_KEY (repo .env, read by pmskills)
 ```
