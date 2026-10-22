@@ -21,11 +21,14 @@ def account_events(
     """An account-event table of (account, event id, PnL in dollars, trades, taker trades,
     resolution time) rows."""
     account, event, pnl, n_trades, n_taker, resolved_at = zip(*rows, strict=True)
+    pnl_nano = [
+        None if t is None else round(x * PNL_SCALE) for x, t in zip(pnl, resolved_at, strict=True)
+    ]
     return pl.LazyFrame(
         {
             "account": account,
             "event_id": event,
-            "pnl_nano": [None if t is None else round(x * PNL_SCALE) for x, t in zip(pnl, resolved_at)],
+            "pnl_nano": pnl_nano,
             "n_trades": n_trades,
             "n_taker": n_taker,
             "resolved_at": resolved_at,
