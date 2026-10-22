@@ -66,9 +66,11 @@ These are settled (README, "Decisions taken"); do not reintroduce the legacy beh
   draws from one `RandomState` stream in the row order of the account-event table, so adding rows
   changes every draw. `skill.py` hashes the key with splitmix64 in UInt64 Polars arithmetic, not
   `Expr.hash`, which may change between Polars versions.
-- The skill test sums event PnLs as Int64 multiples of 1e-9 dollars (`PNL_SCALE`), not as floats.
-  Polars' float sums depend on thread and engine order (0.2% of accounts changed counts between
-  engines), and exact sums count ties that cancel in exact arithmetic (e.g. 0.1 + 0.2 − 0.3).
+- PnLs are summed as integer multiples of 1e-9 dollars (`PNL_SCALE`), not as floats: each fill's
+  in the account-event table, each event's in the skill test. Float sums depend on thread and
+  engine order (two DuckDB builds differed for 8.6M of 153M event PnLs; 0.2% of accounts changed
+  counts between Polars engines), and exact sums count ties that cancel in exact arithmetic
+  (e.g. 0.1 + 0.2 − 0.3). This replaces the legacy `|PnL| < 1e-9` zero rule.
 - No train/test event split; that was for the paper's persistence analysis.
 
 ## Legacy details worth porting
@@ -79,8 +81,7 @@ Where the legacy code made a deliberate numerical choice, keep it:
   pays USDC (buys the token). `legacy_code/skill_test/pmlib/data.py` `load_trades`, `link_trades`.
 - A fill is a taker order when its `taker` is one of the two exchange contracts (CTF and NegRisk,
   addresses in `pmlib/config.py`).
-- Trade amounts are cast to Float64 before summing (Float32 sums lose up to 1.6%), and a summed PnL
-  with `|PnL| < 1e-9` is set to exactly 0 so its sign does not depend on summation order.
+- Trade amounts are cast to Float64 before summing (Float32 sums lose up to 1.6%).
 - The actual PnL is summed exactly like the simulated ones, so ties are detected; p is the mid-p
   `(gt + 0.5 eq) / N`, clipped to `[2^-(E+1), 1 − 2^-(E+1)]` (`pmlib/skill.py` `pvalues`).
 - The 0.05 and 0.95 cutoffs are strict and evaluated on integer counts
