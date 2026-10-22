@@ -1,4 +1,5 @@
-"""The skill test by sign randomization: one lazy Polars query on the account-event table.
+"""The skill test by sign randomization on the account-event table: the draws are hashed in Polars,
+the random PnLs summed and counted in a numba kernel.
 
 Reproduces legacy `flip_test` and `pvalues` (legacy_code/skill_test/pmlib/skill.py). Under the null
 of no skill each event's PnL is equally likely to have either sign; each draw keeps or flips every
@@ -11,15 +12,18 @@ Two changes from legacy:
   hash is plain UInt64 arithmetic, which wraps on overflow, rather than `Expr.hash`, which may
   change between Polars versions.
 - PnLs are the account-event table's Int64 `pnl_nano`, in 1 / PNL_SCALE dollars. Integer sums do
-  not depend on the order Polars adds in, which varies with threads and engine, so the counts are
-  deterministic, and a random PnL equal to the actual one in exact arithmetic is counted as a tie.
+  not depend on the order of addition, so the counts are deterministic, and a random PnL equal to
+  the actual one in exact arithmetic is counted as a tie.
+
+The kernel keeps an account's 1,000 random PnLs as running sums, so one pass gives the test at the
+end of every period (e.g. month of resolution), each on the account's events up to that period.
 """
 
 from collections.abc import Sequence
 
+import numba as nb
 import numpy as np
 import polars as pl
-import polars.selectors as cs
 
 from pmskills.config import N_DRAWS, PNL_SCALE, SEED
 
@@ -76,7 +80,8 @@ def with_draw_bits(account_events: pl.LazyFrame, n_draws: int = N_DRAWS) -> pl.L
 
 
 def draw_sign(b: int) -> pl.Expr:
-    """The sign of draw b (0-based), 1 (keep) or -1 (flip): bit b mod 64 of `bits_{b // 64}`."""
+    """The sign of draw b (0-based), 1 (keep) or -1 (flip): bit b mod 64 of `bits_{b // 64}`. The
+    definition `_counts` implements."""
     keep = (pl.col(f"bits_{b // 64}") & _u64(1 << (b % 64))) != 0
     return pl.when(keep).then(1).otherwise(-1)
 
@@ -101,55 +106,91 @@ def pvalue() -> pl.Expr:
     return mid_p.clip(lo, 1 - lo)
 
 
-def draw_sums(
-    account_events: pl.LazyFrame, by: list[str], n_draws: int = N_DRAWS, seed: int = SEED
-) -> pl.LazyFrame:
-    """Per group of the `by` columns, which include `account`: the number of events, the actual
-    PnL `pnl_nano` and the random PnLs `sim_0`, `sim_1`, ..., all exact integer sums.
+@nb.njit(parallel=True, cache=True)
+def _counts(
+    bits: np.ndarray,
+    pnl: np.ndarray,
+    account_starts: np.ndarray,
+    test_starts: np.ndarray,
+    n_draws: int,
+) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
+    """Per test: the counts of draws whose random PnL is above (`gt`) and equal to (`eq`) the actual
+    PnL, the actual PnL and the number of events, all on the account's events up to the test's end.
 
-    `account_events` holds `account`, `event_id`, `pnl_nano` and the `by` columns, one row per
-    account and event, and only the events that enter the test (resolved, so `pnl_nano` is not
-    null). Sums over groups add up to the sums over their union, so the groups can be months and
-    running totals the test of all months so far.
+    Rows (events, with their draw bits and PnL) are sorted by account and test; the rows of test t
+    are test_starts[t] to test_starts[t + 1] and the tests of account a are account_starts[a] to
+    account_starts[a + 1]. Accounts run in parallel; each keeps its random PnLs as running sums.
     """
-    pnl = pl.col("pnl_nano")
-    events = account_events.select(*dict.fromkeys([*by, "event_id", "pnl_nano"]))
-    return (
-        with_draw_bits(with_draw_key(events, seed), n_draws)
-        .group_by(by)
-        .agg(
-            pl.len().alias("n_events"),
-            pnl.sum(),
-            *[(pnl * draw_sign(b)).sum().alias(f"sim_{b}") for b in range(n_draws)],
-        )
-    )
+    n_tests = test_starts.size - 1
+    gt = np.zeros(n_tests, np.uint32)
+    eq = np.zeros(n_tests, np.uint32)
+    actual = np.zeros(n_tests, np.int64)
+    n_events = np.zeros(n_tests, np.uint32)
+    for a in nb.prange(account_starts.size - 1):
+        sims = np.zeros(n_draws, np.int64)
+        total = 0
+        for t in range(account_starts[a], account_starts[a + 1]):
+            for r in range(test_starts[t], test_starts[t + 1]):
+                x = pnl[r]
+                total += x
+                for w in range(bits.shape[1]):
+                    word = bits[r, w]
+                    for j in range(min(64, n_draws - 64 * w)):
+                        keep = np.int64((word >> np.uint64(j)) & np.uint64(1))
+                        sims[64 * w + j] += x * (2 * keep - 1)
+            above = 0
+            ties = 0
+            for b in range(n_draws):
+                above += sims[b] > total
+                ties += sims[b] == total
+            gt[t] = above
+            eq[t] = ties
+            actual[t] = total
+            n_events[t] = test_starts[t + 1] - test_starts[account_starts[a]]
+    return gt, eq, actual, n_events
 
 
-def pvalues(sums: pl.LazyFrame, n_draws: int = N_DRAWS) -> pl.LazyFrame:
-    """`sums` (`draw_sums` output) with the random PnLs replaced by the counts of draws whose
-    random PnL is above (`gt`) and equal to (`eq`) the actual PnL, the number of draws and the
-    p-value, `pvalue()`; `pnl_nano` becomes `pnl`, the exact sum in dollars."""
-    pnl = pl.col("pnl_nano")
-    sims = pl.col(r"^sim_\d+$")
-    return (
-        sums.with_columns(
-            pnl=pnl / PNL_SCALE,
-            gt=pl.sum_horizontal(sims > pnl),
-            eq=pl.sum_horizontal(sims == pnl),
-            n_draws=pl.lit(n_draws, pl.UInt32),
-        )
-        .drop(cs.matches(r"^sim_\d+$"), "pnl_nano")
-        .with_columns(p=pvalue())
-    )
+def _starts(first: pl.Series) -> np.ndarray:
+    """The row offsets of the blocks whose first rows `first` marks, closed by the row count."""
+    return np.append(first.arg_true().to_numpy(), first.len()).astype(np.int64)
+
+
+def _first(columns: list[str]) -> pl.Expr:
+    """Whether a row is the first of its block of equal `columns` in a sorted frame."""
+    return pl.any_horizontal(pl.col(c) != pl.col(c).shift(1) for c in columns).fill_null(True)
 
 
 def skill_test(
-    account_events: pl.LazyFrame, n_draws: int = N_DRAWS, seed: int = SEED
-) -> pl.LazyFrame:
+    account_events: pl.LazyFrame,
+    period: str | None = None,
+    n_draws: int = N_DRAWS,
+    seed: int = SEED,
+) -> pl.DataFrame:
     """Per account: number of events, actual PnL, counts of draws whose random PnL is above (`gt`)
-    and equal to (`eq`) the actual PnL, the number of draws and the p-value (`pvalues`).
+    and equal to (`eq`) the actual PnL, the number of draws and the p-value, `pvalue()`.
 
     `account_events` holds `account`, `event_id` and `pnl_nano`, one row per account and event, and
-    only the events that enter the test (resolved, so `pnl_nano` is not null).
+    only the events that enter the test (resolved, so `pnl_nano` is not null). The output `pnl` is
+    the exact sum in dollars. With `period`, a column of `account_events` such as the month of
+    resolution, there is one row per account and period in which it has events, each the test on
+    the account's events up to and including that period. Rows are sorted by account (and period).
     """
-    return pvalues(draw_sums(account_events, ["account"], n_draws, seed), n_draws)
+    keys = ["account"] if period is None else ["account", period]
+    events = account_events.select(*keys, "event_id", "pnl_nano")
+    events = with_draw_bits(with_draw_key(events, seed), n_draws).sort(keys).collect()
+    first_row = events.select(_first(keys)).to_series()
+    tests = events.select(keys).filter(first_row)
+    gt, eq, pnl, n_events = _counts(
+        np.ascontiguousarray(events.select(pl.col(r"^bits_\d+$")).to_numpy()),
+        events["pnl_nano"].to_numpy(),
+        _starts(tests.select(_first(["account"])).to_series()),
+        _starts(first_row),
+        n_draws,
+    )
+    return tests.with_columns(
+        n_events=n_events,
+        pnl=pl.Series(pnl) / PNL_SCALE,
+        gt=gt,
+        eq=eq,
+        n_draws=pl.lit(n_draws, pl.UInt32),
+    ).with_columns(p=pvalue())

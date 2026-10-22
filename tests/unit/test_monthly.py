@@ -1,13 +1,13 @@
 """Tests for pmskills.monthly, on a hand-written account-event table."""
 
-from datetime import UTC, date, datetime, timedelta
+from datetime import UTC, date, datetime, time, timedelta
 from pathlib import Path
 
 import polars as pl
 import pytest
 
-from pmskills.config import PNL_SCALE
 from pmskills.classify import classify
+from pmskills.config import PNL_SCALE
 from pmskills.monthly import (
     account_months,
     classification,
@@ -63,7 +63,7 @@ ROWS = [
 
 def file(table: pl.LazyFrame, end: date) -> pl.DataFrame:
     """The classification file of month-end `end` of `table`."""
-    return classification(account_months(table, end).collect(), end)
+    return classification(account_months(table, end), end)
 
 
 def rows(end: date, table: pl.LazyFrame | None = None) -> dict[str, dict]:
@@ -110,22 +110,22 @@ def test_row_does_not_depend_on_other_accounts() -> None:
 
 
 @pytest.mark.unit
-def test_running_totals_equal_the_test_from_scratch() -> None:
-    """Each month-end's file, from running totals over resolution months, equals the skill test
-    and classification run on the account-events resolved by that month-end."""
-    resolution = [datetime(2023, m, 1 + 9 * k, tzinfo=UTC) for m in (1, 2, 3) for k in range(3)]
+def test_files_equal_the_test_from_scratch() -> None:
+    """Each month-end's file equals the skill test and classification run on the account-events
+    resolved by that month-end, also in February, when no event resolves and the rows carry over."""
+    resolution = [datetime(2023, m, 1 + 9 * k, tzinfo=UTC) for m in (1, 3) for k in range(3)]
     events = [
         (account, e, ((7 * e + i) % 11 - 4.5) / 3, 1, 0, resolution[(e + i) % len(resolution)])
         for i, account in enumerate((ALICE, BOB))
         for e in range(40)
     ]
     table = account_events(events)
-    months = account_months(table, date(2023, 3, 31)).collect()
+    months = account_months(table, date(2023, 3, 31))
     for end in month_ends(JAN, date(2023, 3, 31)):
-        cutoff = datetime.combine(end, datetime.min.time(), UTC) + timedelta(days=1)
-        scratch = classify(skill_test(table.filter(pl.col("resolved_at") < cutoff))).sort("account")
-        got = classification(months, end).select("n_events", "pnl", "p", "class")
-        assert got.equals(scratch.select("n_events", "pnl", "p", "class").collect())
+        cutoff = datetime.combine(end + timedelta(days=1), time(), UTC)
+        scratch = classify(skill_test(table.filter(pl.col("resolved_at") < cutoff)).lazy())
+        columns = ["n_events", "pnl", "p", "class"]
+        assert classification(months, end).select(columns).equals(scratch.select(columns).collect())
 
 
 @pytest.mark.unit

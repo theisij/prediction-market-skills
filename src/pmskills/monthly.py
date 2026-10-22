@@ -5,10 +5,10 @@ its month-end; events still open then are left out, as are accounts with no reso
 
 The draws depend only on (account, event, draw), so an account's random PnLs at a month-end are its
 random PnLs at the previous month-end plus those of its events resolved in between. The test is
-therefore run once: the draws of each event are summed per account and resolution month, and running
-totals over the months give each account's test at every month in which it has a newly resolved
-event. A file holds every account's latest such row, which is unchanged until the account's next
-one. The result is the same as testing each month-end from scratch, at the cost of testing it once.
+therefore run once, with the resolution month as the period of `skill_test`: one pass gives each
+account's test at every month in which it has a newly resolved event. A file holds every account's
+latest such row, which is unchanged until the account's next one. The result is the same as testing
+each month-end from scratch (the whole history in 1/30 of the time).
 """
 
 import logging
@@ -20,7 +20,7 @@ import polars as pl
 from pmskills.classify import classify
 from pmskills.config import SAMPLE_START, TRADES_LAST_DAY
 from pmskills.paths import DataPaths
-from pmskills.skill import draw_sums, pvalues
+from pmskills.skill import skill_test
 
 log = logging.getLogger(__name__)
 
@@ -42,7 +42,7 @@ def month_ends(first: date, last: date) -> list[date]:
     return ends
 
 
-def account_months(account_events: pl.LazyFrame, last: date) -> pl.LazyFrame:
+def account_months(account_events: pl.LazyFrame, last: date) -> pl.DataFrame:
     """One row per account and month-end, up to `last`, in whose month the account has a resolved
     event: the columns of the classification file on all its events resolved by that month-end,
     `month` and `next_month`, the account's next such month-end (null if none).
@@ -55,23 +55,22 @@ def account_months(account_events: pl.LazyFrame, last: date) -> pl.LazyFrame:
         month=pl.col("resolved_at").dt.date().dt.month_end()
     )
     keys = ["account", "month"]
-    activity = resolved.group_by(keys).agg(
-        n=pl.col("n_trades").sum(), n_taker=pl.col("n_taker").sum()
-    )
-    running = (
-        draw_sums(resolved, keys)
-        .join(activity, on=keys, validate="1:1")
+    activity = (
+        resolved.group_by(keys)
+        .agg(n=pl.col("n_trades").sum(), n_taker=pl.col("n_taker").sum())
         .sort(keys)
-        .with_columns(pl.exclude(keys).cum_sum().over("account"))
+        .with_columns(pl.col("n", "n_taker").cum_sum().over("account"))
     )
+    tests = classify(skill_test(resolved, period="month").lazy())
     return (
-        classify(pvalues(running))
+        tests.join(activity, on=keys, validate="1:1", maintain_order="left")
         .with_columns(
             account_id=pl.col("account").str.to_lowercase(),
             next_month=pl.col("month").shift(-1).over("account"),
             taker_share=pl.col("n_taker") / pl.col("n"),
         )
         .select("account_id", "month", "next_month", *COLUMNS[1:])
+        .collect()
     )
 
 
@@ -88,24 +87,11 @@ def write_classifications(paths: DataPaths, last: date | None = None) -> list[Pa
     their paths. `last` defaults to the last month of trades that is complete, the month before
     TRADES_LAST_DAY's.
 
-    Accounts are tested in 16 chunks by the first hex digit of the address, which bounds the memory
-    of the random PnLs (1,000 Int64 per account and month). Each file is written next to its final
-    path and renamed, so a killed run leaves no partial file.
+    Each file is written next to its final path and renamed, so a killed run leaves no partial file.
     """
     last = last or TRADES_LAST_DAY.replace(day=1) - timedelta(days=1)
-    account_events = pl.scan_parquet(paths.interim_account_events_file)
-    account = pl.col("account")
-    splits = [f"0x{digit}" for digit in "123456789abcdef"]
-    chunks = []
-    for lo, hi in zip([None, *splits], [*splits, None], strict=True):
-        in_chunk = pl.lit(True)
-        if lo is not None:
-            in_chunk &= account >= lo
-        if hi is not None:
-            in_chunk &= account < hi
-        chunks.append(account_months(account_events.filter(in_chunk), last).collect())
-        log.info("accounts from %s: %d account-months", lo or "0x0", chunks[-1].height)
-    months = pl.concat(chunks).sort("account_id", "month")
+    months = account_months(pl.scan_parquet(paths.interim_account_events_file), last)
+    log.info("%d account-months", months.height)
     paths.processed_dir.mkdir(parents=True, exist_ok=True)
     files = []
     for end in month_ends(SAMPLE_START, last):

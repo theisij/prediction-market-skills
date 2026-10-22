@@ -16,9 +16,9 @@ from pmskills.skill import (
 from tests.unit.accounts import ALICE, BOB, N, table
 
 
-def result(rows: list[tuple[str, int, float]], engine: str = "auto") -> dict[str, dict]:
+def result(rows: list[tuple[str, int, float]]) -> dict[str, dict]:
     """The skill test of `rows`, by account."""
-    out = skill_test(table(rows)).collect(engine=engine)  # type: ignore[arg-type]
+    out = skill_test(table(rows))
     return {r["account"]: r for r in out.iter_rows(named=True)}
 
 
@@ -90,12 +90,26 @@ def test_exact_ties() -> None:
 
 
 @pytest.mark.unit
-def test_same_result_in_any_engine_and_row_order() -> None:
-    """Integer sums do not depend on the order Polars adds in: both engines, on the rows in either
-    order, give the same counts and PnL."""
+def test_same_result_in_any_row_order() -> None:
+    """The rows in either order give the same counts and PnL."""
     rows = [(a, e, (-1) ** e * 0.1 * e) for a in (ALICE, BOB) for e in range(40)]
-    out = [result(r, engine) for r in (rows, rows[::-1]) for engine in ("streaming", "in-memory")]
-    assert all(o == out[0] for o in out)
+    assert result(rows) == result(rows[::-1])
+
+
+@pytest.mark.unit
+def test_periods_are_running_tests() -> None:
+    """With a period column, each account's row of a period is the test on its events up to and
+    including that period; periods without events of the account have no row."""
+    accounts = enumerate((ALICE, BOB))
+    rows = [(a, e, float((5 * e + i) % 9 - 4)) for i, a in accounts for e in range(30)]
+    period = [e % 3 if a == ALICE else 2 * (e % 2) for a, e, _ in rows]
+    events = table(rows).with_columns(period=pl.Series(period))
+    out = skill_test(events, period="period")
+    tests = out.select("account", "period").rows()
+    assert tests == [(ALICE, 0), (ALICE, 1), (ALICE, 2), (BOB, 0), (BOB, 2)]
+    for account, last in tests:
+        scratch = skill_test(events.filter(pl.col("period") <= last)).filter(account=account)
+        assert out.filter(account=account, period=last).drop("period").equals(scratch)
 
 
 @pytest.mark.unit
