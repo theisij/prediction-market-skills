@@ -51,3 +51,10 @@ def test_interim_trades_dir_is_under_interim(tmp_path: Path) -> None:
     """The trade table is written inside the interim folder."""
     paths = DataPaths(tmp_path)
     assert paths.interim_trades_dir.parent == paths.interim_dir
+
+
+@pytest.mark.unit
+def test_interim_account_events_file_is_under_interim(tmp_path: Path) -> None:
+    """The account-event table is written inside the interim folder."""
+    paths = DataPaths(tmp_path)
+    assert paths.interim_account_events_file.parent == paths.interim_dir

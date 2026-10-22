@@ -114,7 +114,7 @@ Process: raw to analysis tables in `data/interim/`
 
 4. [x] **Market table.** (#4) One row per market: event id, the two token ids, the outcome of each token once resolved, creation and resolution times.
 5. [x] **Trade table.** (#5) One row per fill: timestamp, account (`maker`), counterparty (`taker`), token, direction, shares, USDC, price, taker flag, market and event ids from the market table. One parquet per month in `data/interim/trades/`, built in DuckDB (1.20B fills, 33 GB, 5 min on Yale).
-6. [ ] **Account-event table.** (#6) One row per account and event: PnL (null until the event has resolved), number of trades, volume, taker share, resolution date. The input to the test and the source of every column of the output file.
+6. [x] **Account-event table.** (#6) One row per account and event: PnL (null until every market of the event has resolved), number of trades and of taker trades, volume, resolution date. The input to the test and the source of every column of the output file. `data/interim/account_events.parquet`, built in DuckDB (153M rows, 3.5 GB, 24 s on Yale).
 
 Skill test: pure functions on the account-event table
 

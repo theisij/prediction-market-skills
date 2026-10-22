@@ -1,0 +1,96 @@
+"""The account-event table: data/interim/account_events.parquet, one row per account and event.
+
+Reproduces the maker PnL of legacy `link_trades`, `account_event_table` and `zero_small`
+(legacy_code/skill_test/pmlib/data.py) from the trade and market tables. A fill's PnL is
+`direction × shares × (payoff − price)` and the event's PnL is the sum over the account's fills.
+
+Unlike legacy, which dropped open markets, an event's PnL is null until every market of the
+event in the market table has resolved; `resolved_at` is when the last one did, and decides which
+output files the event enters. The table holds the number of taker fills rather than the taker
+share, so account-level shares are exact sums.
+"""
+
+from pathlib import Path
+
+import duckdb
+import polars as pl
+
+from pmskills.config import PNL_ZERO_TOL
+from pmskills.paths import DataPaths
+from pmskills.process.markets import market_tokens
+
+
+def event_resolution(markets: pl.LazyFrame) -> pl.LazyFrame:
+    """One row per event of the market table: the closing time of its last market, null while any
+    market of the event has no payoff."""
+    resolved = pl.col("payoff_first").is_not_null() & pl.col("payoff_second").is_not_null()
+    return (
+        markets.filter(pl.col("event_id").is_not_null())
+        .group_by("event_id")
+        .agg(resolved_at=pl.when(resolved.all()).then(pl.col("closed_at").max()))
+    )
+
+
+def account_events_sql(files: list[Path]) -> str:
+    """DuckDB query of the account-event table of the trade files `files`, with a `tokens` table
+    (token id, event id, payoff) and an `events` table (`event_resolution`) in scope.
+
+    The event id comes from `tokens`, not from the trade files, so a market table rebuilt after
+    the trade table cannot leave the two out of step. The PnL is set to null explicitly for open
+    events, as `sum` skips the null payoffs of open markets. A summed PnL with
+    |PnL| < PNL_ZERO_TOL is set to exactly 0. Rows are sorted by account, so the skill test can
+    take accounts in batches of consecutive rows.
+    """
+    paths = ", ".join(f"'{f.as_posix()}'" for f in files)
+    return f"""
+        with ae as (
+            select
+                account,
+                event_id,
+                sum(direction * shares * (payoff - price)) as pnl,
+                count(*) as n_trades,
+                count_if(is_taker)::bigint as n_taker,  -- HUGEINT, written to parquet as DOUBLE
+                sum(usdc) as volume
+            from (
+                select account, token_id, direction, shares, price, usdc, is_taker
+                from read_parquet([{paths}])
+            ) join tokens using (token_id)
+            group by account, event_id
+        )
+        select
+            account,
+            event_id,
+            if(resolved_at is null, null, if(abs(pnl) < {PNL_ZERO_TOL}, 0.0, pnl)) as pnl,
+            n_trades,
+            n_taker,
+            volume,
+            resolved_at
+        from ae left join events using (event_id)
+        order by account, event_id
+    """
+
+
+def process_account_events(paths: DataPaths) -> Path:
+    """Build the account-event table from the trade and market tables and write it; return its path.
+
+    The file is written next to its final path and renamed, so a killed run leaves no partial table.
+    """
+    markets = pl.scan_parquet(paths.interim_markets_file)
+    tokens, events = pl.collect_all(
+        [
+            market_tokens(markets)
+            .filter(pl.col("event_id").is_not_null())
+            .select("token_id", "event_id", "payoff"),
+            event_resolution(markets),
+        ]
+    )
+    assert tokens["token_id"].is_unique().all(), "a token id maps to several markets"
+    files = sorted(paths.interim_trades_dir.glob("*.parquet"))
+    out = paths.interim_account_events_file
+    tmp = out.with_suffix(".tmp")
+    with duckdb.connect() as con:
+        con.register("tokens", tokens)
+        con.register("events", events)
+        con.execute(f"copy ({account_events_sql(files)}) to '{tmp.as_posix()}' (format parquet)")
+    tmp.rename(out)
+    return out

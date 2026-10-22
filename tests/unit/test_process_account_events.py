@@ -1,0 +1,156 @@
+"""Tests for pmskills.process.account_events, on hand-written market and trade tables."""
+
+from datetime import UTC, datetime
+from pathlib import Path
+
+import polars as pl
+import pytest
+
+from pmskills.paths import DataPaths
+from pmskills.process.account_events import event_resolution, process_account_events
+
+ALICE, BOB = "0xa11ce", "0xb0b"
+UTC_US = pl.Datetime("us", "UTC")
+
+
+def day(month: int, d: int) -> datetime:
+    """Midnight UTC of a day in 2024."""
+    return datetime(2024, month, d, tzinfo=UTC)
+
+
+def markets(rows: list[tuple[int, int, datetime | None, float | None]]) -> pl.DataFrame:
+    """A market table of (market id, event id, closing time, payoff of the first token) rows;
+    market m has tokens "m1" and "m2", and the second token pays 1 minus the first."""
+    ids, events, closed, payoffs = zip(*rows, strict=True)
+    return pl.DataFrame(
+        {
+            "market_id": ids,
+            "event_id": events,
+            "closed_at": closed,
+            "token_first": [f"{m}1" for m in ids],
+            "token_second": [f"{m}2" for m in ids],
+            "outcome_first": ["Yes"] * len(ids),
+            "outcome_second": ["No"] * len(ids),
+            "payoff_first": payoffs,
+            "payoff_second": [None if p is None else 1 - p for p in payoffs],
+        },
+        schema_overrides={"closed_at": UTC_US, "payoff_first": pl.Float64},
+    )
+
+
+def trades(rows: list[tuple[str, str, int, float, float, bool, int | None]]) -> pl.DataFrame:
+    """A trade table of (account, token, direction, shares, price, taker flag, event id) rows."""
+    account, token, direction, shares, price, is_taker, event = zip(*rows, strict=True)
+    return pl.DataFrame(
+        {
+            "timestamp": [day(1, 1)] * len(rows),
+            "account": account,
+            "counterparty": ["0xc0"] * len(rows),
+            "token_id": token,
+            "direction": direction,
+            "shares": shares,
+            "usdc": [q * p for q, p in zip(shares, price, strict=True)],
+            "price": price,
+            "is_taker": is_taker,
+            "event_id": event,
+        },
+        schema_overrides={"timestamp": UTC_US, "direction": pl.Int8, "event_id": pl.Int64},
+    )
+
+
+@pytest.fixture
+def table(tmp_path: Path) -> pl.DataFrame:
+    """The account-event table of two months of fills.
+
+    Event 10 (market 1) resolved; event 20 has a resolved market 2 and an open market 3; event 30
+    has two resolved markets, 4 and 5. Token 99 is in no market. Two event ids in the trade files
+    are stale, as if the market table had been rebuilt since: a null for token 41 and 99 for 99.
+    """
+    paths = DataPaths(tmp_path)
+    paths.interim_trades_dir.mkdir(parents=True)
+    markets(
+        [
+            (1, 10, day(2, 10), 1.0),
+            (2, 20, day(2, 5), 0.0),
+            (3, 20, None, None),
+            (4, 30, day(3, 1), 0.0),
+            (5, 30, day(3, 15), 1.0),
+        ]
+    ).write_parquet(paths.interim_markets_file)
+    trades(
+        [
+            (ALICE, "11", 1, 10.0, 0.40, True, 10),
+            (BOB, "21", 1, 2.0, 0.50, False, 20),
+            (ALICE, "41", 1, 1.0, 0.10, False, 30),
+            (ALICE, "41", 1, 1.0, 0.20, False, 30),
+            (ALICE, "99", 1, 5.0, 0.50, True, 99),
+        ]
+    ).write_parquet(paths.interim_trades_dir / "2024-01.parquet")
+    trades(
+        [
+            (ALICE, "11", -1, 4.0, 0.70, False, 10),
+            (ALICE, "41", -1, 2.0, 0.15, False, None),
+        ]
+    ).write_parquet(paths.interim_trades_dir / "2024-02.parquet")
+    return pl.read_parquet(process_account_events(paths))
+
+
+@pytest.mark.unit
+def test_one_row_per_account_event(table: pl.DataFrame) -> None:
+    """Fills of one account and event in different months share a row; the event comes from the
+    market table, so fills of tokens in no market are dropped whatever event id the trade files
+    hold; rows are sorted by account and event."""
+    assert table.select("account", "event_id").rows() == [(ALICE, 10), (ALICE, 30), (BOB, 20)]
+
+
+@pytest.mark.unit
+def test_pnl(table: pl.DataFrame) -> None:
+    """The event PnL sums direction × shares × (payoff − price) over the account's fills:
+    10 × (1 − 0.40) − 4 × (1 − 0.70) = 4.8."""
+    assert table["pnl"][0] == pytest.approx(4.8)
+
+
+@pytest.mark.unit
+def test_pnl_zero_up_to_rounding_is_zero(table: pl.DataFrame) -> None:
+    """−0.1 − 0.2 + 0.3 is 5.6e-17 in floating point; the table holds exactly 0."""
+    assert table["pnl"][1] == 0.0
+
+
+@pytest.mark.unit
+def test_pnl_null_until_every_market_resolved(table: pl.DataFrame) -> None:
+    """Bob traded only the resolved market of event 20; its other market is open, so the PnL and
+    the resolution time are null while the activity columns are not."""
+    bob = table.row(2, named=True)
+    assert bob["pnl"] is None and bob["resolved_at"] is None
+    assert (bob["n_trades"], bob["volume"]) == (1, 1.0)
+
+
+@pytest.mark.unit
+def test_activity_columns(table: pl.DataFrame) -> None:
+    """Number of fills, of taker fills and USDC volume per account and event; counts are integers."""
+    assert table.schema["n_trades"] == table.schema["n_taker"] == pl.Int64
+    assert table["n_trades"].to_list() == [2, 3, 1]
+    assert table["n_taker"].to_list() == [1, 0, 0]
+    assert table["volume"].to_list() == pytest.approx([6.8, 0.6, 1.0])
+
+
+@pytest.mark.unit
+def test_resolved_at_is_last_market_closing(table: pl.DataFrame) -> None:
+    """An event resolves when its last market closes, traded by the account or not."""
+    assert table["resolved_at"].to_list() == [day(2, 10), day(3, 15), None]
+
+
+@pytest.mark.unit
+def test_event_resolution() -> None:
+    """An event without a payoff in some market is open, even if that market has closed."""
+    m = markets(
+        [
+            (1, 10, day(1, 5), 1.0),
+            (2, 10, day(1, 9), 0.5),
+            (3, 20, day(1, 5), 1.0),
+            (4, 20, None, None),
+            (5, 30, day(1, 5), None),
+        ]
+    )
+    out = event_resolution(m.lazy()).collect().sort("event_id")
+    assert out.rows() == [(10, day(1, 9)), (20, None), (30, None)]

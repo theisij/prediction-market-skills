@@ -50,6 +50,11 @@ class DataPaths:
         return self.interim_dir / "trades"
 
     @property
+    def interim_account_events_file(self) -> Path:
+        """The account-event table, one row per account and event."""
+        return self.interim_dir / "account_events.parquet"
+
+    @property
     def processed_dir(self) -> Path:
         """The monthly classification files."""
         return self.base_dir / "processed"
