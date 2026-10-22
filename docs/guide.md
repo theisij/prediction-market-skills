@@ -173,19 +173,21 @@ stage), or for raw trades the number of days done or in progress. Its last line 
 
 ## 4. A small trial run
 
-Two days of fills and the markets ending around them, in a scratch folder, in a few minutes
-and a few hundred queries at most:
+January 2023, the first and quietest month, with the markets ending in it, in a scratch folder:
+about a minute and a few dozen queries.
 
 ```bash
 D=/tmp/pmskills-trial
-uv run pmskills --data-dir $D download markets --end-date-min 2026-04-20 --end-date-max 2026-04-28
-uv run --env-file .env pmskills --data-dir $D download trades --first-day 2026-04-27 --last-day 2026-04-28
+uv run pmskills --data-dir $D download markets --end-date-min 2023-01-01 --end-date-max 2023-02-01
+uv run --env-file .env pmskills --data-dir $D download trades --first-day 2023-01-01 --last-day 2023-01-31
 uv run pmskills --data-dir $D process
-uv run pmskills --data-dir $D classify --last 2026-04-30
+uv run pmskills --data-dir $D classify --last 2023-01-31
 uv run pmskills --data-dir $D status
 ```
 
-Most accounts in such a trial have fewer than 10 events, so they come out `lucky` or `unlucky`.
+Only markets ending in the window are in the market table, so most fills match no market and
+most accounts have fewer than 10 events, which makes them `lucky` or `unlucky`. The trial checks
+that the commands work, not the classification.
 
 ## 5. The full run on Yale HPC
 

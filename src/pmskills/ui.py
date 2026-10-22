@@ -31,7 +31,8 @@ from rich.table import Table
 
 log = logging.getLogger(__name__)
 
-console = Console(stderr=True)
+# soft_wrap: off a terminal rich assumes 80 columns, and a log line must not break mid-path.
+console = Console(stderr=True, soft_wrap=True)
 
 # Off a terminal, a progress bar without a total logs this often, in seconds.
 LOG_EVERY = 60.0
@@ -158,7 +159,7 @@ def summary_text(paths: Sequence[Path], base: Path) -> str:
     count, size and rows."""
     if not paths:
         return "nothing"
-    names = [p.relative_to(base) if p.is_relative_to(base) else p for p in paths]
+    names = sorted(p.relative_to(base) if p.is_relative_to(base) else p for p in paths)
     n, n_bytes, rows = describe(paths)
     what = str(names[0]) if len(names) == 1 else f"{names[0]} … {names[-1]} ({len(names)} files)"
     return f"{what}  {size(n_bytes)}" + (f"  {rows:,} rows" if rows is not None else "")
