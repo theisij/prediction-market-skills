@@ -20,7 +20,7 @@ uv run pytest                              # tests with coverage
 uv run pytest tests/unit/test_skill.py::test_name --no-cov   # one test
 uv run pytest -m unit                      # by marker: unit, integration, regression
 uv run pmskills --help                     # the pipeline: download markets|trades, process, classify, run, status
-uv run --env-file .env pmskills download trades   # needs GRAPH_API_KEY (docs/guide.md)
+uv run pmskills download trades            # needs GRAPH_API_KEY: env, repo .env (read by pmskills), or a prompt
 ```
 
 CI (`.github/workflows/ci.yml`) runs `uv lock --check` and the four checks above on every push and

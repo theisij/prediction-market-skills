@@ -5,10 +5,12 @@ Each stage runs in a `ui.stage`, which prints its inputs, its outputs and its ti
 """
 
 import os
+import sys
+from collections.abc import Callable
 from datetime import UTC, date, datetime
 from importlib.metadata import version
 from pathlib import Path
-from typing import Annotated
+from typing import Annotated, TypeVar
 
 import typer
 from rich.table import Table
@@ -19,10 +21,12 @@ from pmskills.config import GRAPH_CONNECTIONS, SAMPLE_START, TRADES_LAST_DAY
 from pmskills.download import trades
 from pmskills.download.markets import download_markets, make_session
 from pmskills.monthly import write_classifications
-from pmskills.paths import DEFAULT_DATA_DIR, DataPaths
+from pmskills.paths import DEFAULT_DATA_DIR, ENV_FILE, DataPaths
 from pmskills.process.account_events import process_account_events
 from pmskills.process.markets import process_markets
 from pmskills.process.trades import process_trades
+
+T = TypeVar("T")
 
 PIPELINE, INSPECT = "Pipeline", "Inspect"
 PROCESS_STEPS = ["process markets", "process trades", "process account-events"]
@@ -77,7 +81,8 @@ ApiKey = Annotated[
     typer.Option(
         envvar="GRAPH_API_KEY",
         show_default=False,
-        help="The Graph gateway key. Set it in .env and run with `uv run --env-file .env`.",
+        help="The Graph gateway key. Read from GRAPH_API_KEY or the repo's .env; asked for on a "
+        "terminal when missing.",
     ),
 ]
 Connections = Annotated[int, typer.Option(help="Days downloaded in parallel.")]
@@ -89,12 +94,71 @@ LastMonth = Annotated[
 ]
 
 
+def load_env(path: Path) -> None:
+    """Set the variables of a .env file that are not set already; a missing file sets nothing."""
+    if not path.exists():
+        return
+    for line in path.read_text().splitlines():
+        name, sep, value = line.partition("=")
+        name, value = name.strip(), value.strip().strip("'\"")
+        if sep and value and name and not name.startswith("#"):
+            os.environ.setdefault(name, value)
+
+
+def save_key(path: Path, key: str) -> None:
+    """Set GRAPH_API_KEY in the .env file at `path`, keeping its other lines, and make the file
+    readable by its owner only."""
+    lines = path.read_text().splitlines() if path.exists() else []
+    lines = [line for line in lines if not line.startswith("GRAPH_API_KEY=")]
+    lines.append(f"GRAPH_API_KEY={key}")
+    with os.fdopen(os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "w") as f:
+        f.write("\n".join(lines) + "\n")
+    path.chmod(0o600)
+
+
+def interactive() -> bool:
+    """Whether someone can answer a prompt: standard input is a terminal."""
+    return sys.stdin.isatty()
+
+
+def ask_key() -> str:
+    """Ask for the key with hidden input, check it with one query, and offer to save it to .env.
+    An empty answer returns an empty key."""
+    ui.console.print(
+        "GRAPH_API_KEY is not set. Create a key in Subgraph Studio "
+        "(https://thegraph.com/studio/, API Keys); see docs/guide.md."
+    )
+    key = typer.prompt("Graph API key (hidden)", hide_input=True, default="", show_default=False)
+    key = key.strip()
+    if not key:
+        return ""
+    with ui.console.status("checking the key…"):
+        check(lambda: trades.check_key(trades.make_session(key), trades.V1_URL))
+    ui.console.print("[green]✓[/] key accepted")
+    if typer.confirm(f"Save it to {ENV_FILE} (readable by you only)?", default=True):
+        save_key(ENV_FILE, key)
+    return key
+
+
+def check(call: Callable[[], T]) -> T:
+    """The result of `call`; a FatalError (refused key or billing, malformed response) is printed
+    as one line and exits with status 1, without a traceback."""
+    try:
+        return call()
+    except trades.FatalError as e:
+        ui.console.print(f"[bold red]✗ {e}[/]")
+        raise typer.Exit(1) from e
+
+
 def require_key(api_key: str | None) -> str:
-    """The key, or a usage error that says how to set it."""
+    """The key from --api-key, the environment or .env; asked for on a terminal when missing.
+    Without one, a usage error that says how to set it, before anything is downloaded."""
+    if not api_key and interactive():
+        api_key = ask_key()
     if not api_key:
         raise typer.BadParameter(
-            "GRAPH_API_KEY is not set: put it in .env and run `uv run --env-file .env pmskills ...` "
-            "(see docs/guide.md)",
+            f"GRAPH_API_KEY is not set: put GRAPH_API_KEY=... in {ENV_FILE} "
+            "or run on a terminal to be asked for it (see docs/guide.md)",
             param_hint="--api-key",
         )
     return api_key
@@ -121,7 +185,11 @@ def run_download_trades(
     """Download the fills of every day not yet finished."""
     with ui.stage("download trades", paths.base_dir) as run:
         session = trades.make_session(api_key, connections)
-        days = trades.download_trades(paths, session, first_day, last_day, connections=connections)
+        days = check(
+            lambda: trades.download_trades(
+                paths, session, first_day, last_day, connections=connections
+            )
+        )
         run.outputs = [trades.day_file(paths.raw_trades_dir, d) for d in days]
 
 
@@ -194,6 +262,7 @@ def main(
     where the last run stopped. See docs/guide.md.
     """
     ui.setup_logging(verbose)
+    load_env(ENV_FILE)
     ctx.obj = DataPaths(data_dir)
     home = Path.home()
     shown = f"~/{data_dir.relative_to(home)}" if data_dir.is_relative_to(home) else data_dir

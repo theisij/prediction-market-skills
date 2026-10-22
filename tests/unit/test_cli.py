@@ -16,6 +16,14 @@ from pmskills.paths import DataPaths
 runner = CliRunner()
 
 
+@pytest.fixture(autouse=True)
+def no_env_file(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """Point the CLI at a .env file in the test folder, so the repo's own .env is never read."""
+    env_file = tmp_path / ".env"
+    monkeypatch.setattr(cli, "ENV_FILE", env_file)
+    return env_file
+
+
 def invoke(*args: str) -> Any:
     """Run `pmskills args` and return the result."""
     return runner.invoke(cli.app, list(args))
@@ -162,3 +170,73 @@ def test_status_flags_missing_and_stale_tables(
     assert "stale" in lines["interim/markets"] and "3" in lines["interim/markets"]
     assert "missing" in lines["processed"]
     assert "not set" in lines["GRAPH_API_KEY"]
+
+
+@pytest.mark.unit
+def test_load_env_keeps_variables_already_set(
+    no_env_file: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """.env fills unset variables, strips quotes, and skips comments and empty values."""
+    monkeypatch.setenv("PMSKILLS_TEST_B", "from the shell")
+    for name in ("PMSKILLS_TEST_A", "PMSKILLS_TEST_EMPTY"):
+        monkeypatch.delenv(name, raising=False)
+    no_env_file.write_text(
+        "# a comment\nPMSKILLS_TEST_A='one'\nPMSKILLS_TEST_B=two\nPMSKILLS_TEST_EMPTY=\n"
+    )
+    cli.load_env(no_env_file)
+    assert os.environ["PMSKILLS_TEST_A"] == "one"
+    assert os.environ["PMSKILLS_TEST_B"] == "from the shell"
+    assert "PMSKILLS_TEST_EMPTY" not in os.environ
+    monkeypatch.delenv("PMSKILLS_TEST_A")
+
+
+@pytest.mark.unit
+def test_save_key_replaces_the_key_and_restricts_the_file(no_env_file: Path) -> None:
+    """Saving keeps the other lines, replaces an old key, and leaves the file at mode 600."""
+    no_env_file.write_text("OTHER=1\nGRAPH_API_KEY=old\n")
+    no_env_file.chmod(0o644)
+    cli.save_key(no_env_file, "new")
+    assert no_env_file.read_text() == "OTHER=1\nGRAPH_API_KEY=new\n"
+    assert no_env_file.stat().st_mode & 0o777 == 0o600
+
+
+@pytest.mark.unit
+def test_prompted_key_is_checked_saved_and_used(
+    tmp_path: Path, no_env_file: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """On a terminal without a key, the key typed in is checked, saved to .env on yes, and sent
+    with the download; it is never echoed."""
+    monkeypatch.delenv("GRAPH_API_KEY", raising=False)
+    monkeypatch.setattr(cli, "interactive", lambda: True)
+    checked: list[str] = []
+    monkeypatch.setattr(
+        cli.trades, "check_key", lambda s, url: checked.append(s.headers["Authorization"])
+    )
+    sent: list[str] = []
+    monkeypatch.setattr(
+        cli.trades,
+        "download_trades",
+        lambda p, s, *a, **k: sent.append(s.headers["Authorization"]) or [],
+    )
+    result = runner.invoke(
+        cli.app, ["--data-dir", str(tmp_path), "download", "trades"], input="s3cret\ny\n"
+    )
+    assert result.exit_code == 0, result.output
+    assert checked == sent == ["Bearer s3cret"]
+    assert no_env_file.read_text() == "GRAPH_API_KEY=s3cret\n"
+    assert "s3cret" not in result.output
+
+
+@pytest.mark.unit
+def test_refused_key_stops_with_one_line(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A key the gateway refuses ends the command with status 1 and the reason, no traceback."""
+    monkeypatch.setenv("GRAPH_API_KEY", "k" * 32)
+
+    def refuse(*a: Any, **k: Any) -> None:
+        raise cli.trades.FatalError("the gateway refused the key: HTTP 401: invalid api key")
+
+    monkeypatch.setattr(cli.trades, "download_trades", refuse)
+    result = invoke("--data-dir", str(tmp_path), "download", "trades")
+    assert result.exit_code == 1
+    assert "refused the key: HTTP 401" in result.output
+    assert "Traceback" not in result.output

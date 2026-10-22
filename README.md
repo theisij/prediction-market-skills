@@ -81,9 +81,8 @@ its PnL.
 
 ```bash
 uv sync
-cp .env.example .env          # add GRAPH_API_KEY, needed by `download trades`
 uv run pmskills download markets
-uv run --env-file .env pmskills download trades
+uv run pmskills download trades   # asks for the Graph API key on the first run, saves it to .env
 uv run pmskills process
 uv run pmskills classify      # data/processed/classification_YYYY-MM-DD.parquet
 uv run pmskills status        # what is built, what is stale

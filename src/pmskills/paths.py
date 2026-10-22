@@ -7,6 +7,9 @@ from pathlib import Path
 # The repo's data/ folder, the default base directory of the command line.
 DEFAULT_DATA_DIR: Path = Path(__file__).resolve().parents[2] / "data"
 
+# The repo's .env file (git-ignored), read by the command line for GRAPH_API_KEY.
+ENV_FILE: Path = DEFAULT_DATA_DIR.parent / ".env"
+
 
 @dataclass(frozen=True)
 class DataPaths:

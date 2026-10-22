@@ -46,27 +46,37 @@ Python is first on the `PATH`.
 
 ### Give the key to `pmskills`
 
-The key is read from the `GRAPH_API_KEY` environment variable. There are three ways to set it,
-best first:
+`download trades` (and `run`) cannot start without a key. They look for it in this order:
 
-```bash
-# a. A .env file in the repo root, git-ignored, loaded by uv for one command
-cp .env.example .env            # then fill in GRAPH_API_KEY=...
-chmod 600 .env                  # readable by you only
-uv run --env-file .env pmskills download trades
+1. `--api-key ...` on the command line (stays in the shell history; avoid);
+2. the `GRAPH_API_KEY` environment variable (`export GRAPH_API_KEY=...`);
+3. `GRAPH_API_KEY=...` in the `.env` file in the repo root, which `pmskills` reads itself on
+   every run (git-ignored; a variable already set in the shell wins);
+4. on a terminal, a prompt.
 
-# b. An environment variable for the shell session
-export GRAPH_API_KEY=...
-uv run pmskills download trades
+The simplest way is to let the first run ask:
 
-# c. An option, for a one-off (stays in the shell history, so prefer a or b)
-uv run pmskills download trades --api-key ...
+```
+$ uv run pmskills download trades
+GRAPH_API_KEY is not set. Create a key in Subgraph Studio (https://thegraph.com/studio/, API Keys); see docs/guide.md.
+Graph API key (hidden):
+✓ key accepted
+Save it to /…/prediction-market-skills/.env (readable by you only)? [Y/n]:
 ```
 
-Check that it is set (the value is never printed):
+The input is not echoed. The key is checked with one small query before anything else, and
+saved only if the gateway accepts it; `.env` is written with mode `600`, keeping its other lines.
+Answer `n` to use the key for this run only. To set it by hand instead:
+`cp .env.example .env`, fill in `GRAPH_API_KEY=`, `chmod 600 .env`.
+
+Off a terminal (a Slurm job) nobody can answer a prompt, so a missing key stops the command at
+once with a usage error, before any download. Every run with a key starts by checking it with
+that one query, so a wrong or unfunded key also stops before the first day.
+
+Check that a key is set (the value is never printed):
 
 ```bash
-uv run --env-file .env pmskills status     # last line: GRAPH_API_KEY  set
+uv run pmskills status     # last line: GRAPH_API_KEY  set
 ```
 
 Rules for keys:
@@ -74,20 +84,20 @@ Rules for keys:
 - Keys live only in environment variables or `.env`. Never put them in the code, in a job
   script, in a commit or in an issue. `.env` is in `.gitignore`; `.env.example` holds only the
   names.
-- On a shared machine (Yale HPC), keep `.env` with mode `600` in your own checkout and load it in
-  the job with `--env-file`, as in the job script below.
+- On a shared machine (Yale HPC), run once on the login node to be asked for the key and save it
+  (or create `.env` by hand with mode `600`); jobs from that checkout then read it.
 - If a key leaks, delete it in Subgraph Studio and create a new one.
 
 ### What a key error looks like
 
 | Message | Cause | Fix |
 |---|---|---|
-| `Invalid value for --api-key: GRAPH_API_KEY is not set` | no key in the environment | use `--env-file .env` or `export` |
-| `FatalError: HTTP 401 ...`, or a message with `api key` or `not authorized` | wrong key, or the key is restricted to other subgraphs | copy the key again from Studio, check its subgraph restriction |
-| `FatalError: HTTP 402 ...`, or a message with `payment required` or `spend limit` | no billing set up, or the budget is used up | add funds or raise the budget in Studio |
+| `Invalid value for --api-key: GRAPH_API_KEY is not set` | no key, and no terminal to ask on | add it to `.env`, or run once on a terminal |
+| `✗ the gateway refused the key: HTTP 401 ...`, or a message with `api key` or `not authorized` | wrong key, or the key is restricted to other subgraphs | copy the key again from Studio, check its subgraph restriction |
+| `✗ the gateway refused the key: HTTP 402 ...`, or `payment required` or `spend limit` | no billing set up, or the budget is used up | add funds or raise the budget in Studio |
 
-These stop the run at once and leave every finished day in place; rerun the same command once
-the key is fixed.
+These stop the command with status 1 and leave every finished day in place; rerun the same
+command once the key is fixed.
 
 ## 3. The commands
 
@@ -189,7 +199,7 @@ about a minute and a few dozen queries.
 ```bash
 D=/tmp/pmskills-trial
 uv run pmskills --data-dir $D download markets --end-date-min 2023-01-01 --end-date-max 2023-02-01
-uv run --env-file .env pmskills --data-dir $D download trades --first-day 2023-01-01 --last-day 2023-01-31
+uv run pmskills --data-dir $D download trades --first-day 2023-01-01 --last-day 2023-01-31
 uv run pmskills --data-dir $D process
 uv run pmskills --data-dir $D classify --last 2023-01-31
 uv run pmskills --data-dir $D status
@@ -215,7 +225,7 @@ the repo (for example `~/pmskills_jobs/trades.sbatch`):
 #SBATCH --output=%x_%j.log
 cd ~/prediction-market-skills
 export PYTHONUNBUFFERED=1
-~/.local/bin/uv run -q --env-file .env pmskills download trades
+~/.local/bin/uv run -q pmskills download trades   # reads ~/prediction-market-skills/.env
 ```
 
 `sbatch trades.sbatch`, then follow it with `tail -f pmskills-trades_<jobid>.log`. If the job
