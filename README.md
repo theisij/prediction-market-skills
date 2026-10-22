@@ -77,6 +77,22 @@ its PnL.
 
 ![Applying the skill test](documentation/figures/skill_test.png)
 
+## Usage
+
+```bash
+uv sync
+cp .env.example .env          # add GRAPH_API_KEY, needed by `download trades`
+uv run pmskills download markets
+uv run --env-file .env pmskills download trades
+uv run pmskills process
+uv run pmskills classify      # data/processed/classification_YYYY-MM-DD.parquet
+uv run pmskills status        # what is built, what is stale
+```
+
+Each stage shows its inputs, a progress bar, its outputs and its time, and resumes where the last
+run stopped; `pmskills run` runs them all. [`docs/guide.md`](docs/guide.md) covers the API key,
+every command, a small trial run and the full run on Yale HPC.
+
 ## To do
 
 ### Setup (now)
@@ -124,7 +140,7 @@ Skill test: pure functions on the account-event table
 Output
 
 9. [x] **Monthly classification.** (#9) For each month-end from 2023-01-31: take the account-events resolved by that date, compute the account statistics, run the test, label, and write `data/processed/classification_YYYY-MM-DD.parquet`. The test runs once, with running sums over each account's months of resolution, which gives the same files as testing every month-end from scratch: all 39 files through 2026-03-31 (2.42M accounts) in 19 s and 50 GB on Yale.
-10. [ ] **Command line** (#10) (`cli.py`). `pmskills download`, `pmskills process`, `pmskills classify`, each calling one stage.
+10. [x] **Command line** (#10) (`cli.py`, `ui.py`, `docs/guide.md`). `pmskills download markets | trades`, `process [markets | trades | account-events]`, `classify`, `run` and `status`, built with typer and rich: progress bars, and the inputs, outputs and time of every stage.
 
 Validation
 

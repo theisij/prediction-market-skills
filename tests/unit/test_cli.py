@@ -33,7 +33,9 @@ def test_download_markets_uses_data_dir_and_window(
         return {}
 
     monkeypatch.setattr(cli, "download_markets", fake)
-    result = invoke("--data-dir", str(tmp_path), "download", "markets", "--end-date-min", "2025-01-01")
+    result = invoke(
+        "--data-dir", str(tmp_path), "download", "markets", "--end-date-min", "2025-01-01"
+    )
     assert result.exit_code == 0, result.output
     assert seen["paths"].base_dir == tmp_path
     assert seen["end_date_min"] == date(2025, 1, 1)

@@ -27,7 +27,6 @@ from pmskills.process.trades import process_trades
 PIPELINE, INSPECT = "Pipeline", "Inspect"
 
 
-
 class PipelineOrder(TyperGroup):
     """Lists the commands in pipeline order in `--help`, not commands before groups."""
 
@@ -56,9 +55,14 @@ app.add_typer(download_app, name="download", rich_help_panel=PIPELINE)
 app.add_typer(process_app, name="process", rich_help_panel=PIPELINE)
 
 
+def parse_day(value: str | date) -> date:
+    """A YYYY-MM-DD date; typer also passes the default, already a date, through the parser."""
+    return value if isinstance(value, date) else date.fromisoformat(value)
+
+
 def day_option(help: str, *names: str) -> typer.models.OptionInfo:
     """An option holding a YYYY-MM-DD date."""
-    return typer.Option(*names, help=help, parser=date.fromisoformat, metavar="YYYY-MM-DD")
+    return typer.Option(*names, help=help, parser=parse_day, metavar="YYYY-MM-DD")
 
 
 WINDOW_HELP = (
@@ -147,7 +151,11 @@ def run_process_account_events(paths: DataPaths) -> ui.Stage:
 
 def run_process(paths: DataPaths) -> list[ui.Stage]:
     """Build the three interim tables, in order."""
-    return [run_process_markets(paths), run_process_trades(paths), run_process_account_events(paths)]
+    return [
+        run_process_markets(paths),
+        run_process_trades(paths),
+        run_process_account_events(paths),
+    ]
 
 
 def run_classify(paths: DataPaths, last: date | None) -> ui.Stage:
