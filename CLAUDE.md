@@ -127,8 +127,9 @@ robustness checks and are out of scope.
 
 ## Code conventions
 
-- Polars with lazy evaluation by default. DuckDB only for scans that do not fit in memory. No pandas
-  in new code.
+- Speed first: Polars (lazy by default), DuckDB or numba, whichever is fastest for the job; memory on
+  Yale is not a constraint. The skill test sums its draws in a numba kernel (`skill._counts`). No
+  pandas in new code.
 - Type hints and a docstring on every function.
 - Paths come from one paths object; no relative path strings, no `os.chdir`.
 - Secrets come from environment variables only (see `.env.example`); nothing in the repo holds a key.
