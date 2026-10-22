@@ -1,6 +1,7 @@
 """Tests for pmskills.paths."""
 
 import dataclasses
+from datetime import date
 from pathlib import Path
 
 import pytest
@@ -58,3 +59,10 @@ def test_interim_account_events_file_is_under_interim(tmp_path: Path) -> None:
     """The account-event table is written inside the interim folder."""
     paths = DataPaths(tmp_path)
     assert paths.interim_account_events_file.parent == paths.interim_dir
+
+
+@pytest.mark.unit
+def test_classification_file(tmp_path: Path) -> None:
+    """The classification files are named by their month-end, inside the processed folder."""
+    path = DataPaths(tmp_path).classification_file(date(2023, 1, 31))
+    assert path == tmp_path / "processed" / "classification_2023-01-31.parquet"

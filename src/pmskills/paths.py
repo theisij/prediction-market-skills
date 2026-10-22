@@ -1,6 +1,7 @@
 """The pipeline's data folders. Every path in the package is built here."""
 
 from dataclasses import dataclass
+from datetime import date
 from pathlib import Path
 
 # The repo's data/ folder, the default base directory of the command line.
@@ -58,3 +59,7 @@ class DataPaths:
     def processed_dir(self) -> Path:
         """The monthly classification files."""
         return self.base_dir / "processed"
+
+    def classification_file(self, month_end: date) -> Path:
+        """The classification file of a month-end."""
+        return self.processed_dir / f"classification_{month_end:%Y-%m-%d}.parquet"
