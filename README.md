@@ -119,7 +119,7 @@ Process: raw to analysis tables in `data/interim/`
 Skill test: pure functions on the account-event table
 
 7. [x] **The test** (#7) (`skill.py`). The draws, the counts of random PnLs above and equal to the actual one, the mid-p value and the clip. Ported from `legacy_code`, with two changes: each draw is a deterministic function of (account, event, draw number) rather than of the row order of a table, so that adding account-events later never changes existing draws; and PnLs are summed as integer multiples of 1e-9 dollars, so the counts do not depend on summation order. One lazy Polars query (2.63M accounts, 52 s and 43 GB on Yale).
-8. [ ] **Classification** (#8) (`classify.py`). The four classes from the p-value, the sign of the PnL and the ten-event rule.
+8. [x] **Classification** (#8) (`classify.py`). The four classes from the p-value, the sign of the PnL and the ten-event rule.
 
 Output
 

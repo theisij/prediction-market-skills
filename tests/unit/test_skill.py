@@ -3,21 +3,17 @@
 import polars as pl
 import pytest
 
-from pmskills.config import PNL_SCALE
-from pmskills.skill import GOLDEN, MASK, draw_sign, skill_test, with_draw_bits, with_draw_key
-
-ALICE = "0x" + "a1" * 20
-BOB = "0x" + "b0" * 20
-N = 1000
-
-
-def table(rows: list[tuple[str, int, float]]) -> pl.LazyFrame:
-    """An account-event table of (account, event id, PnL in dollars) rows, PnL as nano-dollars."""
-    account, event, pnl = zip(*rows, strict=True)
-    return pl.LazyFrame(
-        {"account": account, "event_id": event, "pnl_nano": [round(x * PNL_SCALE) for x in pnl]},
-        schema={"account": pl.String, "event_id": pl.Int64, "pnl_nano": pl.Int64},
-    )
+from pmskills.skill import (
+    GOLDEN,
+    MASK,
+    _true_divide,
+    draw_sign,
+    pvalue,
+    skill_test,
+    with_draw_bits,
+    with_draw_key,
+)
+from tests.unit.accounts import ALICE, BOB, N, table
 
 
 def result(rows: list[tuple[str, int, float]], engine: str = "auto") -> dict[str, dict]:
@@ -141,3 +137,12 @@ def test_mirror_image() -> None:
     assert mirror["eq"] == alice["eq"]
     assert mirror["gt"] == N - alice["gt"] - alice["eq"]
     assert mirror["p"] == pytest.approx(1 - alice["p"], abs=1e-12)
+
+
+@pytest.mark.unit
+def test_pvalue_correctly_rounded() -> None:
+    """With a literal n_draws, as skill_test makes it, 950 of 1000 draws above is p = 0.95
+    exactly, not the 0.9500000000000001 of a multiply by the reciprocal of 2000."""
+    counts = pl.DataFrame({"n_events": [10], "gt": [950], "eq": [0]})
+    assert counts.with_columns(n_draws=pl.lit(N)).select(pvalue()).item() == 0.95
+    assert _true_divide([pl.Series([1900]), pl.Series([2000])]).to_list() == [0.95]

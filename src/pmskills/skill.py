@@ -15,12 +15,19 @@ Two changes from legacy:
   deterministic, and a random PnL equal to the actual one in exact arithmetic is counted as a tie.
 """
 
+from collections.abc import Sequence
+
+import numpy as np
 import polars as pl
 
 from pmskills.config import N_DRAWS, PNL_SCALE, SEED
 
 GOLDEN: int = 0x9E3779B97F4A7C15  # splitmix64 increment
 MASK: int = 2**64 - 1
+
+# The mid-p (gt + eq / 2) / n_draws of the skill-test output as the ratio of two Int64s.
+TWO_K: pl.Expr = 2 * pl.col("gt").cast(pl.Int64) + pl.col("eq").cast(pl.Int64)
+TWO_N: pl.Expr = 2 * pl.col("n_draws").cast(pl.Int64)
 
 
 def _u64(value: int) -> pl.Expr:
@@ -73,21 +80,38 @@ def draw_sign(b: int) -> pl.Expr:
     return pl.when(keep).then(1).otherwise(-1)
 
 
+def _true_divide(series: Sequence[pl.Series]) -> pl.Series:
+    """The quotients of two integer series, each correctly rounded (numpy's division)."""
+    return pl.Series(np.true_divide(series[0].to_numpy(), series[1].to_numpy()))
+
+
+def pvalue() -> pl.Expr:
+    """The p-value of skill-test counts: the mid-p TWO_K / TWO_N clipped to
+    [2^-(E+1), 1 − 2^-(E+1)], E the number of events (with E events there are at most 2^E
+    distinct random PnLs).
+
+    The mid-p is divided in numpy, which rounds each quotient correctly, so p is below a cutoff
+    exactly when the exact p-value is. Polars 2.0 divides by a constant column, such as the
+    literal `n_draws`, by multiplying with its rounded reciprocal: 1900 / 2000 gives
+    0.9500000000000001.
+    """
+    lo = 0.5 ** (pl.col("n_events") + 1)
+    mid_p = pl.map_batches([TWO_K, TWO_N], _true_divide, pl.Float64, is_elementwise=True)
+    return mid_p.clip(lo, 1 - lo)
+
+
 def skill_test(
     account_events: pl.LazyFrame, n_draws: int = N_DRAWS, seed: int = SEED
 ) -> pl.LazyFrame:
     """Per account: number of events, actual PnL, counts of draws whose random PnL is above (`gt`)
-    and equal to (`eq`) the actual PnL, and the p-value.
+    and equal to (`eq`) the actual PnL, the number of draws and the p-value.
 
     `account_events` holds `account`, `event_id` and `pnl_nano`, one row per account and event, and
     only the events that enter the test (resolved, so `pnl_nano` is not null). The output `pnl` is
-    the exact sum in dollars. The p-value is the mid-p (gt + eq / 2) / n_draws
-    clipped to [2^-(E+1), 1 − 2^-(E+1)], E the number of events: with E events there are at most
-    2^E distinct random PnLs.
+    the exact sum in dollars; the p-value is `pvalue()`.
     """
     pnl = pl.col("pnl_nano")
     sims = pl.col(r"^sim_\d+$")
-    lo = 0.5 ** (pl.col("n_events") + 1)
     events = account_events.select("account", "event_id", pnl)
     return (
         with_draw_bits(with_draw_key(events, seed), n_draws)
@@ -104,7 +128,6 @@ def skill_test(
             gt=pl.sum_horizontal(sims > pnl),
             eq=pl.sum_horizontal(sims == pnl),
         )
-        .with_columns(
-            p=((pl.col("gt") + 0.5 * pl.col("eq")) / n_draws).clip(lo, 1 - lo),
-        )
+        .with_columns(n_draws=pl.lit(n_draws, pl.UInt32))
+        .with_columns(p=pvalue())
     )
