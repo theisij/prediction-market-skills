@@ -118,12 +118,12 @@ Process: raw to analysis tables in `data/interim/`
 
 Skill test: pure functions on the account-event table
 
-7. [x] **The test** (#7) (`skill.py`). The draws, the counts of random PnLs above and equal to the actual one, the mid-p value and the clip. Ported from `legacy_code`, with two changes: each draw is a deterministic function of (account, event, draw number) rather than of the row order of a table, so that adding account-events later never changes existing draws; and PnLs are summed as integer multiples of 1e-9 dollars, so the counts do not depend on summation order. One lazy Polars query (2.63M accounts, 52 s and 43 GB on Yale).
+7. [x] **The test** (#7) (`skill.py`). The draws, the counts of random PnLs above and equal to the actual one, the mid-p value and the clip. Ported from `legacy_code`, with two changes: each draw is a deterministic function of (account, event, draw number) rather than of the row order of a table, so that adding account-events later never changes existing draws; and PnLs are summed as integer multiples of 1e-9 dollars, so the counts do not depend on summation order. The draws are hashed in Polars and summed and counted in a numba kernel.
 8. [x] **Classification** (#8) (`classify.py`). The four classes from the p-value, the sign of the PnL and the ten-event rule.
 
 Output
 
-9. [ ] **Monthly classification.** (#9) For each month-end from 2023-01-31: take the account-events resolved by that date, compute the account statistics, run the test, label, and write `data/processed/classification_YYYY-MM-DD.parquet`. Full history in one command; the incremental update is a later item.
+9. [x] **Monthly classification.** (#9) For each month-end from 2023-01-31: take the account-events resolved by that date, compute the account statistics, run the test, label, and write `data/processed/classification_YYYY-MM-DD.parquet`. The test runs once, with running sums over each account's months of resolution, which gives the same files as testing every month-end from scratch: all 39 files through 2026-03-31 (2.42M accounts) in 19 s and 50 GB on Yale.
 10. [ ] **Command line** (#10) (`cli.py`). `pmskills download`, `pmskills process`, `pmskills classify`, each calling one stage.
 
 Validation

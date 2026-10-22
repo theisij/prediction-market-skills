@@ -119,7 +119,7 @@ def test_custom_cutoffs() -> None:
 def test_labels_skill_test_output() -> None:
     """On the skill test's own output: 20 events of +1 are skilled, the same 9 are lucky."""
     rows = [(ALICE, e, 1.0) for e in range(20)] + [(BOB, e, 1.0) for e in range(9)]
-    out = classify(skill_test(table(rows))).sort("account").collect()
+    out = classify(skill_test(table(rows)).lazy()).sort("account").collect()
     assert out["class"].to_list() == ["skilled", "lucky"]
 
 
