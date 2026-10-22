@@ -81,8 +81,9 @@ its PnL.
 
 ```bash
 uv sync
+uv run pmskills connect           # enter and check the Graph API key (--reset to remove it)
 uv run pmskills download markets
-uv run pmskills download trades   # asks for the Graph API key on the first run, saves it to .env
+uv run pmskills download trades
 uv run pmskills process
 uv run pmskills classify      # data/processed/classification_YYYY-MM-DD.parquet
 uv run pmskills status        # what is built, what is stale

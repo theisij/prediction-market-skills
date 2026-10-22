@@ -28,7 +28,7 @@ from pmskills.process.trades import process_trades
 
 T = TypeVar("T")
 
-PIPELINE, INSPECT = "Pipeline", "Inspect"
+SETUP, PIPELINE, INSPECT = "Setup", "Pipeline", "Inspect"
 PROCESS_STEPS = ["process markets", "process trades", "process account-events"]
 
 
@@ -37,7 +37,7 @@ class PipelineOrder(TyperGroup):
 
     def list_commands(self, ctx: object) -> list[str]:
         """The command names, in pipeline order."""
-        order = ["download", "process", "classify", "run", "status"]
+        order = ["connect", "download", "process", "classify", "run", "status"]
         return sorted(self.commands, key=lambda c: order.index(c) if c in order else len(order))
 
 
@@ -116,14 +116,33 @@ def save_key(path: Path, key: str) -> None:
     path.chmod(0o600)
 
 
+def remove_key(path: Path) -> str | None:
+    """Remove GRAPH_API_KEY from the .env file at `path`, keeping its other lines; return the key
+    removed, or None if there was none."""
+    lines = path.read_text().splitlines() if path.exists() else []
+    removed = [line for line in lines if line.startswith("GRAPH_API_KEY=")]
+    if not removed:
+        return None
+    with os.fdopen(os.open(path, os.O_WRONLY | os.O_TRUNC), "w") as f:
+        f.write("".join(line + "\n" for line in lines if line not in removed))
+    return removed[-1].partition("=")[2].strip().strip("'\"")
+
+
+def check_key(key: str) -> None:
+    """Check the key with one query, with a spinner; a refused key exits with status 1."""
+    with ui.console.status("checking the key…"):
+        check(lambda: trades.check_key(trades.make_session(key), trades.V1_URL))
+    ui.console.print("[green]✓[/] key accepted")
+
+
 def interactive() -> bool:
     """Whether someone can answer a prompt: standard input is a terminal."""
     return sys.stdin.isatty()
 
 
-def ask_key() -> str:
-    """Ask for the key with hidden input, check it with one query, and offer to save it to .env.
-    An empty answer returns an empty key."""
+def ask_key(confirm_save: bool = True) -> str:
+    """Ask for the key with hidden input, check it with one query, and save it to .env, after
+    asking if `confirm_save`. An empty answer returns an empty key."""
     ui.console.print(
         "GRAPH_API_KEY is not set. Create a key in Subgraph Studio "
         "(https://thegraph.com/studio/, API Keys); see docs/guide.md."
@@ -132,11 +151,11 @@ def ask_key() -> str:
     key = key.strip()
     if not key:
         return ""
-    with ui.console.status("checking the key…"):
-        check(lambda: trades.check_key(trades.make_session(key), trades.V1_URL))
-    ui.console.print("[green]✓[/] key accepted")
-    if typer.confirm(f"Save it to {ENV_FILE} (readable by you only)?", default=True):
+    check_key(key)
+    save = f"Save it to {ENV_FILE} (readable by you only)?"
+    if not confirm_save or typer.confirm(save, default=True):
         save_key(ENV_FILE, key)
+        ui.console.print(f"[green]✓[/] saved to {ENV_FILE}")
     return key
 
 
@@ -269,6 +288,41 @@ def main(
     ui.console.print(
         f"[bold {ui.ACCENT}]◆ pmskills[/] [dim]{version('pmskills')} · {shown}[/]", highlight=False
     )
+
+
+@app.command("connect", rich_help_panel=SETUP)
+def connect_command(
+    reset: Annotated[
+        bool, typer.Option("--reset", "-r", help="Remove the key saved in the repo's .env.")
+    ] = False,
+) -> None:
+    """Check the Graph API key, or enter it, or reset it.
+
+    With a key set (GRAPH_API_KEY or the repo's .env), checks it with one query. Without one,
+    asks for it with hidden input, checks it and saves it to the repo's .env, readable by you
+    only. **--reset** removes the saved key; run **connect** again to enter a new one.
+    """
+    if reset:
+        removed = remove_key(ENV_FILE)
+        if removed is None:
+            ui.console.print(f"no key saved in {ENV_FILE}")
+        else:
+            ui.console.print(f"[green]✓[/] key removed from {ENV_FILE}")
+        # .env was read at startup; a different value in the environment came from the shell
+        shell = os.environ.get("GRAPH_API_KEY")
+        if shell and shell != removed:
+            ui.console.print(
+                "[yellow]GRAPH_API_KEY is also set in your shell: `unset GRAPH_API_KEY`"
+            )
+        return
+    key = os.environ.get("GRAPH_API_KEY")
+    if key:
+        check_key(key)
+        return
+    if not interactive() or not ask_key(confirm_save=False):
+        raise typer.BadParameter(
+            "no key: run `pmskills connect` on a terminal to enter it", param_hint="key"
+        )
 
 
 @download_app.command("markets")

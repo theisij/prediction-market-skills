@@ -54,7 +54,15 @@ Python is first on the `PATH`.
    every run (git-ignored; a variable already set in the shell wins);
 4. on a terminal, a prompt.
 
-The simplest way is to let the first run ask:
+The simplest way is `pmskills connect`, as `jkp connect` in jkp-data:
+
+```bash
+uv run pmskills connect           # no key yet: asks for it, checks it, saves it to .env (600)
+uv run pmskills connect           # key set: checks it with one query
+uv run pmskills connect --reset   # removes the saved key; run connect again to enter a new one
+```
+
+`download trades` and `run` also ask on their own when no key is set:
 
 ```
 $ uv run pmskills download trades
@@ -84,15 +92,16 @@ Rules for keys:
 - Keys live only in environment variables or `.env`. Never put them in the code, in a job
   script, in a commit or in an issue. `.env` is in `.gitignore`; `.env.example` holds only the
   names.
-- On a shared machine (Yale HPC), run once on the login node to be asked for the key and save it
-  (or create `.env` by hand with mode `600`); jobs from that checkout then read it.
+- On a shared machine (Yale HPC), run `pmskills connect` once on the login node (or create
+  `.env` by hand with mode `600`); jobs from that checkout then read it.
+- To change the key: `pmskills connect --reset`, then `pmskills connect`.
 - If a key leaks, delete it in Subgraph Studio and create a new one.
 
 ### What a key error looks like
 
 | Message | Cause | Fix |
 |---|---|---|
-| `Invalid value for --api-key: GRAPH_API_KEY is not set` | no key, and no terminal to ask on | add it to `.env`, or run once on a terminal |
+| `Invalid value for --api-key: GRAPH_API_KEY is not set` | no key, and no terminal to ask on | `pmskills connect` on a terminal, or add it to `.env` |
 | `✗ the gateway refused the key: HTTP 401 ...`, or a message with `api key` or `not authorized` | wrong key, or the key is restricted to other subgraphs | copy the key again from Studio, check its subgraph restriction |
 | `✗ the gateway refused the key: HTTP 402 ...`, or `payment required` or `spend limit` | no billing set up, or the budget is used up | add funds or raise the budget in Studio |
 
@@ -107,6 +116,7 @@ set. `-h` on any command shows its options.
 
 | Command | Reads | Writes |
 |---|---|---|
+| `pmskills connect [--reset]` | `GRAPH_API_KEY`, `.env` | `.env` (the key) |
 | `pmskills download markets` | Gamma API | `raw/markets/{events,markets,tags}_<stamp>.jsonl.gz` |
 | `pmskills download trades` | subgraph | `raw/trades/YYYY-MM/trades_YYYY-MM-DD.jsonl.gz` |
 | `pmskills process markets` | `raw/markets/` | `interim/markets.parquet` |

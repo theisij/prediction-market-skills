@@ -240,3 +240,65 @@ def test_refused_key_stops_with_one_line(tmp_path: Path, monkeypatch: pytest.Mon
     assert result.exit_code == 1
     assert "refused the key: HTTP 401" in result.output
     assert "Traceback" not in result.output
+
+
+@pytest.mark.unit
+def test_connect_checks_a_key_that_is_set(monkeypatch: pytest.MonkeyPatch) -> None:
+    """With a key set, `connect` checks it with one query and changes nothing."""
+    monkeypatch.setenv("GRAPH_API_KEY", "k" * 32)
+    checked: list[str] = []
+    monkeypatch.setattr(
+        cli.trades, "check_key", lambda s, url: checked.append(s.headers["Authorization"])
+    )
+    result = invoke("connect")
+    assert result.exit_code == 0, result.output
+    assert checked == ["Bearer " + "k" * 32]
+    assert "key accepted" in result.output
+
+
+@pytest.mark.unit
+def test_connect_asks_checks_and_saves(no_env_file: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Without a key, `connect` asks for it on a terminal and saves it once accepted, without a
+    second question; off a terminal it is a usage error."""
+    monkeypatch.delenv("GRAPH_API_KEY", raising=False)
+    monkeypatch.setattr(cli.trades, "check_key", lambda s, url: None)
+    assert invoke("connect").exit_code == 2
+    monkeypatch.setattr(cli, "interactive", lambda: True)
+    result = runner.invoke(cli.app, ["connect"], input="s3cret\n")
+    assert result.exit_code == 0, result.output
+    assert no_env_file.read_text() == "GRAPH_API_KEY=s3cret\n"
+    assert "s3cret" not in result.output
+
+
+@pytest.mark.unit
+def test_connect_refuses_a_bad_key(no_env_file: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A key the gateway refuses is not saved, and `connect` exits with status 1."""
+    monkeypatch.delenv("GRAPH_API_KEY", raising=False)
+    monkeypatch.setattr(cli, "interactive", lambda: True)
+
+    def refuse(s: Any, url: str) -> None:
+        raise cli.trades.FatalError("the gateway refused the key: HTTP 401")
+
+    monkeypatch.setattr(cli.trades, "check_key", refuse)
+    result = runner.invoke(cli.app, ["connect"], input="bad\n")
+    assert result.exit_code == 1
+    assert "refused the key" in result.output
+    assert not no_env_file.exists()
+
+
+@pytest.mark.unit
+def test_connect_reset_removes_only_the_key(
+    no_env_file: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`connect --reset` removes the saved key and keeps the other lines; it warns when the shell
+    still sets a different key, and says so when nothing was saved."""
+    no_env_file.write_text("OTHER=1\nGRAPH_API_KEY=saved\n")
+    monkeypatch.setenv("OTHER", "1")  # .env is loaded at startup; restored after the test
+    monkeypatch.setenv("GRAPH_API_KEY", "from the shell")
+    result = invoke("connect", "--reset")
+    assert result.exit_code == 0, result.output
+    assert no_env_file.read_text() == "OTHER=1\n"
+    assert "key removed" in result.output and "unset GRAPH_API_KEY" in result.output
+    monkeypatch.delenv("GRAPH_API_KEY")
+    result = invoke("connect", "--reset")
+    assert "no key saved" in result.output and "unset" not in result.output
