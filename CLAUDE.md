@@ -64,7 +64,11 @@ These are settled (README, "Decisions taken"); do not reintroduce the legacy beh
   test like any other account. The four classes are `skilled`, `lucky`, `unlucky`, `anti-skilled`.
 - Each sign draw is a deterministic function of (account, event, draw number). Legacy `make_flips`
   draws from one `RandomState` stream in the row order of the account-event table, so adding rows
-  changes every draw.
+  changes every draw. `skill.py` hashes the key with splitmix64 in UInt64 Polars arithmetic, not
+  `Expr.hash`, which may change between Polars versions.
+- The skill test sums event PnLs as Int64 multiples of 1e-9 dollars (`PNL_SCALE`), not as floats.
+  Polars' float sums depend on thread and engine order (0.2% of accounts changed counts between
+  engines), and exact sums count ties that cancel in exact arithmetic (e.g. 0.1 + 0.2 − 0.3).
 - No train/test event split; that was for the paper's persistence analysis.
 
 ## Legacy details worth porting
