@@ -3,6 +3,7 @@
 import polars as pl
 import pytest
 
+from pmskills.config import PNL_SCALE
 from pmskills.skill import GOLDEN, MASK, draw_sign, skill_test, with_draw_bits, with_draw_key
 
 ALICE = "0x" + "a1" * 20
@@ -11,11 +12,11 @@ N = 1000
 
 
 def table(rows: list[tuple[str, int, float]]) -> pl.LazyFrame:
-    """An account-event table of (account, event id, PnL) rows."""
+    """An account-event table of (account, event id, PnL in dollars) rows, PnL as nano-dollars."""
     account, event, pnl = zip(*rows, strict=True)
     return pl.LazyFrame(
-        {"account": account, "event_id": event, "pnl": pnl},
-        schema={"account": pl.String, "event_id": pl.Int64, "pnl": pl.Float64},
+        {"account": account, "event_id": event, "pnl_nano": [round(x * PNL_SCALE) for x in pnl]},
+        schema={"account": pl.String, "event_id": pl.Int64, "pnl_nano": pl.Int64},
     )
 
 

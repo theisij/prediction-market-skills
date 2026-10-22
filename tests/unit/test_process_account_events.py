@@ -106,14 +106,15 @@ def test_one_row_per_account_event(table: pl.DataFrame) -> None:
 @pytest.mark.unit
 def test_pnl(table: pl.DataFrame) -> None:
     """The event PnL sums direction × shares × (payoff − price) over the account's fills:
-    10 × (1 − 0.40) − 4 × (1 − 0.70) = 4.8."""
-    assert table["pnl"][0] == 4.8
+    10 × (1 − 0.40) − 4 × (1 − 0.70) = 4.8, held exactly as Int64 nano-dollars."""
+    assert table.schema["pnl_nano"] == pl.Int64
+    assert table["pnl_nano"][0] == 4_800_000_000
 
 
 @pytest.mark.unit
 def test_pnl_zero_up_to_rounding_is_zero(table: pl.DataFrame) -> None:
     """−0.1 − 0.2 + 0.3 is 5.6e-17 in floating point; the table holds exactly 0."""
-    assert table["pnl"][1] == 0.0
+    assert table["pnl_nano"][1] == 0
 
 
 @pytest.mark.unit
@@ -121,17 +122,18 @@ def test_pnl_null_until_every_market_resolved(table: pl.DataFrame) -> None:
     """Bob traded only the resolved market of event 20; its other market is open, so the PnL and
     the resolution time are null while the activity columns are not."""
     bob = table.row(2, named=True)
-    assert bob["pnl"] is None and bob["resolved_at"] is None
+    assert bob["pnl_nano"] is None and bob["resolved_at"] is None
     assert (bob["n_trades"], bob["volume"]) == (1, 1.0)
 
 
 @pytest.mark.unit
 def test_activity_columns(table: pl.DataFrame) -> None:
-    """Number of fills, of taker fills and USDC volume per account and event; counts are integers."""
+    """Number of fills, of taker fills and USDC volume per account and event; counts are integers
+    and the volume an exact sum of micro-dollars (as floats, 0.1 + 0.2 + 0.3 is 0.6000000000000001)."""
     assert table.schema["n_trades"] == table.schema["n_taker"] == pl.Int64
     assert table["n_trades"].to_list() == [2, 3, 1]
     assert table["n_taker"].to_list() == [1, 0, 0]
-    assert table["volume"].to_list() == pytest.approx([6.8, 0.6, 1.0])
+    assert table["volume"].to_list() == [6.8, 0.6, 1.0]
 
 
 @pytest.mark.unit

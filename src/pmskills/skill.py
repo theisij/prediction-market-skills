@@ -10,9 +10,9 @@ Two changes from legacy:
   key seeds a splitmix64 stream; draw b is bit b mod 64 of output b // 64 (1 keeps the sign). The
   hash is plain UInt64 arithmetic, which wraps on overflow, rather than `Expr.hash`, which may
   change between Polars versions.
-- PnLs are summed as Int64 multiples of 1 / PNL_SCALE dollars. Integer sums do not depend on the
-  order Polars adds in, which varies with threads and engine, so the counts are deterministic, and
-  a random PnL equal to the actual one in exact arithmetic is counted as a tie.
+- PnLs are the account-event table's Int64 `pnl_nano`, in 1 / PNL_SCALE dollars. Integer sums do
+  not depend on the order Polars adds in, which varies with threads and engine, so the counts are
+  deterministic, and a random PnL equal to the actual one in exact arithmetic is counted as a tie.
 """
 
 import polars as pl
@@ -79,20 +79,18 @@ def skill_test(
     """Per account: number of events, actual PnL, counts of draws whose random PnL is above (`gt`)
     and equal to (`eq`) the actual PnL, and the p-value.
 
-    `account_events` holds `account`, `event_id` and `pnl`, one row per account and event, and only
-    the events that enter the test (resolved, so `pnl` is not null). Event PnLs are rounded to
-    1 / PNL_SCALE dollars and summed exactly. The p-value is the mid-p (gt + eq / 2) / n_draws
+    `account_events` holds `account`, `event_id` and `pnl_nano`, one row per account and event, and
+    only the events that enter the test (resolved, so `pnl_nano` is not null). The output `pnl` is
+    the exact sum in dollars. The p-value is the mid-p (gt + eq / 2) / n_draws
     clipped to [2^-(E+1), 1 − 2^-(E+1)], E the number of events: with E events there are at most
     2^E distinct random PnLs.
     """
-    pnl = pl.col("pnl")
+    pnl = pl.col("pnl_nano")
     sims = pl.col(r"^sim_\d+$")
     lo = 0.5 ** (pl.col("n_events") + 1)
-    units = account_events.select(
-        "account", "event_id", pnl=(pnl * PNL_SCALE).round().cast(pl.Int64)
-    )
+    events = account_events.select("account", "event_id", pnl)
     return (
-        with_draw_bits(with_draw_key(units, seed), n_draws)
+        with_draw_bits(with_draw_key(events, seed), n_draws)
         .group_by("account")
         .agg(
             pl.len().alias("n_events"),
@@ -102,7 +100,7 @@ def skill_test(
         .select(
             "account",
             "n_events",
-            pnl / PNL_SCALE,
+            pnl=pnl / PNL_SCALE,
             gt=pl.sum_horizontal(sims > pnl),
             eq=pl.sum_horizontal(sims == pnl),
         )
