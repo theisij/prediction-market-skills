@@ -15,6 +15,7 @@ Two changes from legacy:
   deterministic, and a random PnL equal to the actual one in exact arithmetic is counted as a tie.
 """
 
+import numpy as np
 import polars as pl
 
 from pmskills.config import N_DRAWS, PNL_SCALE, SEED
@@ -77,14 +78,24 @@ def draw_sign(b: int) -> pl.Expr:
     return pl.when(keep).then(1).otherwise(-1)
 
 
+def _true_divide(series: list[pl.Series]) -> pl.Series:
+    """The quotients of two integer series, each correctly rounded (numpy's division)."""
+    return pl.Series(np.true_divide(series[0].to_numpy(), series[1].to_numpy()))
+
+
 def pvalue() -> pl.Expr:
     """The p-value of skill-test counts: the mid-p TWO_K / TWO_N clipped to
     [2^-(E+1), 1 − 2^-(E+1)], E the number of events (with E events there are at most 2^E
-    distinct random PnLs). Dividing two columns rounds each quotient correctly, so p is below
-    a cutoff exactly when the exact p-value is; dividing by a literal n_draws may multiply by
-    its rounded reciprocal (950 × 0.001 gives 0.9500000000000001)."""
+    distinct random PnLs).
+
+    The mid-p is divided in numpy, which rounds each quotient correctly, so p is below a cutoff
+    exactly when the exact p-value is. Polars 2.0 divides by a constant column, such as the
+    literal `n_draws`, by multiplying with its rounded reciprocal: 1900 / 2000 gives
+    0.9500000000000001.
+    """
     lo = 0.5 ** (pl.col("n_events") + 1)
-    return (TWO_K / TWO_N).clip(lo, 1 - lo)
+    mid_p = pl.map_batches([TWO_K, TWO_N], _true_divide, pl.Float64, is_elementwise=True)
+    return mid_p.clip(lo, 1 - lo)
 
 
 def skill_test(
