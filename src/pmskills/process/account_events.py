@@ -1,8 +1,10 @@
 """The account-event table: data/interim/account_events.parquet, one row per account and event.
 
-Reproduces the maker PnL of legacy `link_trades`, `account_event_table` and `zero_small`
+Reproduces the maker PnL of legacy `link_trades` and `account_event_table`
 (legacy_code/skill_test/pmlib/data.py) from the trade and market tables. A fill's PnL is
 `direction × shares × (payoff − price)` and the event's PnL is the sum over the account's fills.
+Each fill's PnL is rounded to 1 / PNL_SCALE dollars and summed as an integer, so the sum does not
+depend on the order DuckDB adds in, which varies between builds; this replaces legacy `zero_small`.
 
 Unlike legacy, which dropped open markets, an event's PnL is null until every market of the
 event in the market table has resolved; `resolved_at` is when the last one did, and decides which
@@ -15,7 +17,7 @@ from pathlib import Path
 import duckdb
 import polars as pl
 
-from pmskills.config import PNL_ZERO_TOL
+from pmskills.config import PNL_SCALE
 from pmskills.paths import DataPaths
 from pmskills.process.markets import market_tokens
 
@@ -37,8 +39,7 @@ def account_events_sql(files: list[Path]) -> str:
 
     The event id comes from `tokens`, not from the trade files, so a market table rebuilt after
     the trade table cannot leave the two out of step. The PnL is set to null explicitly for open
-    events, as `sum` skips the null payoffs of open markets. A summed PnL with
-    |PnL| < PNL_ZERO_TOL is set to exactly 0. Rows are sorted by account, so the skill test can
+    events, as `sum` skips the null payoffs of open markets. Rows are sorted by account, so the skill test can
     take accounts in batches of consecutive rows.
     """
     paths = ", ".join(f"'{f.as_posix()}'" for f in files)
@@ -47,7 +48,7 @@ def account_events_sql(files: list[Path]) -> str:
             select
                 account,
                 event_id,
-                sum(direction * shares * (payoff - price)) as pnl,
+                sum(round(direction * shares * (payoff - price) * {PNL_SCALE})::bigint) as pnl,
                 count(*) as n_trades,
                 count_if(is_taker)::bigint as n_taker,  -- HUGEINT, written to parquet as DOUBLE
                 sum(usdc) as volume
@@ -60,7 +61,7 @@ def account_events_sql(files: list[Path]) -> str:
         select
             account,
             event_id,
-            if(resolved_at is null, null, if(abs(pnl) < {PNL_ZERO_TOL}, 0.0, pnl)) as pnl,
+            if(resolved_at is null, null, pnl::double / {PNL_SCALE}) as pnl,
             n_trades,
             n_taker,
             volume,

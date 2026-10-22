@@ -107,7 +107,7 @@ def test_one_row_per_account_event(table: pl.DataFrame) -> None:
 def test_pnl(table: pl.DataFrame) -> None:
     """The event PnL sums direction × shares × (payoff − price) over the account's fills:
     10 × (1 − 0.40) − 4 × (1 − 0.70) = 4.8."""
-    assert table["pnl"][0] == pytest.approx(4.8)
+    assert table["pnl"][0] == 4.8
 
 
 @pytest.mark.unit

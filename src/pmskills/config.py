@@ -14,8 +14,9 @@ NEGRISK_EXCHANGE: str = "0xc5d563a36ae78145c45a50134d48a1215220f80a"
 N_DRAWS: int = 1000
 # Seed of the draws' hash (legacy SEED).
 SEED: int = 0
-# The skill test sums event PnLs as integer multiples of 1 / PNL_SCALE dollars, so sums are exact
-# and independent of summation order. The largest gross PnL of an account, $217M (2026-10-22),
+# PnLs are rounded to integer multiples of 1 / PNL_SCALE dollars (each fill's in the account-event
+# table, each event's in the skill test) and summed as integers, so sums are exact and independent
+# of summation order. The largest gross PnL of an account, $217M (2026-10-22),
 # is 2.2e17 units, 43x below the Int64 limit.
 PNL_SCALE: int = 10**9
 
@@ -26,9 +27,6 @@ P_ANTI_SKILLED: float = 0.95
 # Minimum number of events for the skilled and anti-skilled labels.
 MIN_EVENTS: int = 10
 
-# A summed PnL with |PnL| below this ($) is set to exactly 0, so its sign does not depend on
-# summation order.
-PNL_ZERO_TOL: float = 1e-9
 
 # Main event tags. A market's topic is the last of them, in this order, that its event carries;
 # "Others" if none.
