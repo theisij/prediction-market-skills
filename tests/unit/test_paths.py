@@ -44,3 +44,10 @@ def test_raw_trades_dir_is_under_raw(tmp_path: Path) -> None:
     """The trades download writes inside the raw folder."""
     paths = DataPaths(tmp_path)
     assert paths.raw_trades_dir.parent == paths.raw_dir
+
+
+@pytest.mark.unit
+def test_interim_trades_dir_is_under_interim(tmp_path: Path) -> None:
+    """The trade table is written inside the interim folder."""
+    paths = DataPaths(tmp_path)
+    assert paths.interim_trades_dir.parent == paths.interim_dir

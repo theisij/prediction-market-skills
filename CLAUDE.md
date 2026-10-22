@@ -45,9 +45,10 @@ Four stages, one module each, each reading only the previous stage's folder:
 1. **Download** → `data/raw/`: markets and events from the Gamma API, trades (`orderFilledEvents`)
    from the Polymarket subgraph. Raw data is stored as it arrives and never modified; runs resume
    from a checkpoint and extend from the last stored timestamp.
-2. **Process** → `data/interim/`: market table, trade table (one row per fill, partitioned by month,
-   DuckDB for the scan) and the account-event table (one row per account and event). The
-   account-event table is the input to the test and the source of every output column.
+2. **Process** → `data/interim/`: market table, trade table (one row per fill, one file per month,
+   DuckDB for the scan and the join to the markets) and the account-event table (one row per
+   account and event). The account-event table is the input to the test and the source of every
+   output column.
 3. **Skill test** (`skill.py`, `classify.py`): pure functions on the account-event table.
 4. **Output** → `data/processed/classification_YYYY-MM-DD.parquet`, one file per month-end from
    2023-01-31. `cli.py` exposes `pmskills download | process | classify`.
