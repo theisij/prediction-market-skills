@@ -100,8 +100,9 @@ not per row (`src/reports.rs` in github.com/edgeandnode/gateway): each request a
 1000 fills as aliased fields with consecutive skips (15 pages exceed the gateway's 20 s indexer
 timeout). Fills are ordered by timestamp, ties by id; the next request starts at the last
 timestamp and skips that second's rows already stored, so requests never overlap. The day's
-`.part` file is the checkpoint. The full V1 download (~1.25B fills) takes ~10 h at 32 connections
-on Yale; one of the two V1 indexers was unavailable throughout.
+`.part` file is the checkpoint. The full V1 download (2026-10-21, Yale, 32 connections) took 12 h:
+1.20B fills, 122k queries (0.6% retried), 130 GB gzipped. Of the two V1 indexers, StakeSquid has
+been down since about May 2026, so Ellipfra served everything.
 
 "V2" means three things at Polymarket; never write a bare "V2":
 - **Exchange V1 / exchange V2** (Polymarket: "CLOB V2"): the exchange contracts trades settle on.
