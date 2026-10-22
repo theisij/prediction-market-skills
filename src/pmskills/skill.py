@@ -19,6 +19,7 @@ from collections.abc import Sequence
 
 import numpy as np
 import polars as pl
+import polars.selectors as cs
 
 from pmskills.config import N_DRAWS, PNL_SCALE, SEED
 
@@ -100,34 +101,55 @@ def pvalue() -> pl.Expr:
     return mid_p.clip(lo, 1 - lo)
 
 
-def skill_test(
-    account_events: pl.LazyFrame, n_draws: int = N_DRAWS, seed: int = SEED
+def draw_sums(
+    account_events: pl.LazyFrame, by: list[str], n_draws: int = N_DRAWS, seed: int = SEED
 ) -> pl.LazyFrame:
-    """Per account: number of events, actual PnL, counts of draws whose random PnL is above (`gt`)
-    and equal to (`eq`) the actual PnL, the number of draws and the p-value.
+    """Per group of the `by` columns, which include `account`: the number of events, the actual
+    PnL `pnl_nano` and the random PnLs `sim_0`, `sim_1`, ..., all exact integer sums.
 
-    `account_events` holds `account`, `event_id` and `pnl_nano`, one row per account and event, and
-    only the events that enter the test (resolved, so `pnl_nano` is not null). The output `pnl` is
-    the exact sum in dollars; the p-value is `pvalue()`.
+    `account_events` holds `account`, `event_id`, `pnl_nano` and the `by` columns, one row per
+    account and event, and only the events that enter the test (resolved, so `pnl_nano` is not
+    null). Sums over groups add up to the sums over their union, so the groups can be months and
+    running totals the test of all months so far.
     """
     pnl = pl.col("pnl_nano")
-    sims = pl.col(r"^sim_\d+$")
-    events = account_events.select("account", "event_id", pnl)
+    events = account_events.select(*dict.fromkeys([*by, "event_id", "pnl_nano"]))
     return (
         with_draw_bits(with_draw_key(events, seed), n_draws)
-        .group_by("account")
+        .group_by(by)
         .agg(
             pl.len().alias("n_events"),
             pnl.sum(),
             *[(pnl * draw_sign(b)).sum().alias(f"sim_{b}") for b in range(n_draws)],
         )
-        .select(
-            "account",
-            "n_events",
+    )
+
+
+def pvalues(sums: pl.LazyFrame, n_draws: int = N_DRAWS) -> pl.LazyFrame:
+    """`sums` (`draw_sums` output) with the random PnLs replaced by the counts of draws whose
+    random PnL is above (`gt`) and equal to (`eq`) the actual PnL, the number of draws and the
+    p-value, `pvalue()`; `pnl_nano` becomes `pnl`, the exact sum in dollars."""
+    pnl = pl.col("pnl_nano")
+    sims = pl.col(r"^sim_\d+$")
+    return (
+        sums.with_columns(
             pnl=pnl / PNL_SCALE,
             gt=pl.sum_horizontal(sims > pnl),
             eq=pl.sum_horizontal(sims == pnl),
+            n_draws=pl.lit(n_draws, pl.UInt32),
         )
-        .with_columns(n_draws=pl.lit(n_draws, pl.UInt32))
+        .drop(cs.matches(r"^sim_\d+$"), "pnl_nano")
         .with_columns(p=pvalue())
     )
+
+
+def skill_test(
+    account_events: pl.LazyFrame, n_draws: int = N_DRAWS, seed: int = SEED
+) -> pl.LazyFrame:
+    """Per account: number of events, actual PnL, counts of draws whose random PnL is above (`gt`)
+    and equal to (`eq`) the actual PnL, the number of draws and the p-value (`pvalues`).
+
+    `account_events` holds `account`, `event_id` and `pnl_nano`, one row per account and event, and
+    only the events that enter the test (resolved, so `pnl_nano` is not null).
+    """
+    return pvalues(draw_sums(account_events, ["account"], n_draws, seed), n_draws)

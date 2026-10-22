@@ -1,14 +1,22 @@
 """Tests for pmskills.monthly, on a hand-written account-event table."""
 
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 
 import polars as pl
 import pytest
 
 from pmskills.config import PNL_SCALE
-from pmskills.monthly import classification, month_end, month_ends, write_classifications
+from pmskills.classify import classify
+from pmskills.monthly import (
+    account_months,
+    classification,
+    month_end,
+    month_ends,
+    write_classifications,
+)
 from pmskills.paths import DataPaths
+from pmskills.skill import skill_test
 from tests.unit.accounts import ALICE, BOB
 
 JAN = date(2023, 1, 31)
@@ -53,9 +61,14 @@ ROWS = [
 ]
 
 
+def file(table: pl.LazyFrame, end: date) -> pl.DataFrame:
+    """The classification file of month-end `end` of `table`."""
+    return classification(account_months(table, end).collect(), end)
+
+
 def rows(end: date, table: pl.LazyFrame | None = None) -> dict[str, dict]:
     """The classification of month-end `end` of `table` (default ROWS), by account."""
-    out = classification(account_events(ROWS) if table is None else table, end).collect()
+    out = file(account_events(ROWS) if table is None else table, end)
     return {r["account_id"]: r for r in out.iter_rows(named=True)}
 
 
@@ -81,7 +94,7 @@ def test_columns() -> None:
     and the account id is lowercased."""
     upper = "0x" + "A1" * 20
     table = account_events([(upper, *row[1:]) for row in ROWS if row[0] == ALICE])
-    out = classification(table, FEB).collect()
+    out = file(table, FEB)
     assert out.columns == ["account_id", "n", "n_events", "taker_share", "pnl", "p", "class"]
     assert out["account_id"].to_list() == [ALICE]
     assert out["taker_share"].to_list() == [2 / 8]
@@ -94,6 +107,25 @@ def test_row_does_not_depend_on_other_accounts() -> None:
     later incremental update reuse rows of the previous file."""
     alone = account_events([row for row in ROWS if row[0] == ALICE])
     assert rows(FEB, alone)[ALICE] == rows(FEB)[ALICE]
+
+
+@pytest.mark.unit
+def test_running_totals_equal_the_test_from_scratch() -> None:
+    """Each month-end's file, from running totals over resolution months, equals the skill test
+    and classification run on the account-events resolved by that month-end."""
+    resolution = [datetime(2023, m, 1 + 9 * k, tzinfo=UTC) for m in (1, 2, 3) for k in range(3)]
+    events = [
+        (account, e, ((7 * e + i) % 11 - 4.5) / 3, 1, 0, resolution[(e + i) % len(resolution)])
+        for i, account in enumerate((ALICE, BOB))
+        for e in range(40)
+    ]
+    table = account_events(events)
+    months = account_months(table, date(2023, 3, 31)).collect()
+    for end in month_ends(JAN, date(2023, 3, 31)):
+        cutoff = datetime.combine(end, datetime.min.time(), UTC) + timedelta(days=1)
+        scratch = classify(skill_test(table.filter(pl.col("resolved_at") < cutoff))).sort("account")
+        got = classification(months, end).select("n_events", "pnl", "p", "class")
+        assert got.equals(scratch.select("n_events", "pnl", "p", "class").collect())
 
 
 @pytest.mark.unit
@@ -125,5 +157,5 @@ def test_write_classifications(tmp_path: Path) -> None:
         "classification_2023-02-28.parquet",
     ]
     assert files == [paths.classification_file(JAN), paths.classification_file(FEB)]
-    expected = classification(account_events(ROWS), FEB).collect()
+    expected = file(account_events(ROWS), FEB)
     assert pl.read_parquet(files[1]).equals(expected)
