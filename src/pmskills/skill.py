@@ -1,0 +1,112 @@
+"""The skill test by sign randomization: one lazy Polars query on the account-event table.
+
+Reproduces legacy `flip_test` and `pvalues` (legacy_code/skill_test/pmlib/skill.py). Under the null
+of no skill each event's PnL is equally likely to have either sign; each draw keeps or flips every
+event's sign, and an account's random PnL is the sum of its signed event PnLs.
+
+Two changes from legacy:
+- Draws are a hash of (seed, account, event, draw), not positions in one random stream over the
+  rows of the table, so adding rows never changes the draws of existing ones. Each account-event's
+  key seeds a splitmix64 stream; draw b is bit b mod 64 of output b // 64 (1 keeps the sign). The
+  hash is plain UInt64 arithmetic, which wraps on overflow, rather than `Expr.hash`, which may
+  change between Polars versions.
+- PnLs are summed as Int64 multiples of 1 / PNL_SCALE dollars. Integer sums do not depend on the
+  order Polars adds in, which varies with threads and engine, so the counts are deterministic, and
+  a random PnL equal to the actual one in exact arithmetic is counted as a tie.
+"""
+
+import polars as pl
+
+from pmskills.config import N_DRAWS, PNL_SCALE, SEED
+
+GOLDEN: int = 0x9E3779B97F4A7C15  # splitmix64 increment
+MASK: int = 2**64 - 1
+
+
+def _u64(value: int) -> pl.Expr:
+    """A UInt64 literal."""
+    return pl.lit(value, pl.UInt64)
+
+
+def _shr(z: pl.Expr, k: int) -> pl.Expr:
+    """Right shift of a UInt64 expression by k bits."""
+    return z // _u64(2**k)
+
+
+def mix(z: pl.Expr) -> pl.Expr:
+    """The splitmix64 finalizer of a UInt64 expression."""
+    z = (z ^ _shr(z, 30)) * _u64(0xBF58476D1CE4E5B9)
+    z = (z ^ _shr(z, 27)) * _u64(0x94D049BB133111EB)
+    return z ^ _shr(z, 31)
+
+
+def with_draw_key(account_events: pl.LazyFrame, seed: int = SEED) -> pl.LazyFrame:
+    """`account_events` with `key`, the UInt64 key of an account-event's draws, mixed from the seed,
+    the 40 hex digits of `account` (in pieces of 16, 16 and 8) and `event_id`.
+
+    Each mix is a column of its own: as one nested expression, every mix would copy its input
+    eight times and the expression tree would grow eightfold per mix.
+    """
+    hex_digits = pl.col("account").str.slice(2)
+    pieces = [
+        hex_digits.str.slice(start, length).str.to_integer(base=16, dtype=pl.UInt64)
+        for start, length in ((0, 16), (16, 16), (32, 8))
+    ]
+    lf = account_events.with_columns(key=_u64(seed))
+    for piece in [*pieces, pl.col("event_id").cast(pl.UInt64)]:
+        lf = lf.with_columns(key=mix(pl.col("key") ^ piece))
+    return lf
+
+
+def with_draw_bits(account_events: pl.LazyFrame, n_draws: int = N_DRAWS) -> pl.LazyFrame:
+    """`account_events` (with `key`) with `bits_0`, `bits_1`, ...: outputs 0, 1, ... of the
+    splitmix64 stream seeded with `key`, 64 draws each."""
+    return account_events.with_columns(
+        mix(pl.col("key") + _u64((j + 1) * GOLDEN & MASK)).alias(f"bits_{j}")
+        for j in range((n_draws + 63) // 64)
+    )
+
+
+def draw_sign(b: int) -> pl.Expr:
+    """The sign of draw b (0-based), 1 (keep) or -1 (flip): bit b mod 64 of `bits_{b // 64}`."""
+    keep = (pl.col(f"bits_{b // 64}") & _u64(1 << (b % 64))) != 0
+    return pl.when(keep).then(1).otherwise(-1)
+
+
+def skill_test(
+    account_events: pl.LazyFrame, n_draws: int = N_DRAWS, seed: int = SEED
+) -> pl.LazyFrame:
+    """Per account: number of events, actual PnL, counts of draws whose random PnL is above (`gt`)
+    and equal to (`eq`) the actual PnL, and the p-value.
+
+    `account_events` holds `account`, `event_id` and `pnl`, one row per account and event, and only
+    the events that enter the test (resolved, so `pnl` is not null). Event PnLs are rounded to
+    1 / PNL_SCALE dollars and summed exactly. The p-value is the mid-p (gt + eq / 2) / n_draws
+    clipped to [2^-(E+1), 1 − 2^-(E+1)], E the number of events: with E events there are at most
+    2^E distinct random PnLs.
+    """
+    pnl = pl.col("pnl")
+    sims = pl.col(r"^sim_\d+$")
+    lo = 0.5 ** (pl.col("n_events") + 1)
+    units = account_events.select(
+        "account", "event_id", pnl=(pnl * PNL_SCALE).round().cast(pl.Int64)
+    )
+    return (
+        with_draw_bits(with_draw_key(units, seed), n_draws)
+        .group_by("account")
+        .agg(
+            pl.len().alias("n_events"),
+            pnl.sum(),
+            *[(pnl * draw_sign(b)).sum().alias(f"sim_{b}") for b in range(n_draws)],
+        )
+        .select(
+            "account",
+            "n_events",
+            pnl / PNL_SCALE,
+            gt=pl.sum_horizontal(sims > pnl),
+            eq=pl.sum_horizontal(sims == pnl),
+        )
+        .with_columns(
+            p=((pl.col("gt") + 0.5 * pl.col("eq")) / n_draws).clip(lo, 1 - lo),
+        )
+    )

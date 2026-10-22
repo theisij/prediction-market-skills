@@ -12,6 +12,12 @@ NEGRISK_EXCHANGE: str = "0xc5d563a36ae78145c45a50134d48a1215220f80a"
 
 # Number of random sign draws in the skill test.
 N_DRAWS: int = 1000
+# Seed of the draws' hash (legacy SEED).
+SEED: int = 0
+# The skill test sums event PnLs as integer multiples of 1 / PNL_SCALE dollars, so sums are exact
+# and independent of summation order. The largest gross PnL of an account, $217M (2026-10-22),
+# is 2.2e17 units, 43x below the Int64 limit.
+PNL_SCALE: int = 10**9
 
 # p-value cutoffs, both strict: skilled if p < P_SKILLED, anti-skilled if p > P_ANTI_SKILLED.
 P_SKILLED: float = 0.05
