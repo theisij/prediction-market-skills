@@ -15,6 +15,8 @@ Two changes from legacy:
   deterministic, and a random PnL equal to the actual one in exact arithmetic is counted as a tie.
 """
 
+from collections.abc import Sequence
+
 import numpy as np
 import polars as pl
 
@@ -78,7 +80,7 @@ def draw_sign(b: int) -> pl.Expr:
     return pl.when(keep).then(1).otherwise(-1)
 
 
-def _true_divide(series: list[pl.Series]) -> pl.Series:
+def _true_divide(series: Sequence[pl.Series]) -> pl.Series:
     """The quotients of two integer series, each correctly rounded (numpy's division)."""
     return pl.Series(np.true_divide(series[0].to_numpy(), series[1].to_numpy()))
 
