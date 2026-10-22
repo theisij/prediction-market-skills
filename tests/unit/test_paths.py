@@ -37,3 +37,10 @@ def test_raw_markets_dir_is_under_raw(tmp_path: Path) -> None:
     """The Gamma download writes inside the raw folder."""
     paths = DataPaths(tmp_path)
     assert paths.raw_markets_dir.parent == paths.raw_dir
+
+
+@pytest.mark.unit
+def test_raw_trades_dir_is_under_raw(tmp_path: Path) -> None:
+    """The trades download writes inside the raw folder."""
+    paths = DataPaths(tmp_path)
+    assert paths.raw_trades_dir.parent == paths.raw_dir

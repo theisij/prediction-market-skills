@@ -95,6 +95,15 @@ The legacy `/markets` download missed them too, so the market universe is the ma
 legacy `load_markets`. Events embed full copies of these markets (97k, 282 with trades, $2.7M
 volume in the 2026-10-21 download) if they are ever wanted.
 
+`download/trades.py` reads the V1 subgraph through The Graph gateway, which bills per request,
+not per row (`src/reports.rs` in github.com/edgeandnode/gateway): each request asks for 10 pages of
+1000 fills as aliased fields with consecutive skips (15 pages exceed the gateway's 20 s indexer
+timeout). Fills are ordered by timestamp, ties by id; the next request starts at the last
+timestamp and skips that second's rows already stored, so requests never overlap. The day's
+`.part` file is the checkpoint. The full V1 download (2026-10-21, Yale, 32 connections) took 12 h:
+1.20B fills, 122k queries (0.6% retried), 130 GB gzipped. Of the two V1 indexers, StakeSquid has
+been down since about May 2026, so Ellipfra served everything.
+
 "V2" means three things at Polymarket; never write a bare "V2":
 - **Exchange V1 / exchange V2** (Polymarket: "CLOB V2"): the exchange contracts trades settle on.
   Exchange V2 went live 2026-04-28 ~11:00 UTC; the V1 exchanges have emitted no `OrderFilled`
