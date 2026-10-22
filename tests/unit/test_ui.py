@@ -39,7 +39,7 @@ def test_stage_reports_outputs_and_reraises(
     with ui.stage("build", tmp_path) as run:
         run.outputs = [out]
     err = capsys.readouterr().err
-    assert "t.parquet" in err and "1,234 rows" in err and "✓ build" in err
+    assert "t.parquet" in err and "1.2k rows" in err and "✓ build" in err
     with pytest.raises(ValueError), ui.stage("build", tmp_path):
         raise ValueError
     assert "✗ build" in capsys.readouterr().err
@@ -55,3 +55,33 @@ def test_describe_counts_files_bytes_and_parquet_rows(tmp_path: Path) -> None:
     assert n_bytes == sum(f.stat().st_size for f in tmp_path.iterdir())
     (tmp_path / "x.jsonl.gz").write_bytes(b"x")
     assert ui.describe([tmp_path])[2] is None
+
+
+@pytest.mark.unit
+def test_steps_prints_the_task_list_with_times(capsys: pytest.CaptureFixture[str]) -> None:
+    """Off a terminal, the task list comes once at the end: done, failed and pending stages,
+    each with its time, and the total."""
+    with pytest.raises(RuntimeError), ui.steps(["a", "b", "c"]):
+        with ui.stage("a", Path()):
+            pass
+        with ui.stage("b", Path()):
+            raise RuntimeError
+    lines = [line.split() for line in capsys.readouterr().err.splitlines()]
+    # the task list is printed last, so its rows win over the stage lines naming the same stage
+    table = {
+        line[1]: line for line in lines if len(line) > 1 and line[1] in ("a", "b", "c", "total")
+    }
+    assert table["a"][0] == "●" and table["a"][3] == "s"
+    assert table["b"][0] == "✗" and table["c"][0] == "○" and len(table["c"]) == 2
+    assert any(line[:1] == ["total"] for line in lines)  # the total row has no icon
+
+
+@pytest.mark.unit
+def test_human() -> None:
+    """Counts in k, M and B with one decimal."""
+    assert [ui.human(n) for n in (987, 6669, 412_331_208, 1.2e9)] == [
+        "987",
+        "6.7k",
+        "412.3M",
+        "1.2B",
+    ]

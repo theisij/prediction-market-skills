@@ -159,7 +159,7 @@ def scan_ids(session: requests.Session, name: str, top: int) -> Iterator[dict[st
                 yield from block
                 n += len(block)
                 rate = i / max(time.monotonic() - t0, 1e-9)
-                advance(info=f"{n:,} records, {rate:.1f} req/s")
+                advance(info=f"{ui.human(n)} records · {rate:.1f} req/s")
     finally:
         # On an error, drop the blocks not yet started.
         pool.shutdown(cancel_futures=True)

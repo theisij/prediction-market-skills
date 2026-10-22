@@ -86,8 +86,8 @@ class Stats:
         """Count a finished day and advance the progress by it."""
         with self.lock:
             self.days += 1
-            rows = self.rows
-        self.advance(info=f"{rows:,} rows")
+            rows, retries = self.rows, self.retries
+        self.advance(info=f"{ui.human(rows)} rows · {retries} retries")
 
     def log(self) -> None:
         """Log totals, and rate and median latency since the last log. Caller holds the lock."""

@@ -25,6 +25,7 @@ from pmskills.process.markets import process_markets
 from pmskills.process.trades import process_trades
 
 PIPELINE, INSPECT = "Pipeline", "Inspect"
+PROCESS_STEPS = ["process markets", "process trades", "process account-events"]
 
 
 class PipelineOrder(TyperGroup):
@@ -101,7 +102,7 @@ def require_key(api_key: str | None) -> str:
 
 def run_download_markets(
     paths: DataPaths, end_date_min: date | None, end_date_max: date | None
-) -> ui.Stage:
+) -> None:
     """Download events, markets and tags."""
     with ui.stage("download markets", paths.base_dir) as run:
         files = download_markets(
@@ -112,58 +113,50 @@ def run_download_markets(
             end_date_max=end_date_max,
         )
         run.outputs = list(files.values())
-    return run
 
 
 def run_download_trades(
     paths: DataPaths, api_key: str, connections: int, first_day: date, last_day: date
-) -> ui.Stage:
+) -> None:
     """Download the fills of every day not yet finished."""
     with ui.stage("download trades", paths.base_dir) as run:
         session = trades.make_session(api_key, connections)
         days = trades.download_trades(paths, session, first_day, last_day, connections=connections)
         run.outputs = [trades.day_file(paths.raw_trades_dir, d) for d in days]
-    return run
 
 
-def run_process_markets(paths: DataPaths) -> ui.Stage:
+def run_process_markets(paths: DataPaths) -> None:
     """Build the market table."""
     with ui.stage("process markets", paths.base_dir, [paths.raw_markets_dir], spinner=True) as run:
         run.outputs = [process_markets(paths)]
-    return run
 
 
-def run_process_trades(paths: DataPaths) -> ui.Stage:
+def run_process_trades(paths: DataPaths) -> None:
     """Build the trade table."""
     inputs = [paths.raw_trades_dir, paths.interim_markets_file]
     with ui.stage("process trades", paths.base_dir, inputs) as run:
         run.outputs = process_trades(paths)
-    return run
 
 
-def run_process_account_events(paths: DataPaths) -> ui.Stage:
+def run_process_account_events(paths: DataPaths) -> None:
     """Build the account-event table."""
     inputs = [paths.interim_trades_dir, paths.interim_markets_file]
     with ui.stage("process account-events", paths.base_dir, inputs, spinner=True) as run:
         run.outputs = [process_account_events(paths)]
-    return run
 
 
-def run_process(paths: DataPaths) -> list[ui.Stage]:
+def run_process(paths: DataPaths) -> None:
     """Build the three interim tables, in order."""
-    return [
-        run_process_markets(paths),
-        run_process_trades(paths),
-        run_process_account_events(paths),
-    ]
+    run_process_markets(paths)
+    run_process_trades(paths)
+    run_process_account_events(paths)
 
 
-def run_classify(paths: DataPaths, last: date | None) -> ui.Stage:
+def run_classify(paths: DataPaths, last: date | None) -> None:
     """Write the monthly classification files."""
     inputs = [paths.interim_account_events_file]
     with ui.stage("classify", paths.base_dir, inputs) as run:
         run.outputs = write_classifications(paths, last)
-    return run
 
 
 def show_version(value: bool) -> None:
@@ -190,6 +183,9 @@ def main(
             "--version", callback=show_version, is_eager=True, help="Show the version and exit."
         ),
     ] = False,
+    verbose: Annotated[
+        bool, typer.Option("--verbose", "-v", help="On a terminal, also show info log lines.")
+    ] = False,
 ) -> None:
     """Monthly skill classification of Polymarket accounts.
 
@@ -197,11 +193,12 @@ def main(
     **process**, **classify** (or all of them with **run**). Every stage resumes
     where the last run stopped. See docs/guide.md.
     """
-    ui.setup_logging()
+    ui.setup_logging(verbose)
     ctx.obj = DataPaths(data_dir)
+    home = Path.home()
+    shown = f"~/{data_dir.relative_to(home)}" if data_dir.is_relative_to(home) else data_dir
     ui.console.print(
-        f"[bold magenta]◆ pmskills[/] {version('pmskills')}  [dim]data[/] {data_dir}",
-        highlight=False,
+        f"[bold {ui.ACCENT}]◆ pmskills[/] [dim]{version('pmskills')} · {shown}[/]", highlight=False
     )
 
 
@@ -236,7 +233,8 @@ def download_trades_command(
 def process_command(ctx: typer.Context) -> None:
     """Without a step, build all three interim tables in order."""
     if ctx.invoked_subcommand is None:
-        run_process(ctx.obj)
+        with ui.steps(PROCESS_STEPS):
+            run_process(ctx.obj)
 
 
 @process_app.command("markets")
@@ -277,16 +275,16 @@ def run_command(
     last_day: LastDay = TRADES_LAST_DAY,
     last: LastMonth = None,
 ) -> None:
-    """The whole pipeline: download markets and trades, process, classify, then a summary."""
+    """The whole pipeline: download markets and trades, process, classify, with a task list of
+    every stage and its time."""
     paths: DataPaths = ctx.obj
     key = require_key(api_key)  # before any download, so a missing key stops nothing midway
-    runs = [
-        run_download_markets(paths, end_date_min, end_date_max),
-        run_download_trades(paths, key, connections, first_day, last_day),
-        *run_process(paths),
-        run_classify(paths, last),
-    ]
-    ui.summary(runs, paths.base_dir)
+    names = ["download markets", "download trades", *PROCESS_STEPS, "classify"]
+    with ui.steps(names):
+        run_download_markets(paths, end_date_min, end_date_max)
+        run_download_trades(paths, key, connections, first_day, last_day)
+        run_process(paths)
+        run_classify(paths, last)
 
 
 def latest(files: list[Path]) -> str:
