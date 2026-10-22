@@ -107,10 +107,20 @@ set. `-h` on any command shows its options.
 | `pmskills run` | | every stage above, then a summary |
 | `pmskills status` | file listings only | nothing |
 
-What each prints: a header per stage with its inputs (files, size, rows), a progress bar with
-the time left, and on success `✓ <stage>  <time>` with the files written. On failure it prints
-`✗ <stage> failed after <time>` and the error. Off a terminal (a Slurm log) the progress bars
-become plain log lines, one per percent or once a minute.
+What each prints, on a terminal:
+
+- a line per stage with its inputs (`← raw/trades · 31 files · 622.0 kB`), a progress bar while it
+  runs (percentage, count, live numbers such as rows and retries, elapsed ‹ time left), and when
+  it ends one line with its time and outputs:
+  `✓ process trades  0.1 s  → interim/trades/2023-01.parquet · 175.4 kB · 6.7k rows`;
+- for `run` and `process`, a task list at the bottom of the screen: every stage with ○ pending,
+  a spinner while running, ● done or ✗ failed, its time (ticking while it runs) and the total.
+  It stays on screen at the end as the summary of the run.
+
+Routine log lines are hidden on a terminal, since the bars show the same; `-v` (`pmskills -v
+process`) shows them. Warnings and errors always show. Off a terminal (a Slurm log) there are no
+bars: every log line is kept, progress comes as a line per percent or once a minute, and the
+task list is printed once at the end.
 
 ### `download markets`
 
