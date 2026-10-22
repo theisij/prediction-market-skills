@@ -1,50 +1,474 @@
-"""Command line: `pmskills download markets | trades`."""
+"""Command line: `pmskills download | process | classify | run | status`.
 
-import argparse
-import logging
+Every command reads and writes under one data folder, `--data-dir` (default the repo's data/).
+Each stage runs in a `ui.stage`, which prints its inputs, its outputs and its time.
+"""
+
 import os
+import sys
+from collections.abc import Callable
 from datetime import UTC, date, datetime
+from importlib.metadata import version
 from pathlib import Path
+from typing import Annotated, TypeVar
 
-from pmskills.config import GRAPH_CONNECTIONS
+import typer
+from rich.table import Table
+from typer.core import TyperGroup
+
+from pmskills import ui
+from pmskills.config import GRAPH_CONNECTIONS, SAMPLE_START, TRADES_LAST_DAY
 from pmskills.download import trades
 from pmskills.download.markets import download_markets, make_session
-from pmskills.paths import DEFAULT_DATA_DIR, DataPaths
+from pmskills.monthly import write_classifications
+from pmskills.paths import DEFAULT_DATA_DIR, ENV_FILE, DataPaths
+from pmskills.process.account_events import process_account_events
+from pmskills.process.markets import process_markets
+from pmskills.process.trades import process_trades
+
+T = TypeVar("T")
+
+SETUP, PIPELINE, INSPECT = "Setup", "Pipeline", "Inspect"
+PROCESS_STEPS = ["process markets", "process trades", "process account-events"]
 
 
-def main(argv: list[str] | None = None) -> None:
-    """Parse the arguments and run the requested stage."""
-    parser = argparse.ArgumentParser(prog="pmskills", description=__doc__)
-    parser.add_argument("--data-dir", type=Path, default=DEFAULT_DATA_DIR)
-    stages = parser.add_subparsers(dest="stage", required=True)
-    download = stages.add_parser("download", help="download raw data")
-    download.add_argument("source", choices=["markets", "trades"])
-    window = (
-        "only events and markets ending between 00:00 UTC of these dates "
-        "(development; use a separate --data-dir)"
-    )
-    download.add_argument("--end-date-min", type=date.fromisoformat, help=window)
-    download.add_argument("--end-date-max", type=date.fromisoformat, help=window)
-    download.add_argument(
-        "--connections", type=int, default=GRAPH_CONNECTIONS, help="trades: days in parallel"
-    )
-    args = parser.parse_args(argv)
+class PipelineOrder(TyperGroup):
+    """Lists the commands in pipeline order in `--help`, not commands before groups."""
 
-    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(name)s %(message)s")
-    paths = DataPaths(args.data_dir)
-    if args.source == "trades":
-        if args.end_date_min or args.end_date_max:
-            parser.error("the end-date window applies to markets only")
-        key = os.environ.get("GRAPH_API_KEY")
-        if not key:
-            parser.error("GRAPH_API_KEY is not set (uv run --env-file .env pmskills ...)")
-        session = trades.make_session(key, args.connections)
-        trades.download_trades(paths, session, connections=args.connections)
+    def list_commands(self, ctx: object) -> list[str]:
+        """The command names, in pipeline order."""
+        order = ["connect", "download", "process", "classify", "run", "status"]
+        return sorted(self.commands, key=lambda c: order.index(c) if c in order else len(order))
+
+
+app = typer.Typer(
+    name="pmskills",
+    cls=PipelineOrder,
+    no_args_is_help=True,
+    add_completion=False,
+    rich_markup_mode="markdown",
+    context_settings={"help_option_names": ["-h", "--help"]},
+    # Never print frame locals in a traceback: a frame may hold the Graph API key.
+    pretty_exceptions_show_locals=False,
+)
+download_app = typer.Typer(help="Download raw data into **raw/**.", no_args_is_help=True)
+process_app = typer.Typer(
+    help="Build the tables in **interim/** from **raw/**. "
+    "Without a step, runs markets → trades → account-events."
+)
+app.add_typer(download_app, name="download", rich_help_panel=PIPELINE)
+app.add_typer(process_app, name="process", rich_help_panel=PIPELINE)
+
+
+def parse_day(value: str | date) -> date:
+    """A YYYY-MM-DD date; typer also passes the default, already a date, through the parser."""
+    return value if isinstance(value, date) else date.fromisoformat(value)
+
+
+def day_option(help: str, *names: str) -> typer.models.OptionInfo:
+    """An option holding a YYYY-MM-DD date."""
+    return typer.Option(*names, help=help, parser=parse_day, metavar="YYYY-MM-DD")
+
+
+WINDOW_HELP = (
+    "Only events and markets ending after 00:00 UTC of this date (development; use a separate "
+    "--data-dir, as the next run's cutoff does not know about the window)."
+)
+EndDateMin = Annotated[date | None, day_option(WINDOW_HELP)]
+EndDateMax = Annotated[date | None, day_option(WINDOW_HELP.replace("after", "before"))]
+ApiKey = Annotated[
+    str | None,
+    typer.Option(
+        envvar="GRAPH_API_KEY",
+        show_default=False,
+        help="The Graph gateway key. Read from GRAPH_API_KEY or the repo's .env; asked for on a "
+        "terminal when missing.",
+    ),
+]
+Connections = Annotated[int, typer.Option(help="Days downloaded in parallel.")]
+FirstDay = Annotated[date, day_option("First day of fills.")]
+LastDay = Annotated[date, day_option("Last day of fills.")]
+LastMonth = Annotated[
+    date | None,
+    day_option("Last month-end to write. Default: the last complete month of trades.", "--last"),
+]
+
+
+def load_env(path: Path) -> None:
+    """Set the variables of a .env file that are not set already; a missing file sets nothing."""
+    if not path.exists():
         return
-    download_markets(
-        paths,
-        make_session(),
-        datetime.now(UTC),
-        end_date_min=args.end_date_min,
-        end_date_max=args.end_date_max,
+    for line in path.read_text().splitlines():
+        name, sep, value = line.partition("=")
+        name, value = name.strip(), value.strip().strip("'\"")
+        if sep and value and name and not name.startswith("#"):
+            os.environ.setdefault(name, value)
+
+
+def save_key(path: Path, key: str) -> None:
+    """Set GRAPH_API_KEY in the .env file at `path`, keeping its other lines, and make the file
+    readable by its owner only."""
+    lines = path.read_text().splitlines() if path.exists() else []
+    lines = [line for line in lines if not line.startswith("GRAPH_API_KEY=")]
+    lines.append(f"GRAPH_API_KEY={key}")
+    with os.fdopen(os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "w") as f:
+        f.write("\n".join(lines) + "\n")
+    path.chmod(0o600)
+
+
+def remove_key(path: Path) -> str | None:
+    """Remove GRAPH_API_KEY from the .env file at `path`, keeping its other lines; return the key
+    removed, or None if there was none."""
+    lines = path.read_text().splitlines() if path.exists() else []
+    removed = [line for line in lines if line.startswith("GRAPH_API_KEY=")]
+    if not removed:
+        return None
+    with os.fdopen(os.open(path, os.O_WRONLY | os.O_TRUNC), "w") as f:
+        f.write("".join(line + "\n" for line in lines if line not in removed))
+    return removed[-1].partition("=")[2].strip().strip("'\"")
+
+
+def check_key(key: str) -> None:
+    """Check the key with one query, with a spinner; a refused key exits with status 1."""
+    with ui.console.status("checking the key…"):
+        check(lambda: trades.check_key(trades.make_session(key), trades.V1_URL))
+    ui.console.print("[green]✓[/] key accepted")
+
+
+def interactive() -> bool:
+    """Whether someone can answer a prompt: standard input is a terminal."""
+    return sys.stdin.isatty()
+
+
+def ask_key(confirm_save: bool = True) -> str:
+    """Ask for the key with hidden input, check it with one query, and save it to .env, after
+    asking if `confirm_save`. An empty answer returns an empty key."""
+    ui.console.print(
+        "GRAPH_API_KEY is not set. Create a key in Subgraph Studio "
+        "(https://thegraph.com/studio/, API Keys); see docs/guide.md."
     )
+    key = typer.prompt("Graph API key (hidden)", hide_input=True, default="", show_default=False)
+    key = key.strip()
+    if not key:
+        return ""
+    check_key(key)
+    save = f"Save it to {ENV_FILE} (readable by you only)?"
+    if not confirm_save or typer.confirm(save, default=True):
+        save_key(ENV_FILE, key)
+        ui.console.print(f"[green]✓[/] saved to {ENV_FILE}")
+    return key
+
+
+def check(call: Callable[[], T]) -> T:
+    """The result of `call`; a FatalError (refused key or billing, malformed response) is printed
+    as one line and exits with status 1, without a traceback."""
+    try:
+        return call()
+    except trades.FatalError as e:
+        ui.console.print(f"[bold red]✗ {e}[/]")
+        raise typer.Exit(1) from e
+
+
+def require_key(api_key: str | None) -> str:
+    """The key from --api-key, the environment or .env; asked for on a terminal when missing.
+    Without one, a usage error that says how to set it, before anything is downloaded."""
+    if not api_key and interactive():
+        api_key = ask_key()
+    if not api_key:
+        raise typer.BadParameter(
+            f"GRAPH_API_KEY is not set: put GRAPH_API_KEY=... in {ENV_FILE} "
+            "or run on a terminal to be asked for it (see docs/guide.md)",
+            param_hint="--api-key",
+        )
+    return api_key
+
+
+def run_download_markets(
+    paths: DataPaths, end_date_min: date | None, end_date_max: date | None
+) -> None:
+    """Download events, markets and tags."""
+    with ui.stage("download markets", paths.base_dir) as run:
+        files = download_markets(
+            paths,
+            make_session(),
+            datetime.now(UTC),
+            end_date_min=end_date_min,
+            end_date_max=end_date_max,
+        )
+        run.outputs = list(files.values())
+
+
+def run_download_trades(
+    paths: DataPaths, api_key: str, connections: int, first_day: date, last_day: date
+) -> None:
+    """Download the fills of every day not yet finished."""
+    with ui.stage("download trades", paths.base_dir) as run:
+        session = trades.make_session(api_key, connections)
+        days = check(
+            lambda: trades.download_trades(
+                paths, session, first_day, last_day, connections=connections
+            )
+        )
+        run.outputs = [trades.day_file(paths.raw_trades_dir, d) for d in days]
+
+
+def run_process_markets(paths: DataPaths) -> None:
+    """Build the market table."""
+    with ui.stage("process markets", paths.base_dir, [paths.raw_markets_dir], spinner=True) as run:
+        run.outputs = [process_markets(paths)]
+
+
+def run_process_trades(paths: DataPaths) -> None:
+    """Build the trade table."""
+    inputs = [paths.raw_trades_dir, paths.interim_markets_file]
+    with ui.stage("process trades", paths.base_dir, inputs) as run:
+        run.outputs = process_trades(paths)
+
+
+def run_process_account_events(paths: DataPaths) -> None:
+    """Build the account-event table."""
+    inputs = [paths.interim_trades_dir, paths.interim_markets_file]
+    with ui.stage("process account-events", paths.base_dir, inputs, spinner=True) as run:
+        run.outputs = [process_account_events(paths)]
+
+
+def run_process(paths: DataPaths) -> None:
+    """Build the three interim tables, in order."""
+    run_process_markets(paths)
+    run_process_trades(paths)
+    run_process_account_events(paths)
+
+
+def run_classify(paths: DataPaths, last: date | None) -> None:
+    """Write the monthly classification files."""
+    inputs = [paths.interim_account_events_file]
+    with ui.stage("classify", paths.base_dir, inputs) as run:
+        run.outputs = write_classifications(paths, last)
+
+
+def show_version(value: bool) -> None:
+    """Print the version and exit, for `--version`."""
+    if value:
+        typer.echo(version("pmskills"))
+        raise typer.Exit()
+
+
+@app.callback()
+def main(
+    ctx: typer.Context,
+    data_dir: Annotated[
+        Path,
+        typer.Option(
+            envvar="PMSKILLS_DATA_DIR",
+            help="Base folder holding raw/, interim/ and processed/.",
+            show_default="data/ in the repo",
+        ),
+    ] = DEFAULT_DATA_DIR,
+    _version: Annotated[
+        bool,
+        typer.Option(
+            "--version", callback=show_version, is_eager=True, help="Show the version and exit."
+        ),
+    ] = False,
+    verbose: Annotated[
+        bool, typer.Option("--verbose", "-v", help="On a terminal, also show info log lines.")
+    ] = False,
+) -> None:
+    """Monthly skill classification of Polymarket accounts.
+
+    Run the stages in order: **download markets**, **download trades**,
+    **process**, **classify** (or all of them with **run**). Every stage resumes
+    where the last run stopped. See docs/guide.md.
+    """
+    ui.setup_logging(verbose)
+    load_env(ENV_FILE)
+    ctx.obj = DataPaths(data_dir)
+    home = Path.home()
+    shown = f"~/{data_dir.relative_to(home)}" if data_dir.is_relative_to(home) else data_dir
+    ui.console.print(
+        f"[bold {ui.ACCENT}]◆ pmskills[/] [dim]{version('pmskills')} · {shown}[/]", highlight=False
+    )
+
+
+@app.command("connect", rich_help_panel=SETUP)
+def connect_command(
+    reset: Annotated[
+        bool, typer.Option("--reset", "-r", help="Remove the key saved in the repo's .env.")
+    ] = False,
+) -> None:
+    """Check the Graph API key, or enter it, or reset it.
+
+    With a key set (GRAPH_API_KEY or the repo's .env), checks it with one query. Without one,
+    asks for it with hidden input, checks it and saves it to the repo's .env, readable by you
+    only. **--reset** removes the saved key; run **connect** again to enter a new one.
+    """
+    if reset:
+        removed = remove_key(ENV_FILE)
+        if removed is None:
+            ui.console.print(f"no key saved in {ENV_FILE}")
+        else:
+            ui.console.print(f"[green]✓[/] key removed from {ENV_FILE}")
+        # .env was read at startup; a different value in the environment came from the shell
+        shell = os.environ.get("GRAPH_API_KEY")
+        if shell and shell != removed:
+            ui.console.print(
+                "[yellow]GRAPH_API_KEY is also set in your shell: `unset GRAPH_API_KEY`"
+            )
+        return
+    key = os.environ.get("GRAPH_API_KEY")
+    if key:
+        check_key(key)
+        return
+    if not interactive() or not ask_key(confirm_save=False):
+        raise typer.BadParameter(
+            "no key: run `pmskills connect` on a terminal to enter it", param_hint="key"
+        )
+
+
+@download_app.command("markets")
+def download_markets_command(
+    ctx: typer.Context, end_date_min: EndDateMin = None, end_date_max: EndDateMax = None
+) -> None:
+    """Events, markets and tags from the Gamma API into **raw/markets/**. No key needed.
+
+    The first run fetches every id; later runs fetch only what changed since the last run.
+    """
+    run_download_markets(ctx.obj, end_date_min, end_date_max)
+
+
+@download_app.command("trades")
+def download_trades_command(
+    ctx: typer.Context,
+    api_key: ApiKey = None,
+    connections: Connections = GRAPH_CONNECTIONS,
+    first_day: FirstDay = SAMPLE_START,
+    last_day: LastDay = TRADES_LAST_DAY,
+) -> None:
+    """Exchange V1 fills from the Polymarket subgraph into **raw/trades/**, one file per day.
+
+    Needs GRAPH_API_KEY; the gateway bills per query. Finished days are never requested again,
+    and a stopped day resumes from its .part file.
+    """
+    run_download_trades(ctx.obj, require_key(api_key), connections, first_day, last_day)
+
+
+@process_app.callback(invoke_without_command=True)
+def process_command(ctx: typer.Context) -> None:
+    """Without a step, build all three interim tables in order."""
+    if ctx.invoked_subcommand is None:
+        with ui.steps(PROCESS_STEPS):
+            run_process(ctx.obj)
+
+
+@process_app.command("markets")
+def process_markets_command(ctx: typer.Context) -> None:
+    """The market table, **interim/markets.parquet**, from **raw/markets/**."""
+    run_process_markets(ctx.obj)
+
+
+@process_app.command("trades")
+def process_trades_command(ctx: typer.Context) -> None:
+    """The trade table, **interim/trades/YYYY-MM.parquet**, from **raw/trades/** and the
+    market table. Days still downloading are left out."""
+    run_process_trades(ctx.obj)
+
+
+@process_app.command("account-events")
+def process_account_events_command(ctx: typer.Context) -> None:
+    """The account-event table, **interim/account_events.parquet**, from the trade and market
+    tables."""
+    run_process_account_events(ctx.obj)
+
+
+@app.command("classify", rich_help_panel=PIPELINE)
+def classify_command(ctx: typer.Context, last: LastMonth = None) -> None:
+    """The monthly files **processed/classification_YYYY-MM-DD.parquet** from the
+    account-event table: skill test and class of every account at every month-end."""
+    run_classify(ctx.obj, last)
+
+
+@app.command("run", rich_help_panel=PIPELINE)
+def run_command(
+    ctx: typer.Context,
+    api_key: ApiKey = None,
+    connections: Connections = GRAPH_CONNECTIONS,
+    end_date_min: EndDateMin = None,
+    end_date_max: EndDateMax = None,
+    first_day: FirstDay = SAMPLE_START,
+    last_day: LastDay = TRADES_LAST_DAY,
+    last: LastMonth = None,
+) -> None:
+    """The whole pipeline: download markets and trades, process, classify, with a task list of
+    every stage and its time."""
+    paths: DataPaths = ctx.obj
+    key = require_key(api_key)  # before any download, so a missing key stops nothing midway
+    names = ["download markets", "download trades", *PROCESS_STEPS, "classify"]
+    with ui.steps(names):
+        run_download_markets(paths, end_date_min, end_date_max)
+        run_download_trades(paths, key, connections, first_day, last_day)
+        run_process(paths)
+        run_classify(paths, last)
+
+
+def latest(files: list[Path]) -> str:
+    """The date in the newest file name: the part after the last `_` and before the suffix."""
+    return max(f.name.split(".")[0].split("_")[-1] for f in files) if files else ""
+
+
+def modified(files: list[Path]) -> str:
+    """The latest modification time of the files, to the minute."""
+    if not files:
+        return ""
+    stamp = max(f.stat().st_mtime for f in files)
+    return datetime.fromtimestamp(stamp).strftime("%Y-%m-%d %H:%M")
+
+
+def state(files: list[Path], inputs: list[Path]) -> str:
+    """`missing`, `stale` (an input changed after the oldest file), or `ok`."""
+    if not files:
+        return "[red]missing"
+    if inputs and max(f.stat().st_mtime for f in inputs) > min(f.stat().st_mtime for f in files):
+        return "[yellow]stale"
+    return "[green]ok"
+
+
+@app.command("status", rich_help_panel=INSPECT)
+def status_command(ctx: typer.Context) -> None:
+    """What the data folder holds: files, size, rows and latest date of each table, and whether
+    an output is missing or older than its inputs. Reads only file listings."""
+    paths: DataPaths = ctx.obj
+    raw_markets = sorted(paths.raw_markets_dir.glob("*.jsonl.gz"))
+    raw_trades = sorted(paths.raw_trades_dir.glob("*/trades_*.jsonl.gz"))
+    parts = list(paths.raw_trades_dir.glob("*/trades_*.jsonl.part"))
+    markets = [f for f in [paths.interim_markets_file] if f.exists()]
+    month_files = sorted(paths.interim_trades_dir.glob("*.parquet"))
+    account_events = [f for f in [paths.interim_account_events_file] if f.exists()]
+    classifications = sorted(paths.processed_dir.glob("classification_*.parquet"))
+    n_days = (TRADES_LAST_DAY - SAMPLE_START).days + 1
+    trades_state = state(raw_trades, [])
+    if parts:
+        trades_state = f"[yellow]{len(parts)} days in progress"
+    elif raw_trades and len(raw_trades) < n_days:
+        trades_state = f"[yellow]{len(raw_trades)}/{n_days} days"
+    layers = [
+        ("raw/markets", raw_markets, latest(raw_markets), state(raw_markets, [])),
+        ("raw/trades", raw_trades, latest(raw_trades), trades_state),
+        ("interim/markets", markets, modified(markets), state(markets, raw_markets)),
+        ("interim/trades", month_files, latest(month_files), state(month_files, raw_trades)),
+        ("interim/account_events", account_events, modified(account_events),
+         state(account_events, month_files + markets)),
+        ("processed", classifications, latest(classifications),
+         state(classifications, account_events)),
+    ]  # fmt: skip
+    table = Table(box=None, header_style="bold", pad_edge=False)
+    for column in ("layer", "files", "size", "rows", "latest", "state"):
+        table.add_column(column, justify="right" if column in ("files", "size", "rows") else "left")
+    for name, files, newest, flag in layers:
+        n, n_bytes, rows = ui.describe(files)
+        rows_text = f"{rows:,}" if rows is not None else ""
+        table.add_row(name, str(n), ui.size(n_bytes), rows_text, newest, flag)
+    ui.console.print(table)
+    if os.environ.get("GRAPH_API_KEY"):
+        ui.console.print("GRAPH_API_KEY  [green]set")
+    else:
+        ui.console.print("GRAPH_API_KEY  [red]not set[/] (needed by download trades)")

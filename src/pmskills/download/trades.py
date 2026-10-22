@@ -29,6 +29,7 @@ from typing import Any
 import requests
 from requests.adapters import HTTPAdapter
 
+from pmskills import ui
 from pmskills.config import (
     GRAPH_BACKOFF,
     GRAPH_BACKOFF_MAX,
@@ -46,6 +47,8 @@ from pmskills.config import (
 from pmskills.paths import DataPaths
 
 log = logging.getLogger(__name__)
+
+V1_URL = f"{GRAPH_GATEWAY_URL}/{V1_SUBGRAPH_ID}"
 
 FIELDS = (
     "id transactionHash timestamp orderHash maker { id } taker { id } "
@@ -70,6 +73,7 @@ class Stats:
         self.queries = self.retries = self.rows = self.days = 0
         self.window_rows = 0
         self.latencies: list[float] = []
+        self.advance: ui.Advance = lambda n=1, info="": None
 
     def response(self, rows: int, latency: float) -> None:
         """Record one stored response, and log if a minute has passed."""
@@ -79,6 +83,13 @@ class Stats:
             self.latencies.append(latency)
             if time.monotonic() - self.last_log >= self.every:
                 self.log()
+
+    def day_done(self) -> None:
+        """Count a finished day and advance the progress by it."""
+        with self.lock:
+            self.days += 1
+            rows, retries = self.rows, self.retries
+        self.advance(info=f"{ui.human(rows)} rows · {retries} retries")
 
     def log(self) -> None:
         """Log totals, and rate and median latency since the last log. Caller holds the lock."""
@@ -102,10 +113,27 @@ def make_session(api_key: str, connections: int = GRAPH_CONNECTIONS) -> requests
 
     No transport-level retries: `fetch` retries everything itself, so every query is counted.
     """
+    if not api_key:
+        raise FatalError("no Graph API key: set GRAPH_API_KEY (docs/guide.md)")
     session = requests.Session()
     session.headers["Authorization"] = f"Bearer {api_key}"
     session.mount("https://", HTTPAdapter(pool_maxsize=connections))
     return session
+
+
+def check_key(session: requests.Session, url: str) -> None:
+    """Send one small query, so that a wrong or unfunded key stops the run before any day starts.
+
+    Raises FatalError when the gateway refuses the key or its billing; any other failure is left
+    to the download's own retries.
+    """
+    resp = session.post(
+        url, json={"query": "{ _meta { block { number } } }"}, timeout=GRAPH_TIMEOUT
+    )
+    if resp.status_code in (401, 402, 403):
+        raise FatalError(f"the gateway refused the key: HTTP {resp.status_code}: {resp.text[:200]}")
+    if any(f in resp.text.lower() for f in FATAL_ERRORS):
+        raise FatalError(f"the gateway refused the key: {resp.text[:200]}")
 
 
 def day_bounds(day: date) -> tuple[int, int]:
@@ -296,8 +324,7 @@ def download_day(
         else:
             return
     n = finish_day(part, out)
-    with stats.lock:
-        stats.days += 1
+    stats.day_done()
     log.info("%s: %d fills", day, n)
 
 
@@ -309,7 +336,8 @@ def download_trades(
     connections: int = GRAPH_CONNECTIONS,
 ) -> list[date]:
     """Download every day from `first_day` to `last_day` without a finished file, newest first;
-    return the days done. Makes no query when every day is finished."""
+    return the days done. Makes no query when every day is finished; otherwise checks the key
+    first."""
     raw_dir = paths.raw_trades_dir
     days = [last_day - timedelta(days=i) for i in range((last_day - first_day).days + 1)]
     for day in days:  # a crash between rename and unlink leaves a .part next to a finished day
@@ -319,9 +347,10 @@ def download_trades(
     log.info("%d of %d days to download, %d connections", len(todo), len(days), connections)
     if not todo:
         return []
-    url = f"{GRAPH_GATEWAY_URL}/{V1_SUBGRAPH_ID}"
+    url = V1_URL
+    check_key(session, url)
     stop, stats = threading.Event(), Stats(len(todo))
-    with ThreadPoolExecutor(connections) as pool:
+    with ui.progress(len(todo), "days") as stats.advance, ThreadPoolExecutor(connections) as pool:
         futures = [pool.submit(download_day, session, url, raw_dir, d, stop, stats) for d in todo]
         try:
             wait(futures, return_when=FIRST_EXCEPTION)

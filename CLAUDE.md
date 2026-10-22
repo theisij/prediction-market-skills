@@ -19,6 +19,8 @@ uv run pyright src/                        # type check
 uv run pytest                              # tests with coverage
 uv run pytest tests/unit/test_skill.py::test_name --no-cov   # one test
 uv run pytest -m unit                      # by marker: unit, integration, regression
+uv run pmskills --help                     # the pipeline: download markets|trades, process, classify, run, status
+uv run pmskills connect [--reset]          # enter, check or remove GRAPH_API_KEY (repo .env, read by pmskills)
 ```
 
 CI (`.github/workflows/ci.yml`) runs `uv lock --check` and the four checks above on every push and
@@ -51,7 +53,9 @@ Four stages, one module each, each reading only the previous stage's folder:
    output column.
 3. **Skill test** (`skill.py`, `classify.py`): pure functions on the account-event table.
 4. **Output** → `data/processed/classification_YYYY-MM-DD.parquet`, one file per month-end from
-   2023-01-31. `cli.py` exposes `pmskills download | process | classify`.
+   2023-01-31. `cli.py` (typer) exposes `pmskills connect | download | process | classify | run | status`;
+   `ui.py` holds the display (rich progress bars on a terminal, plain log lines in Slurm logs).
+   Stage code reports progress through `ui.progress`, never by printing.
 
 ## Decisions that differ from the legacy code
 

@@ -18,7 +18,7 @@ import time
 from collections import deque
 from collections.abc import Iterable, Iterator
 from concurrent.futures import ThreadPoolExecutor
-from datetime import UTC, date, datetime, timedelta
+from datetime import UTC, date, datetime
 from functools import partial
 from itertools import chain, islice, takewhile
 from pathlib import Path
@@ -28,6 +28,7 @@ import requests
 from requests.adapters import HTTPAdapter
 from urllib3.util.retry import Retry
 
+from pmskills import ui
 from pmskills.config import (
     GAMMA_API_URL,
     GAMMA_BACKOFF,
@@ -139,36 +140,26 @@ def fetch_id_block(session: requests.Session, name: str, start: int) -> list[dic
 def scan_ids(session: requests.Session, name: str, top: int) -> Iterator[dict[str, Any]]:
     """Every record of `name` with an id up to `top`, in id blocks over parallel connections.
 
-    Logs progress at every percent: blocks done, records found, request rate and time left.
+    Shows progress in id blocks, with the records found and the request rate.
     """
     starts = range(0, top + 1, GAMMA_PAGE_SIZE)
-    step = max(1, len(starts) // 100)
     t0 = time.monotonic()
     n = 0
     fetch = partial(fetch_id_block, session, name)
     todo = iter(starts)
     pool = ThreadPoolExecutor(GAMMA_CONNECTIONS)
     try:
-        # At most two blocks per connection in flight, so blocks fetched faster than they are
-        # written cannot pile up in memory.
-        pending = deque(pool.submit(fetch, s) for s in islice(todo, 2 * GAMMA_CONNECTIONS))
-        for i in range(1, len(starts) + 1):
-            block = pending.popleft().result()
-            pending.extend(pool.submit(fetch, s) for s in islice(todo, 1))
-            yield from block
-            n += len(block)
-            if i % step == 0 or i == len(starts):
+        with ui.progress(len(starts), f"{name} id blocks") as advance:
+            # At most two blocks per connection in flight, so blocks fetched faster than they are
+            # written cannot pile up in memory.
+            pending = deque(pool.submit(fetch, s) for s in islice(todo, 2 * GAMMA_CONNECTIONS))
+            for i in range(1, len(starts) + 1):
+                block = pending.popleft().result()
+                pending.extend(pool.submit(fetch, s) for s in islice(todo, 1))
+                yield from block
+                n += len(block)
                 rate = i / max(time.monotonic() - t0, 1e-9)
-                log.info(
-                    "%s: %d/%d id blocks (%.0f%%), %d records, %.1f req/s, %s left",
-                    name,
-                    i,
-                    len(starts),
-                    100 * i / len(starts),
-                    n,
-                    rate,
-                    timedelta(seconds=round((len(starts) - i) / rate)),
-                )
+                advance(info=f"{ui.human(n)} records · {rate:.1f} req/s")
     finally:
         # On an error, drop the blocks not yet started.
         pool.shutdown(cancel_futures=True)
@@ -259,16 +250,17 @@ def download_markets(
     files: dict[str, Path] = {}
     for name in ("events", "markets"):
         last = last_download(out_dir, name)
+        files[name] = out_dir / f"{name}_{stamp}.jsonl.gz"
         if last is None and not window:
             top = max_id(session, name)
             log.info("%s: first download, every id up to %d", name, top)
-            records: Iterable[dict[str, Any]] = scan_ids(session, name, top)
+            n = write_jsonl_gz(scan_ids(session, name, top), files[name])
         else:
             cutoff = None if last is None else last - GAMMA_REFRESH_OVERLAP
             log.info("%s: fetching %s", name, "all" if cutoff is None else f"since {cutoff}")
             records = fetch_updated(session, name, cutoff, window)
-        files[name] = out_dir / f"{name}_{stamp}.jsonl.gz"
-        n = write_jsonl_gz(records, files[name])
+            with ui.progress(None, f"{name} records") as advance:
+                n = write_jsonl_gz(ui.counting(records, advance), files[name])
         log.info("%s: %d records written to %s", name, n, files[name])
     files["tags"] = out_dir / f"tags_{stamp}.jsonl.gz"
     n = write_jsonl_gz(fetch_offset(session, "tags"), files["tags"])

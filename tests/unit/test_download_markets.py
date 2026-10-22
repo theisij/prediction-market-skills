@@ -119,7 +119,7 @@ def test_scan_ids_finds_every_record(caplog: pytest.LogCaptureFixture) -> None:
     blocks = [p for _, p in session.calls if "id" in p]
     assert [b["id"] for b in blocks] == [["0", "1"], ["2", "3"], ["4", "5"], ["6", "7"]]
     assert all(b["closed"] == "any" for b in blocks)
-    assert "4/4 id blocks (100%), 4 records" in caplog.text
+    assert "markets id blocks: 4/4 (100%), 4 records" in caplog.text
 
 
 @pytest.mark.unit

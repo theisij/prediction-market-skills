@@ -41,7 +41,9 @@ class FakeSubgraph:
         self.calls: list[dict[str, Any]] = []
 
     def post(self, url: str, json: dict[str, Any], timeout: float) -> FakeResponse:
-        """Answer one request and record its variables."""
+        """Answer one request and record its variables; the key check is answered, not recorded."""
+        if "variables" not in json:
+            return FakeResponse({"data": {"_meta": {"block": {"number": 1}}}})
         v = json["variables"]
         self.calls.append(v)
         if (error := self.fail(len(self.calls))) is not None:
@@ -182,3 +184,44 @@ def test_tie_order_changing_between_requests_stops_the_run(tmp_path: Path) -> No
         )
         == 6
     )
+
+
+class KeyGateway:
+    """Answers the key check with a fixed status and body."""
+
+    def __init__(self, status: int, body: str) -> None:
+        """Hold the answer."""
+        self.status, self.body = status, body
+
+    def post(self, url: str, json: dict[str, Any], timeout: float) -> Any:
+        """The fixed answer."""
+        resp = FakeResponse({})
+        resp.status_code, resp.text = self.status, self.body
+        return resp
+
+
+@pytest.mark.unit
+def test_no_key_no_session() -> None:
+    """An empty key never makes a session, so no download can start without one."""
+    with pytest.raises(trades.FatalError, match="no Graph API key"):
+        trades.make_session("")
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    ("status", "body"),
+    [(401, "unauthorized"), (402, "payment required"), (200, '{"errors": "invalid api key"}')],
+)
+def test_check_key_refuses_bad_keys(status: int, body: str) -> None:
+    """A refused key or unpaid billing stops the run at the check; a good answer passes."""
+    with pytest.raises(trades.FatalError, match="refused the key"):
+        trades.check_key(KeyGateway(status, body), "url")  # type: ignore[arg-type]
+    trades.check_key(KeyGateway(200, '{"data": {"_meta": {}}}'), "url")  # type: ignore[arg-type]
+
+
+@pytest.mark.unit
+def test_refused_key_downloads_no_day(tmp_path: Path) -> None:
+    """With a refused key, download_trades raises before any day is requested or written."""
+    with pytest.raises(trades.FatalError):
+        run(tmp_path, KeyGateway(401, "unauthorized"))  # type: ignore[arg-type]
+    assert not (tmp_path / "raw").exists() or not any((tmp_path / "raw").rglob("*.part"))
