@@ -53,8 +53,11 @@ def test_describe_counts_files_bytes_and_parquet_rows(tmp_path: Path) -> None:
     n, n_bytes, rows = ui.describe([tmp_path, tmp_path / "missing.parquet"])
     assert (n, rows) == (2, 30)
     assert n_bytes == sum(f.stat().st_size for f in tmp_path.iterdir())
+    assert ui.counts_text([tmp_path]) == f"2 files · {ui.size(n_bytes)} · 30 rows"
     (tmp_path / "x.jsonl.gz").write_bytes(b"x")
     assert ui.describe([tmp_path])[2] is None
+    assert ui.counts_text([tmp_path / "x.jsonl.gz"]) == "1 B"
+    assert ui.counts_text([]) == "nothing new"
 
 
 @pytest.mark.unit

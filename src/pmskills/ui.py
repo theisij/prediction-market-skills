@@ -297,9 +297,10 @@ def counts_text(paths: Sequence[Path]) -> str:
     n, n_bytes, rows = describe(paths)
     if not n:
         return "nothing new"
-    parts = (
-        [f"{n} files"] * (n > 1) + [size(n_bytes)] + [f"{human(rows)} rows"] * (rows is not None)
-    )
+    parts = [f"{n} files"] if n > 1 else []
+    parts.append(size(n_bytes))
+    if rows is not None:
+        parts.append(f"{human(rows)} rows")
     return " · ".join(parts)
 
 
