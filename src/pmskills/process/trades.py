@@ -16,6 +16,7 @@ from pathlib import Path
 import duckdb
 import polars as pl
 
+from pmskills import ui
 from pmskills.config import CTF_EXCHANGE, NEGRISK_EXCHANGE
 from pmskills.paths import DataPaths
 from pmskills.process.markets import market_tokens
@@ -104,11 +105,14 @@ def process_trades(paths: DataPaths) -> list[Path]:
     assert tokens["token_id"].is_unique().all(), "a token id maps to several markets"
     paths.interim_trades_dir.mkdir(parents=True, exist_ok=True)
     written = []
-    for month in sorted(paths.raw_trades_dir.iterdir()):
-        files = sorted(month.glob("trades_*.jsonl.gz"))
-        if files:
-            out = paths.interim_trades_dir / f"{month.name}.parquet"
-            n = build_month(files, tokens, out)
-            log.info("%s: %d fills from %d days", month.name, n, len(files))
-            written.append(out)
+    months = sorted(paths.raw_trades_dir.iterdir())
+    with ui.progress(len(months), "months") as advance:
+        for month in months:
+            files = sorted(month.glob("trades_*.jsonl.gz"))
+            if files:
+                out = paths.interim_trades_dir / f"{month.name}.parquet"
+                n = build_month(files, tokens, out)
+                log.info("%s: %d fills from %d days", month.name, n, len(files))
+                written.append(out)
+            advance(info=month.name)
     return written

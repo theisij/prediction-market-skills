@@ -29,6 +29,7 @@ from typing import Any
 import requests
 from requests.adapters import HTTPAdapter
 
+from pmskills import ui
 from pmskills.config import (
     GRAPH_BACKOFF,
     GRAPH_BACKOFF_MAX,
@@ -70,6 +71,7 @@ class Stats:
         self.queries = self.retries = self.rows = self.days = 0
         self.window_rows = 0
         self.latencies: list[float] = []
+        self.advance: ui.Advance = lambda n=1, info="": None
 
     def response(self, rows: int, latency: float) -> None:
         """Record one stored response, and log if a minute has passed."""
@@ -79,6 +81,13 @@ class Stats:
             self.latencies.append(latency)
             if time.monotonic() - self.last_log >= self.every:
                 self.log()
+
+    def day_done(self) -> None:
+        """Count a finished day and advance the progress by it."""
+        with self.lock:
+            self.days += 1
+            rows = self.rows
+        self.advance(info=f"{rows:,} rows")
 
     def log(self) -> None:
         """Log totals, and rate and median latency since the last log. Caller holds the lock."""
@@ -296,8 +305,7 @@ def download_day(
         else:
             return
     n = finish_day(part, out)
-    with stats.lock:
-        stats.days += 1
+    stats.day_done()
     log.info("%s: %d fills", day, n)
 
 
@@ -321,7 +329,7 @@ def download_trades(
         return []
     url = f"{GRAPH_GATEWAY_URL}/{V1_SUBGRAPH_ID}"
     stop, stats = threading.Event(), Stats(len(todo))
-    with ThreadPoolExecutor(connections) as pool:
+    with ui.progress(len(todo), "days") as stats.advance, ThreadPoolExecutor(connections) as pool:
         futures = [pool.submit(download_day, session, url, raw_dir, d, stop, stats) for d in todo]
         try:
             wait(futures, return_when=FIRST_EXCEPTION)

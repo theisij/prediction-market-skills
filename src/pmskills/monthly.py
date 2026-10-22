@@ -17,6 +17,7 @@ from pathlib import Path
 
 import polars as pl
 
+from pmskills import ui
 from pmskills.classify import classify
 from pmskills.config import SAMPLE_START, TRADES_LAST_DAY
 from pmskills.paths import DataPaths
@@ -94,12 +95,15 @@ def write_classifications(paths: DataPaths, last: date | None = None) -> list[Pa
     log.info("%d account-months", months.height)
     paths.processed_dir.mkdir(parents=True, exist_ok=True)
     files = []
-    for end in month_ends(SAMPLE_START, last):
-        out = paths.classification_file(end)
-        tmp = out.with_suffix(".tmp")
-        table = classification(months, end)
-        table.write_parquet(tmp)
-        tmp.rename(out)
-        log.info("%s: %d accounts", out.name, table.height)
-        files.append(out)
+    ends = month_ends(SAMPLE_START, last)
+    with ui.progress(len(ends), "month-ends") as advance:
+        for end in ends:
+            out = paths.classification_file(end)
+            tmp = out.with_suffix(".tmp")
+            table = classification(months, end)
+            table.write_parquet(tmp)
+            tmp.rename(out)
+            log.info("%s: %d accounts", out.name, table.height)
+            files.append(out)
+            advance(info=f"{end}")
     return files
