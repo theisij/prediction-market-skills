@@ -10,22 +10,26 @@ from fractions import Fraction
 import polars as pl
 
 from pmskills.config import MIN_EVENTS, P_ANTI_SKILLED, P_SKILLED
+from pmskills.skill import TWO_K, TWO_N
 
 CLASSES: tuple[str, ...] = ("skilled", "lucky", "unlucky", "anti-skilled")
 
 
-def p_below(two_k: pl.Expr, cutoff: Fraction) -> pl.Expr:
-    """Whether the clipped p-value with mid-p two_k / (2 n_draws) is below `cutoff` = a / b, a
-    cutoff at most 1/2, in integer arithmetic, so no rounding decides an account at the cutoff.
+def p_below(two_k: pl.Expr, cutoff: Fraction, min_events: int) -> pl.Expr:
+    """Whether an account has at least `min_events` events and a clipped p-value, with mid-p
+    two_k / TWO_N, below `cutoff` = a / b, in integer arithmetic, so no rounding decides an
+    account at the cutoff.
 
-    The p-value min(max(mid-p, 2^-(E+1)), 1 − 2^-(E+1)) is below a / b when the mid-p is
-    (b two_k < 2 a n_draws) and so is the clip floor 2^-(E+1), which holds from
-    E = (b // a).bit_length() − 1 events on; the ceiling is at least 1/2 and never matters.
+    The p-value min(max(mid-p, 2^-(E+1)), 1 − 2^-(E+1)) is below a cutoff of at most 1/2 when the
+    mid-p is (b two_k < a TWO_N) and so is the clip floor 2^-(E+1), which holds from
+    E = (b // a).bit_length() − 1 events on; the ceiling is at least 1/2 and never matters. A
+    denominator of at most 10^6 keeps the products far inside Int64.
     """
+    assert 0 < cutoff <= Fraction(1, 2), f"cutoff {cutoff} is not in (0, 1/2]"
+    assert cutoff.denominator <= 10**6, f"cutoff {cutoff}: use a small fraction, e.g. 1/20"
     a, b = cutoff.numerator, cutoff.denominator
-    n_draws = pl.col("n_draws").cast(pl.Int64)
-    min_events = (b // a).bit_length() - 1
-    return (b * two_k < 2 * a * n_draws) & (pl.col("n_events") >= min_events)
+    floor_events = (b // a).bit_length() - 1
+    return (b * two_k < a * TWO_N) & (pl.col("n_events") >= max(min_events, floor_events))
 
 
 def classify(
@@ -39,15 +43,13 @@ def classify(
     otherwise lucky if the PnL is above 0 and unlucky if not.
 
     p > p_anti_skilled is 1 − p < 1 − p_anti_skilled, and 1 − p is the clipped mid-p of the
-    mirrored count 2 n_draws − (2 gt + eq). The PnL is an exact integer sum divided by PNL_SCALE,
-    so its sign is exact.
+    mirrored count TWO_N − TWO_K. The PnL is an exact integer sum divided by PNL_SCALE, so its
+    sign is exact.
     """
-    two_k = 2 * pl.col("gt").cast(pl.Int64) + pl.col("eq").cast(pl.Int64)
-    tested = pl.col("n_events") >= min_events
     label = (
-        pl.when(tested & p_below(two_k, p_skilled))
+        pl.when(p_below(TWO_K, p_skilled, min_events))
         .then(pl.lit("skilled"))
-        .when(tested & p_below(2 * pl.col("n_draws").cast(pl.Int64) - two_k, 1 - p_anti_skilled))
+        .when(p_below(TWO_N - TWO_K, 1 - p_anti_skilled, min_events))
         .then(pl.lit("anti-skilled"))
         .when(pl.col("pnl") > 0)
         .then(pl.lit("lucky"))

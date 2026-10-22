@@ -1,16 +1,13 @@
 """Tests for pmskills.classify, on hand-written skill-test rows."""
 
-import random
 from fractions import Fraction
 
 import polars as pl
 import pytest
 
 from pmskills.classify import classify, p_below
-from pmskills.skill import skill_test
-from tests.unit.test_skill import ALICE, BOB, table
-
-N = 1000
+from pmskills.skill import pvalue, skill_test
+from tests.unit.accounts import ALICE, BOB, N, table
 
 
 def labels(rows: list[tuple[int, float, int, int]], **kwargs: int | Fraction) -> list[str]:
@@ -31,21 +28,42 @@ def labels(rows: list[tuple[int, float, int, int]], **kwargs: int | Fraction) ->
 
 @pytest.mark.unit
 @pytest.mark.parametrize(
-    ("cutoff", "rows", "expected"),
+    ("cutoff", "min_events", "rows", "expected"),
     [
         # mid-p 99/2000 is below 1/20, 100/2000 is at it, 101/2000 above
-        (Fraction(1, 20), [(10, 99), (10, 100), (10, 101)], [True, False, False]),
+        (Fraction(1, 20), 0, [(10, 99), (10, 100), (10, 101)], [True, False, False]),
         # mid-p 0: the floor 2^-4 = 0.0625 keeps E = 3 above 1/20, 2^-5 lets E = 4 below
-        (Fraction(1, 20), [(3, 0), (4, 0)], [False, True]),
+        (Fraction(1, 20), 0, [(3, 0), (4, 0)], [False, True]),
+        # an event minimum above the floor's decides instead
+        (Fraction(1, 20), 10, [(9, 0), (10, 0)], [False, True]),
         # at 1/16 the floor 2^-4 equals the cutoff at E = 3, which is not below
-        (Fraction(1, 16), [(3, 0), (4, 0), (10, 124), (10, 125)], [False, True, True, False]),
+        (Fraction(1, 16), 0, [(3, 0), (4, 0), (10, 124), (10, 125)], [False, True, True, False]),
     ],
 )
-def test_p_below(cutoff: Fraction, rows: list[tuple[int, int]], expected: list[bool]) -> None:
-    """The clipped p-value is below the cutoff only when both the mid-p and the clip floor are."""
+def test_p_below(
+    cutoff: Fraction, min_events: int, rows: list[tuple[int, int]], expected: list[bool]
+) -> None:
+    """The clipped p-value is below the cutoff only when both the mid-p and the clip floor are,
+    and only for accounts with at least `min_events` events."""
     n_events, two_k = zip(*rows, strict=True)
     frame = pl.DataFrame({"n_events": n_events, "two_k": two_k, "n_draws": [N] * len(rows)})
-    assert frame.select(p_below(pl.col("two_k"), cutoff)).to_series().to_list() == expected
+    below = p_below(pl.col("two_k"), cutoff, min_events)
+    assert frame.select(below).to_series().to_list() == expected
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    "cutoffs",
+    [
+        {"p_skilled": Fraction(9, 10)},  # above 1/2: the clip ceiling would matter
+        {"p_anti_skilled": Fraction(1, 10)},  # below 1/2, likewise
+        {"p_skilled": Fraction(0.05)},  # denominator 2^56 would overflow Int64
+    ],
+)
+def test_bad_cutoffs_fail(cutoffs: dict[str, Fraction]) -> None:
+    """Cutoffs the exact comparison cannot handle fail instead of mislabelling accounts."""
+    with pytest.raises(AssertionError):
+        labels([(20, 1.0, 0, 0)], **cutoffs)
 
 
 @pytest.mark.unit
@@ -106,18 +124,18 @@ def test_labels_skill_test_output() -> None:
 
 
 @pytest.mark.unit
-def test_agrees_with_published_pvalue() -> None:
-    """On the skill test's output for 300 random accounts with 1 to 12 events and 40 draws, the
-    tails are exactly the accounts whose `p` column is below 0.05 or above 0.95."""
-    rng = random.Random(0)
-    rows = []
-    for i in range(300):
-        drift = rng.uniform(-2, 2)
-        rows += [
-            (f"0x{i:040x}", e, round(rng.gauss(drift, 1), 1)) for e in range(rng.randint(1, 12))
-        ]
-    out = classify(skill_test(table(rows), n_draws=40), min_events=0).collect()
-    out = out.filter((pl.col("p") - 0.05).abs() > 1e-9, (pl.col("p") - 0.95).abs() > 1e-9)
+def test_agrees_with_pvalue() -> None:
+    """For every count 2 gt + eq at N draws and 0 to 5 or 10 events, the tails are exactly the
+    accounts whose p-value from `skill.pvalue` is below 0.05 or above 0.95, the accounts at the
+    cutoffs (2 gt + eq = 100 or 1900) included."""
+    two_k = list(range(2 * N + 1))
+    grid = pl.LazyFrame(
+        {
+            "n_events": [e for e in (0, 1, 2, 3, 4, 5, 10) for _ in two_k],
+            "gt": [k // 2 for _ in range(7) for k in two_k],
+            "eq": [k % 2 for _ in range(7) for k in two_k],
+        }
+    ).with_columns(n_draws=pl.lit(N), pnl=pl.lit(1.0))
+    out = classify(grid.with_columns(p=pvalue()), min_events=0).collect()
     assert (out["class"] == "skilled").to_list() == (out["p"] < 0.05).to_list()
     assert (out["class"] == "anti-skilled").to_list() == (out["p"] > 0.95).to_list()
-    assert {"skilled", "anti-skilled", "lucky", "unlucky"} <= set(out["class"])

@@ -22,6 +22,10 @@ from pmskills.config import N_DRAWS, PNL_SCALE, SEED
 GOLDEN: int = 0x9E3779B97F4A7C15  # splitmix64 increment
 MASK: int = 2**64 - 1
 
+# The mid-p (gt + eq / 2) / n_draws of the skill-test output as the ratio of two Int64s.
+TWO_K: pl.Expr = 2 * pl.col("gt").cast(pl.Int64) + pl.col("eq").cast(pl.Int64)
+TWO_N: pl.Expr = 2 * pl.col("n_draws").cast(pl.Int64)
+
 
 def _u64(value: int) -> pl.Expr:
     """A UInt64 literal."""
@@ -73,6 +77,16 @@ def draw_sign(b: int) -> pl.Expr:
     return pl.when(keep).then(1).otherwise(-1)
 
 
+def pvalue() -> pl.Expr:
+    """The p-value of skill-test counts: the mid-p TWO_K / TWO_N clipped to
+    [2^-(E+1), 1 − 2^-(E+1)], E the number of events (with E events there are at most 2^E
+    distinct random PnLs). Dividing two columns rounds each quotient correctly, so p is below
+    a cutoff exactly when the exact p-value is; dividing by a literal n_draws may multiply by
+    its rounded reciprocal (950 × 0.001 gives 0.9500000000000001)."""
+    lo = 0.5 ** (pl.col("n_events") + 1)
+    return (TWO_K / TWO_N).clip(lo, 1 - lo)
+
+
 def skill_test(
     account_events: pl.LazyFrame, n_draws: int = N_DRAWS, seed: int = SEED
 ) -> pl.LazyFrame:
@@ -81,13 +95,10 @@ def skill_test(
 
     `account_events` holds `account`, `event_id` and `pnl_nano`, one row per account and event, and
     only the events that enter the test (resolved, so `pnl_nano` is not null). The output `pnl` is
-    the exact sum in dollars. The p-value is the mid-p (gt + eq / 2) / n_draws
-    clipped to [2^-(E+1), 1 − 2^-(E+1)], E the number of events: with E events there are at most
-    2^E distinct random PnLs.
+    the exact sum in dollars; the p-value is `pvalue()`.
     """
     pnl = pl.col("pnl_nano")
     sims = pl.col(r"^sim_\d+$")
-    lo = 0.5 ** (pl.col("n_events") + 1)
     events = account_events.select("account", "event_id", pnl)
     return (
         with_draw_bits(with_draw_key(events, seed), n_draws)
@@ -104,8 +115,6 @@ def skill_test(
             gt=pl.sum_horizontal(sims > pnl),
             eq=pl.sum_horizontal(sims == pnl),
         )
-        .with_columns(
-            n_draws=pl.lit(n_draws, pl.UInt32),
-            p=((pl.col("gt") + 0.5 * pl.col("eq")) / n_draws).clip(lo, 1 - lo),
-        )
+        .with_columns(n_draws=pl.lit(n_draws, pl.UInt32))
+        .with_columns(p=pvalue())
     )
