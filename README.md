@@ -113,7 +113,7 @@ Download: raw data as it arrives, never modified
 Process: raw to analysis tables in `data/interim/`
 
 4. [ ] **Market table.** (#4) One row per market: event id, the two token ids, the outcome of each token once resolved, creation and resolution times.
-5. [ ] **Trade table.** (#5) One row per fill: timestamp, account (`maker`), counterparty (`taker`), token, direction, shares, USDC, price, taker flag, market and event ids from the market table. Partitioned by month; DuckDB for the scan.
+5. [x] **Trade table.** (#5) One row per fill: timestamp, account (`maker`), counterparty (`taker`), token, direction, shares, USDC, price, taker flag, market and event ids from the market table. One parquet per month in `data/interim/trades/`, built in DuckDB (1.20B fills, 33 GB, 5 min on Yale).
 6. [ ] **Account-event table.** (#6) One row per account and event: PnL (null until the event has resolved), number of trades, volume, taker share, resolution date. The input to the test and the source of every column of the output file.
 
 Skill test: pure functions on the account-event table
