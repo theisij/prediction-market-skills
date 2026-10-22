@@ -67,7 +67,8 @@ These are settled (README, "Decisions taken"); do not reintroduce the legacy beh
   changes every draw. `skill.py` hashes the key with splitmix64 in UInt64 Polars arithmetic, not
   `Expr.hash`, which may change between Polars versions.
 - PnLs are summed as integer multiples of 1e-9 dollars (`PNL_SCALE`), not as floats: each fill's
-  in the account-event table, each event's in the skill test. Float sums depend on thread and
+  PnL is rounded to nano-dollars, the account-event table holds the event sums as Int64
+  `pnl_nano`, and the skill test sums those. Float sums depend on thread and
   engine order (two DuckDB builds differed for 8.6M of 153M event PnLs; 0.2% of accounts changed
   counts between Polars engines), and exact sums count ties that cancel in exact arithmetic
   (e.g. 0.1 + 0.2 − 0.3). This replaces the legacy `|PnL| < 1e-9` zero rule.

@@ -14,9 +14,9 @@ NEGRISK_EXCHANGE: str = "0xc5d563a36ae78145c45a50134d48a1215220f80a"
 N_DRAWS: int = 1000
 # Seed of the draws' hash (legacy SEED).
 SEED: int = 0
-# PnLs are rounded to integer multiples of 1 / PNL_SCALE dollars (each fill's in the account-event
-# table, each event's in the skill test) and summed as integers, so sums are exact and independent
-# of summation order. The largest gross PnL of an account, $217M (2026-10-22),
+# Each fill's PnL is rounded to an integer multiple of 1 / PNL_SCALE dollars; the account-event
+# table holds event PnLs as such integers (`pnl_nano`) and the skill test sums them, so every sum
+# is exact and independent of summation order. The largest gross PnL of an account, $217M (2026-10-22),
 # is 2.2e17 units, 43x below the Int64 limit.
 PNL_SCALE: int = 10**9
 

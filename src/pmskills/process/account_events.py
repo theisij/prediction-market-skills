@@ -5,6 +5,7 @@ Reproduces the maker PnL of legacy `link_trades` and `account_event_table`
 `direction × shares × (payoff − price)` and the event's PnL is the sum over the account's fills.
 Each fill's PnL is rounded to 1 / PNL_SCALE dollars and summed as an integer, so the sum does not
 depend on the order DuckDB adds in, which varies between builds; this replaces legacy `zero_small`.
+The table keeps the exact sum, `pnl_nano`, an Int64 in 1 / PNL_SCALE dollars.
 
 Unlike legacy, which dropped open markets, an event's PnL is null until every market of the
 event in the market table has resolved; `resolved_at` is when the last one did, and decides which
@@ -39,8 +40,7 @@ def account_events_sql(files: list[Path]) -> str:
 
     The event id comes from `tokens`, not from the trade files, so a market table rebuilt after
     the trade table cannot leave the two out of step. The PnL is set to null explicitly for open
-    events, as `sum` skips the null payoffs of open markets. Rows are sorted by account, so the skill test can
-    take accounts in batches of consecutive rows.
+    events, as `sum` skips the null payoffs of open markets. Rows are sorted by account and event.
     """
     paths = ", ".join(f"'{f.as_posix()}'" for f in files)
     return f"""
@@ -48,10 +48,10 @@ def account_events_sql(files: list[Path]) -> str:
             select
                 account,
                 event_id,
-                sum(round(direction * shares * (payoff - price) * {PNL_SCALE})::bigint) as pnl,
+                sum(round(direction * shares * (payoff - price) * {PNL_SCALE})::bigint) as pnl_nano,
                 count(*) as n_trades,
                 count_if(is_taker)::bigint as n_taker,  -- HUGEINT, written to parquet as DOUBLE
-                sum(usdc) as volume
+                sum(round(usdc * 1e6)::bigint)::double / 1e6 as volume  -- exact: USDC has 6 decimals
             from (
                 select account, token_id, direction, shares, price, usdc, is_taker
                 from read_parquet([{paths}])
@@ -61,7 +61,7 @@ def account_events_sql(files: list[Path]) -> str:
         select
             account,
             event_id,
-            if(resolved_at is null, null, pnl::double / {PNL_SCALE}) as pnl,
+            if(resolved_at is null, null, pnl_nano)::bigint as pnl_nano,  -- the sum is a HUGEINT
             n_trades,
             n_taker,
             volume,
