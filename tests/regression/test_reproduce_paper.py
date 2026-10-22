@@ -113,19 +113,20 @@ def reference(ref_dir: Path) -> pl.DataFrame:
         .select(
             "maker",
             *COUNTS,
-            pnl=pl.col("total_pnl"),
-            first_s=pl.col("datetime_firsttrade").dt.epoch("s"),
-            last_s=pl.col("datetime_lasttrade").dt.epoch("s"),
-            gt="gt",
-            eq="eq",
-            p="midp",
-            cls=pl.when(big & (pl.col("midp") < 0.05))
+            "gt",
+            "eq",
+            pl.when(big & (pl.col("midp") < 0.05))
             .then(pl.lit("skilled"))
             .when(big & (pl.col("midp") > 0.95))
             .then(pl.lit("anti-skilled"))
             .when(pl.col("total_pnl") > 0)
             .then(pl.lit("lucky"))
-            .otherwise(pl.lit("unlucky")),
+            .otherwise(pl.lit("unlucky"))
+            .alias("class"),
+            pnl=pl.col("total_pnl"),
+            first_s=pl.col("datetime_firsttrade").dt.epoch("s"),
+            last_s=pl.col("datetime_lasttrade").dt.epoch("s"),
+            p="midp",
         )
     )
 
@@ -201,7 +202,7 @@ def test_sample_matches_the_papers(run: dict) -> None:
 def test_class_counts_match_the_papers(run: dict) -> None:
     """Skilled and anti-skilled counts within 3% of the paper's, lucky and unlucky within 2%."""
     new = run["classes"]["class"].value_counts()
-    old = run["ref"]["cls"].value_counts().rename({"cls": "class"})
+    old = run["ref"]["class"].value_counts()
     counts = {c: (n, m) for c, n, m in new.join(old, on="class", suffix="_ref").iter_rows()}
     tolerances = {"skilled": 0.03, "anti-skilled": 0.03, "lucky": 0.02, "unlucky": 0.02}
     for cls, tolerance in tolerances.items():
@@ -230,7 +231,7 @@ def test_classes_agree_except_near_the_cutoffs(run: dict) -> None:
     paper p-value within 2 standard errors of a cutoff, the standard error of the difference of
     two p-values from independent draws."""
     same = run["matched"].filter("same_data")
-    switched = same.filter(pl.col("class") != pl.col("cls_ref"))
+    switched = same.filter(pl.col("class") != pl.col("class_ref"))
     se = (2 * pl.col("p_ref") * (1 - pl.col("p_ref")) / N_DRAWS).sqrt()
     near = ((pl.col("p_ref") - 0.05).abs() < 2 * se) | ((pl.col("p_ref") - 0.95).abs() < 2 * se)
     assert 1 - switched.height / same.height > 0.98
