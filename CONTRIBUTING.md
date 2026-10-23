@@ -74,7 +74,7 @@ Run everything through `uv run`, so the project's environment is used rather tha
    laptop. For a quick check, use a small window into a scratch folder:
    `uv run pmskills --data-dir <scratch> download markets --end-date-min ... --end-date-max ...`.
 6. **Update the docs in the same pull request**: tick the README to-do item, update `docs/guide.md` for a
-   user-facing change, `CLAUDE.md` for a new convention or decision, and the changelogs (below).
+   user-facing change, `CLAUDE.md` for a new convention or decision, and the changelogs (see "Where to record a change").
 7. **Open a pull request** to `main` that says what changed and how it was checked, with `Closes #<n>`
    when it finishes the issue.
 8. **After the merge**, leave a short comment on the issue: what was done, the files touched, and the
@@ -95,18 +95,59 @@ Run everything through `uv run`, so the project's environment is used rather tha
   taken"; `CLAUDE.md`) are not reopened in a pull request; open an issue to discuss them.
 - **Stage code reports progress through `ui.progress`**, never by printing.
 
-## Changelogs and versions
+## Where to record a change
 
-- `CHANGELOG.md` follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Add each change under
-  `[Unreleased]` in the pull request that makes it.
-- Versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html), set in `pyproject.toml`:
-  - **major**: changes the classes in existing files, their columns, or breaks a command;
-  - **minor**: a new command, option or output;
-  - **patch**: a fix that leaves the files unchanged.
+Each record has one reader, and a change goes in every record whose reader it affects, in the same pull request.
 
-  A release moves `[Unreleased]` to the new version, bumps `pyproject.toml` and is tagged `vX.Y.Z`.
-- `CHANGELOG_DATA.md` gets an entry, dated `DD-MM-YYYY`, whenever the published classification files change
-  for a reason other than a new month-end: new data sources, new or changed columns, a change to the test.
+| Record | Reader | What goes in it |
+|---|---|---|
+| `CHANGELOG.md` | Someone who runs or imports the code | Every change to what the code does: new commands or options, changed behaviour, fixes. Not refactors, tests or docs that change nothing for a user. |
+| `CHANGELOG_DATA.md` | Someone who uses the classification files | Every change to what the files contain, other than a new month-end: new data sources, new or changed columns, a change to the test or the classes, a fix that changes existing files. |
+| `README.md` | Someone deciding whether to use the project | The to-do list (tick the item, with the result in one sentence), and the goal, test and decisions taken when they change. |
+| `docs/guide.md` | Someone running the pipeline | Any change to a command, option, output column or required setup. |
+| `CLAUDE.md` | Anyone writing code here (and Claude Code) | A new convention, a settled decision, or a fact about a data source that cost time to find. |
+| The issue | The project's history | The closing comment: what was done, the files touched, the results of any check on real data. |
+
+### Code or data changelog?
+
+Ask whether the published files would change if the pipeline were rerun with the new code.
+
+- **Code only** (`CHANGELOG.md`): the files would be identical. Examples: a new `status` column, a faster
+  download, a fix to `connect`.
+- **Data only** (`CHANGELOG_DATA.md`): the code is unchanged but the input is, e.g. a re-download of the
+  market history that adds markets the earlier download missed.
+- **Both**: the code changes the files. Examples: adding exchange V2 fills (#13), a new output column, a fix
+  to the PnL. The code entry says what changed in the code; the data entry says what changed in the files
+  and from which file date on.
+- **Neither**: tests, refactors with identical output, comments, CI, and the monthly run that only adds the
+  new month-end.
+
+### How to write an entry
+
+- `CHANGELOG.md` follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Add the entry under
+  `[Unreleased]`, in the section that fits (`Added`, `Changed`, `Fixed`, `Removed`), one line per change
+  with the issue or pull request number.
+- `CHANGELOG_DATA.md` follows jkp-data: a `## DD-MM-YYYY` heading for the date the changed files are
+  published, then `__Changes__:` and one bullet per change. Say what changed in the files and how much
+  (e.g. how many accounts change class), so a user can tell whether their results are affected.
+  Until the files are published, entries go under `## Unreleased`.
+
+### Versions
+
+The code version follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html) and lives in
+`pyproject.toml`. The bump is decided by the largest change since the last release:
+
+- **major** (`1.0.0` → `2.0.0`): changes the classes in existing files or their columns, or breaks a
+  command or option. Every major release has a `CHANGELOG_DATA.md` entry.
+- **minor** (`1.0.0` → `1.1.0`): adds a command, option or output, and leaves existing files unchanged.
+- **patch** (`1.0.0` → `1.0.1`): a fix that leaves the files unchanged.
+
+While the version is below `1.0.0`, breaking changes bump the minor version instead.
+
+To release: move the `[Unreleased]` entries under `## [X.Y.Z] - YYYY-MM-DD`, set the version in
+`pyproject.toml`, run `uv lock`, merge, and tag the merge commit `vX.Y.Z`. The data files are versioned by
+their date, not by the code version; a data release names the code version that built it in its
+`CHANGELOG_DATA.md` entry.
 
 ## Questions
 
