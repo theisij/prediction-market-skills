@@ -1,0 +1,23 @@
+# Changelog
+
+Changes to the `pmskills` code. Changes to the classification files are in [CHANGELOG_DATA.md](CHANGELOG_DATA.md).
+
+The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow
+[Semantic Versioning](https://semver.org/spec/v2.0.0.html): a major version for a change that alters the
+classification of existing files or their columns, or breaks a command; a minor version for a new command,
+option or output; a patch version for a fix that leaves the files unchanged. The version is in `pyproject.toml`,
+and each release is tagged `vX.Y.Z`.
+
+## [Unreleased]
+
+## [0.1.0]
+### Added
+- `pmskills download markets`: markets and events from the Gamma API, refreshed by last update time (#2).
+- `pmskills download trades`: exchange V1 fills from the Polymarket subgraph, one file per UTC day, resumable (#3).
+- `pmskills process`: the market table, the trade table (one parquet per month) and the account-event
+  table (#4, #5, #6).
+- The skill test, with draws fixed per (account, event, draw) and exact nano-dollar PnL sums (#7), and the four
+  classes (#8).
+- `pmskills classify`: one classification file per month-end from 2023-01-31 (#9).
+- `pmskills run`, `status` and `connect`, with progress bars and stage reports (#10).
+- A regression test against the paper's classification (#11).
