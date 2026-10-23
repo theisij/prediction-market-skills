@@ -105,7 +105,7 @@ every command, a small trial run and the full run on Yale HPC.
 
 ### Setup (later, when the code is ready to go public)
 
-- [ ] **Release files.** `LICENSE` (MIT for the code), `DATA_LICENSE`, `CITATION.cff` and `CHANGELOG_DATA.md`, as in jkp-data.
+- [ ] **Release files.** `LICENSE` (MIT for the code, #26), `DATA_LICENSE` (#27) and `CITATION.cff` (#29), as in jkp-data. `CHANGELOG_DATA.md` (data) and `CHANGELOG.md` (code, semantic versions) are in place.
 - [ ] **Publishing and scheduling.** Decide where the monthly classification files are published and which machine runs the monthly job.
 
 ### Code
@@ -144,7 +144,7 @@ Output
 
 Validation
 
-11. [x] **Reproduce the paper.** (#11) On the paper's sample, the pipeline's p-values and class counts match the paper's stored classification (`tests/regression/test_reproduce_paper.py`, run with `PMSKILLS_REFERENCE_DIR` set to the folder of the reference files). The sample is 1% larger, from a later markets download. Class counts are within 1.1% of the paper's (55,261 skilled against 54,782, 105,944 anti-skilled against 106,219, the paper's market makers counted by their own p-value and PnL). Accounts are matched without the legacy id mapping, by first and last trade second or by counts and PnL: 93% of those with at least 10 events. On the 95% of those with the same data, p-values correlate at 0.998 (mean |Δp| 0.012, the noise of new draws) and 98.4% keep their class; 94% of the switches sit within 2 standard errors of a cutoff.
+11. [x] **Reproduce the paper.** (#11) On the paper's sample, the pipeline's p-values and class counts match the paper's stored classification (`tests/regression/test_reproduce_paper.py`, run with `PMSKILLS_REFERENCE_DIR` set to the folder of the reference files). The sample is 1% larger, from a later markets download. Class counts are within 1.2% of the paper's (55,261 skilled against 54,782, 105,944 anti-skilled against 106,219, the paper's market makers counted by their own p-value and PnL). Accounts are matched without the legacy id mapping, by first and last trade second or by counts and PnL: 93% of those with at least 10 events. On the 95% of those with the same data, p-values correlate at 0.998 (mean |Δp| 0.012, the noise of new draws) and 98.4% keep their class; 94% of the switches sit within 2 standard errors of a cutoff.
 
 Exchange V2, once the V1 pipeline is done and tested
 
