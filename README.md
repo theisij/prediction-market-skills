@@ -105,7 +105,7 @@ every command, a small trial run and the full run on Yale HPC.
 
 ### Setup (later, when the code is ready to go public)
 
-- [ ] **Release files.** `LICENSE` (MIT for the code, #26), `DATA_LICENSE` (#27) and `CITATION.cff`, as in jkp-data. `CHANGELOG_DATA.md` (data) and `CHANGELOG.md` (code, semantic versions) are in place.
+- [ ] **Release files.** `LICENSE` (MIT for the code, #26), `DATA_LICENSE` (#27) and `CITATION.cff` (#29), as in jkp-data. `CHANGELOG_DATA.md` (data) and `CHANGELOG.md` (code, semantic versions) are in place.
 - [ ] **Publishing and scheduling.** Decide where the monthly classification files are published and which machine runs the monthly job.
 
 ### Code
