@@ -136,7 +136,8 @@ robustness checks and are out of scope.
   Yale is not a constraint. The skill test sums its draws in a numba kernel (`skill._counts`). No
   pandas in new code.
 - Type hints and a docstring on every function.
-- Paths come from one paths object; no relative path strings, no `os.chdir`.
+- Paths come from one paths object; no relative path strings, no `os.chdir`. A path goes into
+  DuckDB SQL through `paths.sql_path` (quotes doubled), never quoted by hand.
 - Secrets come from environment variables only (see `.env.example`); nothing in the repo holds a key.
 - Every new function comes with a unit test.
 

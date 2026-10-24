@@ -84,7 +84,8 @@ Run everything through `uv run`, so the project's environment is used rather tha
 
 - **Speed first.** Polars (lazy by default), DuckDB or numba, whichever is fastest for the job. No pandas.
 - **Type hints and a docstring** on every function.
-- **Paths come from `DataPaths`**: no relative path strings, no `os.chdir`.
+- **Paths come from `DataPaths`**: no relative path strings, no `os.chdir`. A path goes into DuckDB SQL
+  through `paths.sql_path`, never quoted by hand.
 - **Secrets come from environment variables only** (`.env.example`). Nothing in the repo, a job script or a
   log ever holds a key.
 - **Every new function comes with a unit test**, and tests should catch a real error in the output rather
