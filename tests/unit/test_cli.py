@@ -123,6 +123,22 @@ def test_process_runs_all_steps_in_order_or_one(
 
 
 @pytest.mark.unit
+def test_account_events_last_must_be_a_month_end(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`process account-events --last` passes a month-end on and refuses any other day."""
+    seen: list[Any] = []
+    monkeypatch.setattr(
+        cli, "process_account_events", lambda p, last: seen.append(last) or tmp_path / "out"
+    )
+    args = ("--data-dir", str(tmp_path), "process", "account-events", "--last")
+    assert invoke(*args, "2025-12-31").exit_code == 0
+    assert seen == [date(2025, 12, 31)]
+    assert invoke(*args, "2025-12-30").exit_code != 0
+    assert seen == [date(2025, 12, 31)]
+
+
+@pytest.mark.unit
 def test_classify_passes_last_month(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """`classify --last` passes the date on."""
     seen: list[Any] = []

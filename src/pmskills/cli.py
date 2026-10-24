@@ -20,7 +20,7 @@ from pmskills import ui
 from pmskills.config import GRAPH_CONNECTIONS, SAMPLE_START, TRADES_LAST_DAY
 from pmskills.download import trades
 from pmskills.download.markets import download_markets, make_session
-from pmskills.monthly import write_classifications
+from pmskills.monthly import month_end, write_classifications
 from pmskills.paths import DEFAULT_DATA_DIR, ENV_FILE, DataPaths
 from pmskills.process.account_events import process_account_events
 from pmskills.process.markets import process_markets
@@ -91,6 +91,15 @@ LastDay = Annotated[date, day_option("Last day of fills.")]
 LastMonth = Annotated[
     date | None,
     day_option("Last month-end to write. Default: the last complete month of trades.", "--last"),
+]
+SampleLast = Annotated[
+    date | None,
+    day_option(
+        "Last month-end of a sample: markets closed and fills by then, written to "
+        "interim/account_events_YYYY-MM-DD.parquet (2025-12-31 gives the paper's sample). "
+        "Default: the full table.",
+        "--last",
+    ),
 ]
 
 
@@ -225,11 +234,11 @@ def run_process_trades(paths: DataPaths) -> None:
         run.outputs = process_trades(paths)
 
 
-def run_process_account_events(paths: DataPaths) -> None:
-    """Build the account-event table."""
+def run_process_account_events(paths: DataPaths, last: date | None = None) -> None:
+    """Build the account-event table, or that of the sample ending at month-end `last`."""
     inputs = [paths.interim_trades_dir, paths.interim_markets_file]
     with ui.stage("process account-events", paths.base_dir, inputs, spinner=True) as run:
-        run.outputs = [process_account_events(paths)]
+        run.outputs = [process_account_events(paths, last)]
 
 
 def run_process(paths: DataPaths) -> None:
@@ -374,10 +383,12 @@ def process_trades_command(ctx: typer.Context) -> None:
 
 
 @process_app.command("account-events")
-def process_account_events_command(ctx: typer.Context) -> None:
+def process_account_events_command(ctx: typer.Context, last: SampleLast = None) -> None:
     """The account-event table, **interim/account_events.parquet**, from the trade and market
-    tables."""
-    run_process_account_events(ctx.obj)
+    tables. With `--last`, that of the sample ending at that month-end instead."""
+    if last is not None and month_end(last) != last:
+        raise typer.BadParameter(f"{last} is not a month-end", param_hint="--last")
+    run_process_account_events(ctx.obj, last)
 
 
 @app.command("classify", rich_help_panel=PIPELINE)

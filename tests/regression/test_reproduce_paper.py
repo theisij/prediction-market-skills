@@ -27,7 +27,7 @@ What differs, and why (Yale, 2026-10-22):
 """
 
 import os
-from datetime import UTC, datetime
+from datetime import date
 from pathlib import Path
 
 import duckdb
@@ -37,14 +37,13 @@ import pytest
 from pmskills.classify import classify
 from pmskills.config import MIN_EVENTS, N_DRAWS, PNL_SCALE
 from pmskills.paths import DEFAULT_DATA_DIR, DataPaths
-from pmskills.process.account_events import account_events_sql, event_resolution
+from pmskills.process.account_events import account_events_sql, event_resolution, sample
 from pmskills.process.markets import market_tokens
 from pmskills.skill import skill_test
 
 pytestmark = pytest.mark.regression
 
-PAPER_END = datetime(2026, 1, 1, tzinfo=UTC)
-PAPER_LAST_MONTH = "2025-12"
+PAPER_LAST = date(2025, 12, 31)
 # Legacy 01_sample check 6.1.
 PAPER_SAMPLE = {
     "markets": 210_322,
@@ -61,7 +60,11 @@ def paper_sample(paths: DataPaths) -> tuple[pl.DataFrame, pl.DataFrame, int]:
     """The account-event table of the paper's sample, one row per account with its number of
     events, trades and markets, PnL and first and last trade second, and the number of markets
     traded."""
-    markets = pl.scan_parquet(paths.interim_markets_file).filter(pl.col("closed_at") < PAPER_END)
+    markets, files = sample(
+        pl.scan_parquet(paths.interim_markets_file),
+        sorted(paths.interim_trades_dir.glob("*.parquet")),
+        PAPER_LAST,
+    )
     tokens, events = pl.collect_all(
         [
             market_tokens(markets)
@@ -70,9 +73,6 @@ def paper_sample(paths: DataPaths) -> tuple[pl.DataFrame, pl.DataFrame, int]:
             event_resolution(markets),
         ]
     )
-    files = [
-        f for f in sorted(paths.interim_trades_dir.glob("*.parquet")) if f.stem <= PAPER_LAST_MONTH
-    ]
     listed = ", ".join(f"'{f.as_posix()}'" for f in files)
     fills = f"read_parquet([{listed}]) join tokens t"
     with duckdb.connect() as con:

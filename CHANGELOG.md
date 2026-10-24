@@ -9,6 +9,9 @@ option or output; a patch version for a fix that leaves the files unchanged. The
 and each release is tagged `vX.Y.Z`.
 
 ## [Unreleased]
+### Added
+- `pmskills process account-events --last YYYY-MM-DD`: the account-event table of the sample ending at a
+  month-end, in its own file; `--last 2025-12-31` gives the paper's sample (#30).
 
 ## [0.1.0]
 ### Added

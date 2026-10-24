@@ -58,6 +58,10 @@ class DataPaths:
         """The account-event table, one row per account and event."""
         return self.interim_dir / "account_events.parquet"
 
+    def account_events_file(self, last: date) -> Path:
+        """The account-event table of the sample ending at month-end `last`."""
+        return self.interim_dir / f"account_events_{last:%Y-%m-%d}.parquet"
+
     @property
     def processed_dir(self) -> Path:
         """The monthly classification files."""

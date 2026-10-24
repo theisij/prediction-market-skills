@@ -11,8 +11,14 @@ Unlike legacy, which dropped open markets, an event's PnL is null until every ma
 event in the market table has resolved; `resolved_at` is when the last one did, and decides which
 output files the event enters. The table holds the number of taker fills rather than the taker
 share, so account-level shares are exact sums.
+
+With a month-end `last`, the table is that of the paper's sample ending then (legacy `load_markets`,
+`load_trades`, `restrict_markets`), written to its own file: markets closed by `last`, fills up to
+`last`, and the events of those markets only. An event resolves on its markets in the sample, so it
+can enter before all its markets have resolved, unlike in the classification file of that date.
 """
 
+from datetime import UTC, date, datetime, time, timedelta
 from pathlib import Path
 
 import duckdb
@@ -71,12 +77,28 @@ def account_events_sql(files: list[Path]) -> str:
     """
 
 
-def process_account_events(paths: DataPaths) -> Path:
+def sample(markets: pl.LazyFrame, files: list[Path], last: date) -> tuple[pl.LazyFrame, list[Path]]:
+    """The markets closed by the end of month-end `last` and the monthly trade files up to it."""
+    end = datetime.combine(last + timedelta(days=1), time(), tzinfo=UTC)
+    return (
+        markets.filter(pl.col("closed_at") < end),
+        [f for f in files if f.stem <= f"{last:%Y-%m}"],
+    )
+
+
+def process_account_events(paths: DataPaths, last: date | None = None) -> Path:
     """Build the account-event table from the trade and market tables and write it; return its path.
 
-    The file is written next to its final path and renamed, so a killed run leaves no partial table.
+    With `last`, build that of the sample ending at month-end `last` (`sample`) and write it to its
+    own file. The file is written next to its final path and renamed, so a killed run leaves no
+    partial table.
     """
     markets = pl.scan_parquet(paths.interim_markets_file)
+    files = sorted(paths.interim_trades_dir.glob("*.parquet"))
+    out = paths.interim_account_events_file
+    if last is not None:
+        markets, files = sample(markets, files, last)
+        out = paths.account_events_file(last)
     tokens, events = pl.collect_all(
         [
             market_tokens(markets)
@@ -86,8 +108,6 @@ def process_account_events(paths: DataPaths) -> Path:
         ]
     )
     assert tokens["token_id"].is_unique().all(), "a token id maps to several markets"
-    files = sorted(paths.interim_trades_dir.glob("*.parquet"))
-    out = paths.interim_account_events_file
     tmp = out.with_suffix(".tmp")
     with duckdb.connect() as con:
         con.register("tokens", tokens)
