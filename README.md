@@ -166,6 +166,13 @@ It is the reference for what the clean version has to reproduce. Nothing in it h
   follow (sections 2 and 3).
 - `download_uma_events.py`: UMA oracle proposal, dispute and settle timestamps per market from the
   Etherscan API. Only needed for the pre-proposal robustness.
+- `rpc_download.ipynb` (added 2026-10-24 from the earnings-markets project, not part of the paper's
+  code): every `OrderFilled` log of a list of wallets, read from Polygon with `eth_getLogs` on the four
+  exchange contracts (exchange V1 and V2, CTF and NegRisk), in adaptive block windows with checkpoint
+  and resume. The reference for the Polygon-log check of exchange V2 fills in #13: it decodes them with
+  the verified ABI from Etherscan, `side` 0 is a maker buy, and amounts have six decimals. It filters
+  by wallet (the maker and taker topics), so a download of all accounts would filter by contract and
+  event only. Its wallet list comes from a database outside this repo.
 
 `legacy_code/skill_test/`, the skill measure (Yunhan Guo's rewrite of the classification pipeline,
 October 2026, checked against the paper's numbers):
@@ -185,4 +192,5 @@ October 2026, checked against the paper's numbers):
 
 Sanitization: the Graph API keys hard-coded in `polymarket_download.ipynb` were replaced by
 `os.environ["GRAPH_API_KEY"]`, `download_uma_events.py` reads `ETHERSCAN_API_KEY` from the
-environment (see `.env.example`), and all notebook outputs were cleared.
+environment, `rpc_download.ipynb` reads `POLYGON_RPC` and `ETHERSCAN_API_KEY` from `.env` (see
+`.env.example`), and all notebook outputs were cleared.
