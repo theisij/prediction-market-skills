@@ -4,9 +4,10 @@ import dataclasses
 from datetime import date
 from pathlib import Path
 
+import duckdb
 import pytest
 
-from pmskills.paths import DataPaths
+from pmskills.paths import DataPaths, sql_path
 
 
 @pytest.mark.unit
@@ -59,6 +60,20 @@ def test_interim_account_events_file_is_under_interim(tmp_path: Path) -> None:
     """The account-event table is written inside the interim folder."""
     paths = DataPaths(tmp_path)
     assert paths.interim_account_events_file.parent == paths.interim_dir
+
+
+@pytest.mark.unit
+def test_account_events_file(tmp_path: Path) -> None:
+    """A sample's account-event table is named by its last month-end, inside the interim folder."""
+    path = DataPaths(tmp_path).account_events_file(date(2025, 12, 31))
+    assert path == tmp_path / "interim" / "account_events_2025-12-31.parquet"
+
+
+@pytest.mark.unit
+def test_sql_path_survives_quotes(tmp_path: Path) -> None:
+    """A path with a quote in it reads back unchanged from DuckDB as a string literal."""
+    path = tmp_path / "Theis's 'data'" / "trades.parquet"
+    assert duckdb.sql(f"select {sql_path(path)}").fetchone() == (path.as_posix(),)
 
 
 @pytest.mark.unit

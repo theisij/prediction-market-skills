@@ -36,9 +36,8 @@ import pytest
 
 from pmskills.classify import classify
 from pmskills.config import MIN_EVENTS, N_DRAWS, PNL_SCALE
-from pmskills.paths import DEFAULT_DATA_DIR, DataPaths
-from pmskills.process.account_events import account_events_sql, event_resolution, sample
-from pmskills.process.markets import market_tokens
+from pmskills.paths import DEFAULT_DATA_DIR, DataPaths, sql_path
+from pmskills.process.account_events import account_events_sql, lookup_tables, sample
 from pmskills.skill import skill_test
 
 pytestmark = pytest.mark.regression
@@ -65,15 +64,8 @@ def paper_sample(paths: DataPaths) -> tuple[pl.DataFrame, pl.DataFrame, int]:
         sorted(paths.interim_trades_dir.glob("*.parquet")),
         PAPER_LAST,
     )
-    tokens, events = pl.collect_all(
-        [
-            market_tokens(markets)
-            .filter(pl.col("event_id").is_not_null())
-            .select("token_id", "event_id", "payoff", "market_id"),
-            event_resolution(markets),
-        ]
-    )
-    listed = ", ".join(f"'{f.as_posix()}'" for f in files)
+    tokens, events = lookup_tables(markets)
+    listed = ", ".join(sql_path(f) for f in files)
     fills = f"read_parquet([{listed}]) join tokens t"
     with duckdb.connect() as con:
         con.register("tokens", tokens)
@@ -136,6 +128,7 @@ def match(accounts: pl.DataFrame, ref: pl.DataFrame) -> pl.DataFrame:
     same counts and PnL in cents, each key unique on both sides; only one-to-one pairs are kept."""
 
     def keyed(df: pl.DataFrame) -> pl.DataFrame:
+        """`df` with Int64 counts and its PnL in whole cents, the columns of the match keys."""
         return df.with_columns(
             *(pl.col(c).cast(pl.Int64) for c in COUNTS),
             cents=(pl.col("pnl") * 100).round().cast(pl.Int64),

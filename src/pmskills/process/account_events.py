@@ -25,7 +25,7 @@ import duckdb
 import polars as pl
 
 from pmskills.config import PNL_SCALE
-from pmskills.paths import DataPaths
+from pmskills.paths import DataPaths, sql_path
 from pmskills.process.markets import market_tokens
 
 
@@ -46,15 +46,18 @@ def account_events_sql(files: list[Path]) -> str:
 
     The event id comes from `tokens`, not from the trade files, so a market table rebuilt after
     the trade table cannot leave the two out of step. The PnL is set to null explicitly for open
-    events, as `sum` skips the null payoffs of open markets. Rows are sorted by account and event.
+    events, as `sum` skips the null payoffs of open markets. A fill of no shares has no price and
+    adds 0 to the PnL. Rows are sorted by account and event.
     """
-    paths = ", ".join(f"'{f.as_posix()}'" for f in files)
+    paths = ", ".join(sql_path(f) for f in files)
     return f"""
         with ae as (
             select
                 account,
                 event_id,
-                sum(round(direction * shares * (payoff - price) * {PNL_SCALE})::bigint) as pnl_nano,
+                sum(
+                    if(shares = 0, 0, round(direction * shares * (payoff - price) * {PNL_SCALE})::bigint)
+                ) as pnl_nano,
                 count(*) as n_trades,
                 count_if(is_taker)::bigint as n_taker,  -- HUGEINT, written to parquet as DOUBLE
                 sum(round(usdc * 1e6)::bigint)::double / 1e6 as volume  -- exact: USDC has 6 decimals
@@ -75,6 +78,21 @@ def account_events_sql(files: list[Path]) -> str:
         from ae left join events using (event_id)
         order by account, event_id
     """
+
+
+def lookup_tables(markets: pl.LazyFrame) -> tuple[pl.DataFrame, pl.DataFrame]:
+    """The `tokens` (token, market and event id, payoff) and `events` (`event_resolution`) tables
+    of `account_events_sql`, from the market table `markets`."""
+    tokens, events = pl.collect_all(
+        [
+            market_tokens(markets)
+            .filter(pl.col("event_id").is_not_null())
+            .select("token_id", "market_id", "event_id", "payoff"),
+            event_resolution(markets),
+        ]
+    )
+    assert tokens["token_id"].is_unique().all(), "a token id maps to several markets"
+    return tokens, events
 
 
 def sample(markets: pl.LazyFrame, files: list[Path], last: date) -> tuple[pl.LazyFrame, list[Path]]:
@@ -99,19 +117,14 @@ def process_account_events(paths: DataPaths, last: date | None = None) -> Path:
     if last is not None:
         markets, files = sample(markets, files, last)
         out = paths.account_events_file(last)
-    tokens, events = pl.collect_all(
-        [
-            market_tokens(markets)
-            .filter(pl.col("event_id").is_not_null())
-            .select("token_id", "event_id", "payoff"),
-            event_resolution(markets),
-        ]
-    )
-    assert tokens["token_id"].is_unique().all(), "a token id maps to several markets"
+    if not files:
+        up_to = f" up to {last}" if last is not None else ""
+        raise FileNotFoundError(f"no trade table files{up_to} in {paths.interim_trades_dir}")
+    tokens, events = lookup_tables(markets)
     tmp = out.with_suffix(".tmp")
     with duckdb.connect() as con:
         con.register("tokens", tokens)
         con.register("events", events)
-        con.execute(f"copy ({account_events_sql(files)}) to '{tmp.as_posix()}' (format parquet)")
+        con.execute(f"copy ({account_events_sql(files)}) to {sql_path(tmp)} (format parquet)")
     tmp.rename(out)
     return out

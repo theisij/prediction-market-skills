@@ -37,6 +37,7 @@ def test_download_markets_uses_data_dir_and_window(
     seen: dict[str, Any] = {}
 
     def fake(paths: Any, session: Any, now: Any, **window: Any) -> dict[str, Path]:
+        """Record the paths and the window; write nothing."""
         seen.update(paths=paths, **window)
         return {}
 
@@ -59,6 +60,7 @@ def test_download_trades_reads_key_connections_and_days(
     monkeypatch.setenv("GRAPH_API_KEY", "k" * 32)
 
     def fake(p: Any, s: Any, first: date, last: date, connections: int) -> list[date]:
+        """Record the arguments; download nothing."""
         seen.update(paths=p, session=s, first=first, last=last, connections=connections)
         return [last]
 
@@ -98,6 +100,7 @@ def fake_stages(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> list[str]:
     out = tmp_path / "out.parquet"
 
     def stage(name: str, result: Any) -> Any:
+        """A stage that records `name` and returns `result`."""
         return lambda *a, **k: calls.append(name) or result
 
     monkeypatch.setattr(cli, "download_markets", stage("download markets", {}))
@@ -123,19 +126,33 @@ def test_process_runs_all_steps_in_order_or_one(
 
 
 @pytest.mark.unit
-def test_account_events_last_must_be_a_month_end(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """`process account-events --last` passes a month-end on and refuses any other day."""
+def test_account_events_passes_last(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """`process account-events --last` passes the month-end on."""
     seen: list[Any] = []
     monkeypatch.setattr(
         cli, "process_account_events", lambda p, last: seen.append(last) or tmp_path / "out"
     )
-    args = ("--data-dir", str(tmp_path), "process", "account-events", "--last")
+    args = ("--data-dir", str(tmp_path), "process", "account-events", "--last", "2025-12-31")
+    assert invoke(*args).exit_code == 0
+    assert seen == [date(2025, 12, 31)]
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("command", [("process", "account-events"), ("classify",), ("run",)])
+def test_last_must_be_a_month_end(
+    command: tuple[str, ...], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Every command with `--last` takes a month-end and refuses any other day before a stage
+    runs."""
+    monkeypatch.setenv("GRAPH_API_KEY", "k" * 32)
+    calls = fake_stages(monkeypatch, tmp_path)
+    args = ("--data-dir", str(tmp_path), *command, "--last")
+    result = invoke(*args, "2025-12-30")
+    assert result.exit_code == 2
+    assert "not a month-end" in result.output
+    assert calls == []
     assert invoke(*args, "2025-12-31").exit_code == 0
-    assert seen == [date(2025, 12, 31)]
-    assert invoke(*args, "2025-12-30").exit_code != 0
-    assert seen == [date(2025, 12, 31)]
+    assert calls
 
 
 @pytest.mark.unit
@@ -249,6 +266,7 @@ def test_refused_key_stops_with_one_line(tmp_path: Path, monkeypatch: pytest.Mon
     monkeypatch.setenv("GRAPH_API_KEY", "k" * 32)
 
     def refuse(*a: Any, **k: Any) -> None:
+        """Fail as the gateway does on a refused key."""
         raise cli.trades.FatalError("the gateway refused the key: HTTP 401: invalid api key")
 
     monkeypatch.setattr(cli.trades, "download_trades", refuse)
@@ -293,6 +311,7 @@ def test_connect_refuses_a_bad_key(no_env_file: Path, monkeypatch: pytest.Monkey
     monkeypatch.setattr(cli, "interactive", lambda: True)
 
     def refuse(s: Any, url: str) -> None:
+        """Fail as the gateway does on a refused key."""
         raise cli.trades.FatalError("the gateway refused the key: HTTP 401")
 
     monkeypatch.setattr(cli.trades, "check_key", refuse)
