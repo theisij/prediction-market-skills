@@ -15,7 +15,7 @@ import duckdb
 import polars as pl
 
 from pmskills.config import SAMPLE_START, TAGS_MAIN
-from pmskills.paths import DataPaths
+from pmskills.paths import DataPaths, sql_path
 
 # The fields read from the raw files; the rest of each record is skipped by the parser.
 MARKET_SCHEMA: dict[str, pl.DataType] = {
@@ -196,13 +196,13 @@ def token_coverage(markets: pl.LazyFrame, trades_dir: Path) -> dict[str, float]:
     USDC (asset id "0"); the token is the other asset.
     """
     tokens = market_tokens(markets).select("token_id").collect()  # noqa: F841 (read by DuckDB)
-    files = (trades_dir / "**" / "trades_*.jsonl.gz").as_posix()
+    files = sql_path(trades_dir / "**" / "trades_*.jsonl.gz")
     shares = duckdb.sql(f"""
         with fills as (
             select
                 if(makerAssetId = '0', takerAssetId, makerAssetId) as token,
                 if(makerAssetId = '0', makerAmountFilled, takerAmountFilled)::double as usdc
-            from read_ndjson('{files}', columns = {{
+            from read_ndjson({files}, columns = {{
                 makerAssetId: 'VARCHAR', takerAssetId: 'VARCHAR',
                 makerAmountFilled: 'VARCHAR', takerAmountFilled: 'VARCHAR'}})
         )

@@ -51,8 +51,9 @@ def write(path: Path, records: list[dict[str, Any]], gz: bool = True) -> None:
 @pytest.fixture
 def table(tmp_path: Path) -> pl.DataFrame:
     """The trade table of two months of fills in tokens 11 and 12 of market 1 (event 10) and in
-    an unknown token 99; a `.part` day is still downloading."""
-    paths = DataPaths(tmp_path)
+    an unknown token 99, one of them of no shares; a `.part` day is still downloading. The data
+    folder's name has a quote, which must not break the SQL."""
+    paths = DataPaths(tmp_path / "it's data")
     paths.interim_dir.mkdir(parents=True)
     pl.DataFrame(
         {
@@ -78,10 +79,12 @@ def table(tmp_path: Path) -> pl.DataFrame:
     write(jan / "trades_2024-01-30.jsonl.part", [fill(1, ALICE, BOB, "0", "11", 1, 1)], gz=False)
     write(
         paths.raw_trades_dir / "2024-02" / "trades_2024-02-01.jsonl.gz",
-        # Bob sells 5 shares of token 12 at 0.25 with a NegRisk taker order; a fill in token 99.
+        # Bob sells 5 shares of token 12 at 0.25 with a NegRisk taker order; a fill in token 99;
+        # Alice pays 1 USDC for no shares of token 11.
         [
             fill(1706745600, BOB, NEGRISK_EXCHANGE, "12", "0", 5_000_000, 1_250_000),
             fill(1706745601, ALICE, BOB, "0", "99", 1_000_000, 2_000_000),
+            fill(1706745602, ALICE, BOB, "0", "11", 1_000_000, 0),
         ],
     )
     files = process_trades(paths)
@@ -93,18 +96,20 @@ def table(tmp_path: Path) -> pl.DataFrame:
 @pytest.mark.unit
 def test_one_row_per_finished_fill(table: pl.DataFrame) -> None:
     """Every fill of a finished day is a row, unknown tokens included; `.part` days are not."""
-    assert table.height == 4
+    assert table.height == 5
 
 
 @pytest.mark.unit
 def test_direction_amounts_and_price(table: pl.DataFrame) -> None:
-    """Direction, shares, USDC and price come from which asset is USDC, in whole units."""
+    """Direction, shares, USDC and price come from which asset is USDC, in whole units; a fill of
+    no shares has no price."""
     cols = ["account", "counterparty", "token_id", "direction", "shares", "usdc", "price"]
     assert table.select(cols).rows() == [
         (ALICE, CTF_EXCHANGE, "11", 1, 10.0, 4.0, 0.4),
         (BOB, ALICE, "11", -1, 10.0, 4.0, 0.4),
         (BOB, NEGRISK_EXCHANGE, "12", -1, 5.0, 1.25, 0.25),
         (ALICE, BOB, "99", 1, 2.0, 1.0, 0.5),
+        (ALICE, BOB, "11", 1, 0.0, 1.0, None),
     ]
     assert table["timestamp"][0] == datetime(2024, 1, 31, tzinfo=UTC)
 
@@ -112,11 +117,11 @@ def test_direction_amounts_and_price(table: pl.DataFrame) -> None:
 @pytest.mark.unit
 def test_taker_flag(table: pl.DataFrame) -> None:
     """A fill is a taker order when its taker is either exchange contract."""
-    assert table["is_taker"].to_list() == [True, False, True, False]
+    assert table["is_taker"].to_list() == [True, False, True, False, False]
 
 
 @pytest.mark.unit
 def test_market_and_event_ids(table: pl.DataFrame) -> None:
     """Both tokens of a market get its ids; a token in no market gets nulls."""
-    assert table["market_id"].to_list() == [1, 1, 1, None]
-    assert table["event_id"].to_list() == [10, 10, 10, None]
+    assert table["market_id"].to_list() == [1, 1, 1, None, 1]
+    assert table["event_id"].to_list() == [10, 10, 10, None, 10]

@@ -198,7 +198,8 @@ The file has one row per account and event:
 ### `classify`
 
 Runs the skill test and writes one file per month-end, from 2023-01-31 to `--last` (default: the
-last complete month of trades). Each file has one row per account with an event resolved by that
+last complete month of trades). `--last` must be a month-end, here, in `run` and in
+`process account-events`; any other day is refused. Each file has one row per account with an event resolved by that
 date:
 
 | Column | Definition |

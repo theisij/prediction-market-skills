@@ -11,6 +11,11 @@ DEFAULT_DATA_DIR: Path = Path(__file__).resolve().parents[2] / "data"
 ENV_FILE: Path = DEFAULT_DATA_DIR.parent / ".env"
 
 
+def sql_path(path: Path) -> str:
+    """`path` as a DuckDB string literal, its quotes doubled so any folder name is safe in SQL."""
+    return "'" + path.as_posix().replace("'", "''") + "'"
+
+
 @dataclass(frozen=True)
 class DataPaths:
     """The data folders, all under one base directory.

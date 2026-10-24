@@ -51,6 +51,7 @@ def gamma(db: dict[str, list[dict[str, Any]]]) -> Callable[[str, dict[str, Any]]
     closed sorted newest first by `order` (update time or id)."""
 
     def route(url: str, params: dict[str, Any]) -> Any:
+        """The body the live API would send for `url` and `params`."""
         limit = int(params["limit"])
         if url.endswith("/tags"):
             return db["tags"][params["offset"] : params["offset"] + limit]
@@ -205,6 +206,7 @@ def test_rate_limiter_caps_rate_across_threads(monkeypatch: pytest.MonkeyPatch) 
     stamps: list[float] = []
 
     def worker() -> None:
+        """Wait for the limiter ten times, recording each time it lets the call through."""
         for _ in range(10):
             limiter.wait()
             stamps.append(time.monotonic())

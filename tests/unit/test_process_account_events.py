@@ -7,7 +7,12 @@ import polars as pl
 import pytest
 
 from pmskills.paths import DataPaths
-from pmskills.process.account_events import event_resolution, process_account_events, sample
+from pmskills.process.account_events import (
+    event_resolution,
+    lookup_tables,
+    process_account_events,
+    sample,
+)
 
 ALICE, BOB = "0xa11ce", "0xb0b"
 UTC_US = pl.Datetime("us", "UTC")
@@ -65,8 +70,9 @@ def inputs(tmp_path: Path) -> DataPaths:
     Event 10 (market 1) resolved; event 20 has a resolved market 2 and an open market 3; event 30
     has two resolved markets, 4 and 5. Token 99 is in no market. Two event ids in the trade files
     are stale, as if the market table had been rebuilt since: a null for token 41 and 99 for 99.
+    The data folder's name has a quote, which must not break the SQL.
     """
-    paths = DataPaths(tmp_path)
+    paths = DataPaths(tmp_path / "it's data")
     paths.interim_trades_dir.mkdir(parents=True)
     markets(
         [
@@ -164,6 +170,24 @@ def test_sample_ending_at_a_month_end(inputs: DataPaths) -> None:
 
 
 @pytest.mark.unit
+def test_fill_of_no_shares_adds_zero(inputs: DataPaths) -> None:
+    """A fill of no shares has no price and adds 0 to its resolved event's PnL, not a null."""
+    trades([(BOB, "11", 1, 0.0, 0.5, False, 10)]).with_columns(
+        price=pl.lit(None, pl.Float64)
+    ).write_parquet(inputs.interim_trades_dir / "2024-03.parquet")
+    table = pl.read_parquet(process_account_events(inputs))
+    bob = table.filter(account=BOB, event_id=10)
+    assert bob.select("pnl_nano", "n_trades").rows() == [(0, 1)]
+
+
+@pytest.mark.unit
+def test_sample_without_trade_files_is_an_error(inputs: DataPaths) -> None:
+    """A sample ending before the first month of fills stops with a clear error."""
+    with pytest.raises(FileNotFoundError, match="no trade table files up to 2023-12-31"):
+        process_account_events(inputs, date(2023, 12, 31))
+
+
+@pytest.mark.unit
 def test_sample_keeps_the_trade_files_up_to_its_month() -> None:
     """Only the monthly trade files up to the month of `last` enter the sample."""
     files = [Path(f"{m}.parquet") for m in ("2025-11", "2025-12", "2026-01")]
@@ -185,3 +209,20 @@ def test_event_resolution() -> None:
     )
     out = event_resolution(m.lazy()).collect().sort("event_id")
     assert out.rows() == [(10, day(1, 9)), (20, None), (30, None)]
+
+
+@pytest.mark.unit
+def test_lookup_tables() -> None:
+    """One row per token of a market in an event, with its payoff, and one per event; a token id
+    in two markets is an error."""
+    m = markets([(1, 10, day(1, 5), 1.0), (2, 20, None, None)])
+    tokens, events = lookup_tables(m.lazy())
+    assert tokens.sort("token_id").rows() == [
+        ("11", 1, 10, 1.0),
+        ("12", 1, 10, 0.0),
+        ("21", 2, 20, None),
+        ("22", 2, 20, None),
+    ]
+    assert events.sort("event_id").rows() == [(10, day(1, 5)), (20, None)]
+    with pytest.raises(AssertionError, match="several markets"):
+        lookup_tables(pl.concat([m, m.head(1).with_columns(market_id=pl.lit(3, pl.Int64))]).lazy())

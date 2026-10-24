@@ -216,6 +216,7 @@ def progress(total: int | None, description: str) -> Iterator[Advance]:
             task = bars.add_task(description, total=total, info="")
 
             def advance_bar(n: int = 1, info: str = "") -> None:
+                """Move the bar `n` items on and show `info` after the count."""
                 bars.update(task, advance=n, info=f"· {info}" if info else "")
 
             try:
@@ -230,6 +231,7 @@ def progress(total: int | None, description: str) -> Iterator[Advance]:
     step = max(1, (total or 0) // 100)
 
     def line() -> None:
+        """Log the count, `info` and the elapsed and remaining time."""
         elapsed = time.monotonic() - t0
         text = f"{description}: {done}"
         text += f"/{total} ({100 * done / total:.0f}%)" if total else ""
@@ -240,6 +242,8 @@ def progress(total: int | None, description: str) -> Iterator[Advance]:
         log.info(text)
 
     def advance_log(n: int = 1, info: str = "") -> None:
+        """Count `n` more items and log a line when a percent of `total`, or LOG_EVERY seconds
+        without one, has passed."""
         nonlocal done, last_info, last_log
         with lock:
             before, done, last_info = done, done + n, info or last_info

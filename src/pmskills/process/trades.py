@@ -18,7 +18,7 @@ import polars as pl
 
 from pmskills import ui
 from pmskills.config import CTF_EXCHANGE, NEGRISK_EXCHANGE
-from pmskills.paths import DataPaths
+from pmskills.paths import DataPaths, sql_path
 from pmskills.process.markets import market_tokens
 
 log = logging.getLogger(__name__)
@@ -38,10 +38,11 @@ RAW_COLUMNS = {
 def fills_sql(files: list[Path]) -> str:
     """DuckDB query of the trade table columns of `files`, joined to a `tokens` table in scope.
 
-    Amounts are cast to DOUBLE before dividing, so later sums keep full precision. Rows are in
-    time order, which makes the file 8% smaller (measured on Yale).
+    Amounts are cast to DOUBLE before dividing, so later sums keep full precision. A fill of no
+    shares has no price (null). Rows are in time order, which makes the file 8% smaller (measured
+    on Yale).
     """
-    paths = ", ".join(f"'{f.as_posix()}'" for f in files)
+    paths = ", ".join(sql_path(f) for f in files)
     columns = ", ".join(f"{k}: '{v}'" for k, v in RAW_COLUMNS.items())
     return f"""
         with raw as (
@@ -56,7 +57,7 @@ def fills_sql(files: list[Path]) -> str:
                 if(buy, 1, -1)::tinyint as direction,
                 if(buy, takerAmountFilled, makerAmountFilled)::double / 1e6 as shares,
                 if(buy, makerAmountFilled, takerAmountFilled)::double / 1e6 as usdc,
-                usdc / shares as price,
+                usdc / nullif(shares, 0) as price,
                 taker.id in ('{CTF_EXCHANGE}', '{NEGRISK_EXCHANGE}') as is_taker
             from raw
         )
@@ -82,9 +83,7 @@ def build_month(files: list[Path], tokens: pl.DataFrame, out: Path) -> int:
         assert threads is not None
         con.execute(f"set threads = {min(threads[0], len(files))}")
         con.register("tokens", tokens)
-        n = con.execute(
-            f"copy ({fills_sql(files)}) to '{tmp.as_posix()}' (format parquet)"
-        ).fetchone()
+        n = con.execute(f"copy ({fills_sql(files)}) to {sql_path(tmp)} (format parquet)").fetchone()
     tmp.rename(out)
     assert n is not None
     return n[0]

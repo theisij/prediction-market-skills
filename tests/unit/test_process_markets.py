@@ -175,7 +175,7 @@ def test_token_coverage(table: pl.DataFrame, tmp_path: Path) -> None:
             "takerAmountFilled": str(taker_amt),
         }
 
-    trades = tmp_path / "trades"
+    trades = tmp_path / "it's data" / "trades"  # a quote in the path must not break the SQL
     write(trades / "2024-01" / "trades_2024-01-02.jsonl.gz", [fill("0", "11", 30, 60)])
     write(trades / "2024-01" / "trades_2024-01-03.jsonl.gz", [fill("22", "0", 50, 10)])
     write(trades / "2024-02" / "trades_2024-02-01.jsonl.gz", [fill("99", "0", 10, 10)])

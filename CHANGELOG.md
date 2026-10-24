@@ -13,6 +13,13 @@ and each release is tagged `vX.Y.Z`.
 - `pmskills process account-events --last YYYY-MM-DD`: the account-event table of the sample ending at a
   month-end, in its own file; `--last 2025-12-31` gives the paper's sample (#30).
 
+### Fixed
+- A fill of no shares no longer stops `process account-events`: its price is null and its PnL 0.
+- `process account-events --last` before the first month of fills stops with a clear error.
+- `classify --last` and `run --last` refuse a day that is not a month-end, as `process account-events --last`
+  does, instead of quietly stopping at the month-end before it.
+- A data folder with a quote in its name no longer breaks the DuckDB queries of `process`.
+
 ## [0.1.0]
 ### Added
 - `pmskills download markets`: markets and events from the Gamma API, refreshed by last update time (#2).

@@ -70,6 +70,19 @@ def day_option(help: str, *names: str) -> typer.models.OptionInfo:
     return typer.Option(*names, help=help, parser=parse_day, metavar="YYYY-MM-DD")
 
 
+def parse_month_end(value: str | date) -> date:
+    """A YYYY-MM-DD date that is the last day of its month; any other day is a usage error."""
+    day = parse_day(value)
+    if month_end(day) != day:
+        raise typer.BadParameter(f"{day} is not a month-end", param_hint="--last")
+    return day
+
+
+def month_end_option(help: str) -> typer.models.OptionInfo:
+    """The `--last` option, holding a month-end."""
+    return typer.Option("--last", help=help, parser=parse_month_end, metavar="YYYY-MM-DD")
+
+
 WINDOW_HELP = (
     "Only events and markets ending after 00:00 UTC of this date (development; use a separate "
     "--data-dir, as the next run's cutoff does not know about the window)."
@@ -90,15 +103,14 @@ FirstDay = Annotated[date, day_option("First day of fills.")]
 LastDay = Annotated[date, day_option("Last day of fills.")]
 LastMonth = Annotated[
     date | None,
-    day_option("Last month-end to write. Default: the last complete month of trades.", "--last"),
+    month_end_option("Last month-end to write. Default: the last complete month of trades."),
 ]
 SampleLast = Annotated[
     date | None,
-    day_option(
+    month_end_option(
         "Last month-end of a sample: markets closed and fills by then, written to "
         "interim/account_events_YYYY-MM-DD.parquet (2025-12-31 gives the paper's sample). "
-        "Default: the full table.",
-        "--last",
+        "Default: the full table."
     ),
 ]
 
@@ -386,8 +398,6 @@ def process_trades_command(ctx: typer.Context) -> None:
 def process_account_events_command(ctx: typer.Context, last: SampleLast = None) -> None:
     """The account-event table, **interim/account_events.parquet**, from the trade and market
     tables. With `--last`, that of the sample ending at that month-end instead."""
-    if last is not None and month_end(last) != last:
-        raise typer.BadParameter(f"{last} is not a month-end", param_hint="--last")
     run_process_account_events(ctx.obj, last)
 
 
