@@ -1,13 +1,13 @@
 """Tests for pmskills.process.account_events, on hand-written market and trade tables."""
 
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from pathlib import Path
 
 import polars as pl
 import pytest
 
 from pmskills.paths import DataPaths
-from pmskills.process.account_events import event_resolution, process_account_events
+from pmskills.process.account_events import event_resolution, process_account_events, sample
 
 ALICE, BOB = "0xa11ce", "0xb0b"
 UTC_US = pl.Datetime("us", "UTC")
@@ -59,8 +59,8 @@ def trades(rows: list[tuple[str, str, int, float, float, bool, int | None]]) -> 
 
 
 @pytest.fixture
-def table(tmp_path: Path) -> pl.DataFrame:
-    """The account-event table of two months of fills.
+def inputs(tmp_path: Path) -> DataPaths:
+    """A market table and two months of fills.
 
     Event 10 (market 1) resolved; event 20 has a resolved market 2 and an open market 3; event 30
     has two resolved markets, 4 and 5. Token 99 is in no market. Two event ids in the trade files
@@ -92,7 +92,13 @@ def table(tmp_path: Path) -> pl.DataFrame:
             (ALICE, "41", -1, 2.0, 0.15, False, None),
         ]
     ).write_parquet(paths.interim_trades_dir / "2024-02.parquet")
-    return pl.read_parquet(process_account_events(paths))
+    return paths
+
+
+@pytest.fixture
+def table(inputs: DataPaths) -> pl.DataFrame:
+    """The account-event table of the fixture's inputs."""
+    return pl.read_parquet(process_account_events(inputs))
 
 
 @pytest.mark.unit
@@ -140,6 +146,29 @@ def test_activity_columns(table: pl.DataFrame) -> None:
 def test_resolved_at_is_last_market_closing(table: pl.DataFrame) -> None:
     """An event resolves when its last market closes, traded by the account or not."""
     assert table["resolved_at"].to_list() == [day(2, 10), day(3, 15), None]
+
+
+@pytest.mark.unit
+def test_sample_ending_at_a_month_end(inputs: DataPaths) -> None:
+    """Up to 2024-02-29, event 20 resolves on market 2 alone, as its open market 3 is out of the
+    sample: Bob's PnL is 2 × (0 − 0.50) = −1. Event 30 closes in March and is left out. The cut
+    goes to its own file; the full table is not written."""
+    out = process_account_events(inputs, date(2024, 2, 29))
+    assert out == inputs.account_events_file(date(2024, 2, 29))
+    assert not inputs.interim_account_events_file.exists()
+    cut = pl.read_parquet(out)
+    assert cut.select("account", "event_id", "pnl_nano", "resolved_at").rows() == [
+        (ALICE, 10, 4_800_000_000, day(2, 10)),
+        (BOB, 20, -1_000_000_000, day(2, 5)),
+    ]
+
+
+@pytest.mark.unit
+def test_sample_keeps_the_trade_files_up_to_its_month() -> None:
+    """Only the monthly trade files up to the month of `last` enter the sample."""
+    files = [Path(f"{m}.parquet") for m in ("2025-11", "2025-12", "2026-01")]
+    _, kept = sample(pl.LazyFrame(), files, date(2025, 12, 31))
+    assert kept == files[:2]
 
 
 @pytest.mark.unit

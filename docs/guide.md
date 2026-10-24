@@ -122,6 +122,7 @@ set. `-h` on any command shows its options.
 | `pmskills process markets` | `raw/markets/` | `interim/markets.parquet` |
 | `pmskills process trades` | `raw/trades/`, market table | `interim/trades/YYYY-MM.parquet` |
 | `pmskills process account-events` | trade and market tables | `interim/account_events.parquet` |
+| `pmskills process account-events --last YYYY-MM-DD` | trade and market tables | `interim/account_events_YYYY-MM-DD.parquet` |
 | `pmskills process` | | the three above, in order |
 | `pmskills classify` | `interim/account_events.parquet` | `processed/classification_YYYY-MM-DD.parquet` |
 | `pmskills run` | | every stage above, then a summary |
@@ -170,6 +171,29 @@ step rewrites its output from scratch; `process markets`, `process trades` and
 ```bash
 uv run pmskills process markets && uv run pmskills process account-events
 ```
+
+`process account-events --last YYYY-MM-DD` builds the account-event table of a sample ending at a
+month-end and writes it to its own file, leaving the full table as it is. `--last 2025-12-31` gives
+the paper's sample:
+
+```bash
+uv run pmskills process account-events --last 2025-12-31   # → interim/account_events_2025-12-31.parquet
+```
+
+The sample is defined as in the paper: markets closed by that date, fills up to it, and the events
+of those markets only. An event's markets that close later are left out, so the event resolves on
+the rest. The classification file of the same date instead leaves an event out until all its
+markets have resolved, so the two differ for events whose markets close on both sides of the date.
+The file has one row per account and event:
+
+| Column | Definition |
+|---|---|
+| `account` | the account's proxy wallet address |
+| `event_id` | the Gamma event id |
+| `pnl_nano` | profit and loss on the event, in units of 1e-9 dollars (divide by 1e9 for dollars) |
+| `n_trades`, `n_taker` | number of fills, and of fills that are taker orders |
+| `volume` | USDC traded |
+| `resolved_at` | when the event's last market in the sample closed |
 
 ### `classify`
 
