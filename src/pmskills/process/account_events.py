@@ -77,9 +77,7 @@ def account_events_sql(files: list[Path]) -> str:
     """
 
 
-def sample(
-    markets: pl.LazyFrame, files: list[Path], last: date
-) -> tuple[pl.LazyFrame, list[Path]]:
+def sample(markets: pl.LazyFrame, files: list[Path], last: date) -> tuple[pl.LazyFrame, list[Path]]:
     """The markets closed by the end of month-end `last` and the monthly trade files up to it."""
     end = datetime.combine(last + timedelta(days=1), time(), tzinfo=UTC)
     return (
