@@ -7,6 +7,7 @@ Int64 after checking that the high bits are zero (6-decimal amounts need ~40 bit
 fails loudly instead of truncating. tokenId uses the full 256 bits and is stored as a decimal string.
 """
 
+import glob
 import json
 import sys
 import time
@@ -16,6 +17,9 @@ import polars as pl
 
 from pmskills.exchange_v2.contracts import DATA_WORDS, EXCHANGES, ORDER_FILLED
 
+# Raw files decoded at once. A month of raw columns does not fit in 240 GB, not even with the
+# streaming engine (191M logs in May 2026, measured on Yale); 100 units hold ~14M logs.
+BATCH_FILES = 100
 INT_WORDS = ["side", "maker_amount_filled", "taker_amount_filled", "fee"]
 
 
@@ -68,10 +72,14 @@ def decode(raw: pl.LazyFrame) -> pl.LazyFrame:
 def decode_dir(raw_dir: str, columns: Sequence[str] = ()) -> pl.DataFrame:
     """Decode RAW/*.parquet into the final table, sorted by (block_number, log_index). `columns`,
     which must include those two, limits the table to them and token_id."""
-    rows = decode(pl.scan_parquet(f"{raw_dir}/*.parquet"))
-    if columns:
-        rows = rows.select(*columns, "token_id_hex", "_overflow")
-    df = rows.collect(engine="streaming")  # raw columns in batches: a month's would not fit
+    files = sorted(glob.glob(f"{raw_dir}/*.parquet"))
+    parts = []
+    for i in range(0, len(files), BATCH_FILES):
+        rows = decode(pl.scan_parquet(files[i : i + BATCH_FILES]))
+        if columns:
+            rows = rows.select(*columns, "token_id_hex", "_overflow")
+        parts.append(rows.collect())
+    df = pl.concat(parts)
     if df["_overflow"].any():
         raise ValueError(f"{df['_overflow'].sum()} logs have amounts beyond Int64")
     # tokenId: 256-bit, few distinct values, so convert the uniques in Python

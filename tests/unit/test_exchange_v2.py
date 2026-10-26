@@ -6,7 +6,7 @@ from datetime import UTC, date, datetime
 import polars as pl
 import pytest
 
-from pmskills.exchange_v2 import fetch
+from pmskills.exchange_v2 import decode, fetch
 from pmskills.exchange_v2.contracts import ORDER_FILLED
 from pmskills.exchange_v2.decode import decode_dir
 from pmskills.exchange_v2.fetch import (
@@ -64,6 +64,20 @@ def test_decode_fields(tmp_path):
         3,
     )
     assert (row["builder"], row["metadata"]) == ("0x" + "cc" * 32, "0x" + "dd" * 32)
+
+
+@pytest.mark.unit
+def test_decode_in_batches_keeps_every_row_in_order(tmp_path, monkeypatch):
+    """Files decoded in several batches give the rows of all files, sorted by block and log."""
+    monkeypatch.setattr(decode, "BATCH_FILES", 1)
+    logs = [
+        raw_log() | {"blockNumber": hex(b), "logIndex": hex(i)} for b, i in [(9, 0), (5, 2), (5, 1)]
+    ]
+    for k, lg in enumerate(logs):
+        pl.DataFrame([lg], schema=RAW_SCHEMA).write_parquet(tmp_path / unit_name(k, k))
+    df = decode_dir(str(tmp_path), ["block_number", "log_index", "maker"])
+    assert df.columns == ["block_number", "log_index", "maker", "token_id"]
+    assert df.select("block_number", "log_index").rows() == [(5, 1), (5, 2), (9, 0)]
 
 
 @pytest.mark.unit
