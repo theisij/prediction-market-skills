@@ -88,7 +88,7 @@ def main() -> None:
     only_ours = ours.join(ref, on=key, how="anti")
     only_ref = ref.join(ours, on=key, how="anti")
     both = ours.join(ref, on=key, how="inner", suffix="_ref")
-    mismatch = {f: int((both[f] != both[f"{f}_ref"]).sum()) for f in FIELDS}
+    mismatch = {f: int(both[f].ne_missing(both[f"{f}_ref"]).sum()) for f in FIELDS}  # null != value
     out = {
         "rows_ours": ours.height,
         "rows_wzsg": ref.height,
