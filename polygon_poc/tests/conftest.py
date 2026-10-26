@@ -12,12 +12,11 @@ from types import ModuleType
 
 POC = os.path.join(os.path.dirname(__file__), "..")
 FIXTURES = os.path.join(os.path.dirname(__file__), "fixtures")
-for d in ["collector", "validation"]:
-    sys.path.insert(0, os.path.join(POC, d))
+sys.path.insert(0, os.path.join(POC, "validation"))
 
 
 def load_node_fetch() -> ModuleType:
-    """node/fetch.py under another name: collector/fetch.py owns the name `fetch`."""
+    """node/fetch.py, imported by path: node/ is not on sys.path."""
     spec = importlib.util.spec_from_file_location(
         "node_fetch", os.path.join(POC, "node", "fetch.py")
     )

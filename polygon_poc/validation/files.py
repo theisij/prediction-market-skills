@@ -20,15 +20,13 @@ import argparse
 import json
 import os
 import random
-import sys
 
 import polars as pl
 from eth_abi import decode as abi_decode
 
-sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "collector"))
-from contracts import EXCHANGES, ORDER_FILLED  # noqa: E402
-from decode import decode_dir  # noqa: E402
-from fetch import sha256  # noqa: E402
+from pmskills.exchange_v2.contracts import EXCHANGES, ORDER_FILLED
+from pmskills.exchange_v2.decode import decode_dir
+from pmskills.exchange_v2.fetch import sha256
 
 KEY = ["transaction_hash", "log_index"]
 SCHEMA = {

@@ -11,6 +11,7 @@ from pmskills.config import PNL_SCALE
 from pmskills.monthly import (
     account_months,
     classification,
+    last_complete_month,
     month_end,
     month_ends,
     write_classifications,
@@ -181,3 +182,13 @@ def test_write_classifications(tmp_path: Path) -> None:
     assert files == [paths.classification_file(JAN), paths.classification_file(FEB)]
     expected = file(account_events(ROWS), FEB)
     assert pl.read_parquet(files[1]).equals(expected)
+
+
+@pytest.mark.unit
+def test_last_complete_month(tmp_path: Path) -> None:
+    """The default last month-end is the one before the latest month of the trade table."""
+    paths = DataPaths(tmp_path)
+    paths.interim_trades_dir.mkdir(parents=True)
+    for month in ("2026-03", "2026-04", "2026-10"):
+        (paths.interim_trades_dir / f"{month}.parquet").touch()
+    assert last_complete_month(paths) == date(2026, 9, 30)

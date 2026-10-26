@@ -15,7 +15,7 @@ waitall() { for p in $(jobs -p); do wait "$p" || FAIL=1; done; }
 
 if [ "$FROM" -le 1 ]; then
   t "1 decode both extractions with the current code"
-  for x in A B; do $PY ../collector/decode.py "$WEEK/extract_$x/raw" "$WEEK/extract_$x/order_filled.parquet" || FAIL=1; done
+  for x in A B; do $PY -m pmskills.exchange_v2.decode "$WEEK/extract_$x/raw" "$WEEK/extract_$x/order_filled.parquet" || FAIL=1; done
 fi
 if [ "$FROM" -le 2 ]; then
   t "2 files A then files B (each ~100 GB peak), chain checks alongside"

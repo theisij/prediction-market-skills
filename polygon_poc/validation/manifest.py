@@ -16,16 +16,14 @@ import json
 import os
 import re
 import subprocess
-import sys
 import urllib.request
 from pathlib import Path
 
 from Crypto.Hash import keccak
-
-sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "collector"))
-from contracts import EXCHANGES, ORDER_FILLED, ORDER_FILLED_SIG  # noqa: E402
 from files import latest_records  # noqa: E402
-from rpc import RPC  # noqa: E402
+
+from pmskills.exchange_v2.contracts import EXCHANGES, ORDER_FILLED, ORDER_FILLED_SIG
+from pmskills.exchange_v2.rpc import RPC
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 SNAPSHOTS = {  # name -> Slurm job that streamed it into lz4 | tar
@@ -113,6 +111,9 @@ def main() -> None:
     node_log = sorted(glob.glob(os.path.join(JOB_LOGS, f"node_{a.node_job}.log")))[-1]
     topic0 = "0x" + keccak.new(digest_bits=256, data=ORDER_FILLED_SIG.encode()).hexdigest()
     code = sorted(glob.glob(os.path.join(HERE, "..", "*", "*.py")))
+    code += sorted(
+        glob.glob(os.path.join(HERE, "..", "..", "src", "pmskills", "exchange_v2", "*.py"))
+    )
     out = {
         "chain_id": int(rpc.call("eth_chainId", []), 16),
         "client_version": rpc.call("web3_clientVersion", []),

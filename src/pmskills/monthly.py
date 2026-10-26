@@ -20,7 +20,7 @@ import polars as pl
 
 from pmskills import ui
 from pmskills.classify import classify
-from pmskills.config import SAMPLE_START, TRADES_LAST_DAY
+from pmskills.config import SAMPLE_START
 from pmskills.paths import DataPaths
 from pmskills.skill import skill_test
 
@@ -84,14 +84,20 @@ def classification(months: pl.DataFrame, end: date) -> pl.DataFrame:
     return months.filter(latest).select(COLUMNS)
 
 
+def last_complete_month(paths: DataPaths) -> date:
+    """The month-end before the latest month of the trade table, whose fills may still be coming
+    in."""
+    latest = max(f.stem for f in paths.interim_trades_dir.glob("*.parquet"))
+    return date.fromisoformat(f"{latest}-01") - timedelta(days=1)
+
+
 def write_classifications(paths: DataPaths, last: date | None = None) -> list[Path]:
     """Write the classification file of every month-end from the sample start to `last` and return
-    their paths. `last` defaults to the last month of trades that is complete, the month before
-    TRADES_LAST_DAY's.
+    their paths. `last` defaults to `last_complete_month`.
 
     Each file is written next to its final path and renamed, so a killed run leaves no partial file.
     """
-    last = last or TRADES_LAST_DAY.replace(day=1) - timedelta(days=1)
+    last = last or last_complete_month(paths)
     months = account_months(pl.scan_parquet(paths.interim_account_events_file), last)
     log.info("%d account-months", months.height)
     paths.processed_dir.mkdir(parents=True, exist_ok=True)

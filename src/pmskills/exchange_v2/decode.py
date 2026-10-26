@@ -1,6 +1,6 @@
 """Decode raw OrderFilled logs (fetch.py output) into one typed Parquet table.
 
-    python decode.py RAW OUT.parquet
+    python -m pmskills.exchange_v2.decode RAW OUT.parquet
 
 Columns follow the exchange-V2 ABI (contracts.py). Amounts and fees are uint256 on chain; they are stored as
 Int64 after checking that the high bits are zero (6-decimal amounts need ~40 bits), so an overflow
@@ -10,9 +10,11 @@ fails loudly instead of truncating. tokenId uses the full 256 bits and is stored
 import json
 import sys
 import time
+from collections.abc import Sequence
 
 import polars as pl
-from contracts import DATA_WORDS, EXCHANGES, ORDER_FILLED
+
+from pmskills.exchange_v2.contracts import DATA_WORDS, EXCHANGES, ORDER_FILLED
 
 INT_WORDS = ["side", "maker_amount_filled", "taker_amount_filled", "fee"]
 
@@ -63,9 +65,13 @@ def decode(raw: pl.LazyFrame) -> pl.LazyFrame:
     )
 
 
-def decode_dir(raw_dir: str) -> pl.DataFrame:
-    """Decode RAW/*.parquet into the final table, sorted by (block_number, log_index)."""
-    df = decode(pl.scan_parquet(f"{raw_dir}/*.parquet")).collect()
+def decode_dir(raw_dir: str, columns: Sequence[str] = ()) -> pl.DataFrame:
+    """Decode RAW/*.parquet into the final table, sorted by (block_number, log_index). `columns`,
+    which must include those two, limits the table to them and token_id."""
+    rows = decode(pl.scan_parquet(f"{raw_dir}/*.parquet"))
+    if columns:
+        rows = rows.select(*columns, "token_id_hex", "_overflow")
+    df = rows.collect()
     if df["_overflow"].any():
         raise ValueError(f"{df['_overflow'].sum()} logs have amounts beyond Int64")
     # tokenId: 256-bit, few distinct values, so convert the uniques in Python

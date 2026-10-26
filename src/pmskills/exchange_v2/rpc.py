@@ -1,6 +1,7 @@
 """Minimal JSON-RPC client for the local Bor node."""
 
 import time
+from typing import Any
 
 import requests
 
@@ -21,7 +22,7 @@ class RPC:
         self.latencies: list[float] = []
         self.bytes_in = 0
 
-    def call(self, method: str, params: list) -> object:
+    def call(self, method: str, params: list) -> Any:
         """Call one method and return its result; raise RPCError on an error response."""
         t = time.perf_counter()
         r = self.session.post(
@@ -37,7 +38,7 @@ class RPC:
             raise RPCError(out["error"])
         return out["result"]
 
-    def batch(self, calls: list[tuple[str, list]]) -> list[object]:
+    def batch(self, calls: list[tuple[str, list]]) -> list[Any]:
         """Send several calls in one batch request; results in call order."""
         body = [
             {"jsonrpc": "2.0", "id": i, "method": m, "params": p} for i, (m, p) in enumerate(calls)

@@ -1,6 +1,6 @@
 """Fetch every exchange OrderFilled log in a block range from the node, stored as received.
 
-    python fetch.py --rpc http://127.0.0.1:8545 --start 95900000 --end 96200000 --out RAW --workers 8
+    python -m pmskills.exchange_v2.fetch --rpc http://127.0.0.1:8545 --start 95900000 --end 96200000 --out RAW --workers 8
 
 The range is cut into units of `--unit` blocks. Each unit is one file, RAW/{first}_{last}.parquet
 (written to a temp name, then renamed), so a file's presence is the checkpoint and a restart skips
@@ -8,7 +8,8 @@ finished units; files from another --start or --unit stop the run, so units neve
 The run also stops if the node lacks part of the range (past its head, or no receipts at --start).
 A unit's eth_getLogs call is split in half on any error until it succeeds, which
 adapts the batch size to dense blocks. Every JSON field is kept as the node returned it (hex
-strings); decode.py parses them.
+strings); decode.py parses them. `pmskills download trades-exchange-v2` runs `fetch_range` once per
+month folder (`month_range`).
 
 RAW/_manifest.jsonl gets one record per unit: block range, status, event count, eth_getLogs calls,
 extraction time, RPC endpoint, output path, output SHA-256 and timings. A unit whose calls keep
@@ -23,11 +24,14 @@ import json
 import os
 import sys
 import time
+from collections.abc import Callable
 from multiprocessing import Pool
+from pathlib import Path
 
 import polars as pl
-from contracts import EXCHANGES, ORDER_FILLED
-from rpc import RPC
+
+from pmskills.exchange_v2.contracts import EXCHANGES, ORDER_FILLED
+from pmskills.exchange_v2.rpc import RPC, block_ts, first_block_at
 
 RAW_SCHEMA = {
     "address": pl.String, "topics": pl.List(pl.String), "data": pl.String,
@@ -151,8 +155,106 @@ def off_grid(existing: set[str], grid: list[tuple[int, int]]) -> list[str]:
     return sorted(existing - {unit_name(a, b) for a, b in grid})
 
 
+def fetch_range(
+    url: str,
+    start: int,
+    end: int,
+    unit: int,
+    workers: int,
+    out: str,
+    on_unit: Callable[[dict], None] = lambda rec: None,
+) -> dict:
+    """Fetch every missing unit of [start, end] into `out` with a pool of `workers` processes and
+    return the run's summary; `on_unit` gets each unit's manifest record once it is written.
+
+    Raises ValueError, before fetching anything, if the node cannot serve the range or `out` holds
+    units of another grid.
+    """
+    if why := check_range(RPC(url), start, end):
+        raise ValueError(why)
+    os.makedirs(out, exist_ok=True)
+    done = {f for f in os.listdir(out) if f.endswith(".parquet")}
+    grid = units(start, end, unit)
+    if stray := off_grid(done, grid):
+        raise ValueError(
+            f"{len(stray)} files in {out} (e.g. {stray[0]}) are not on this run's grid: "
+            "rerun with the same start and unit, or use a new folder"
+        )
+    jobs = [(x, y, out) for x, y in grid if unit_name(x, y) not in done]
+    t0, n, failed = time.time(), 0, 0
+    with (
+        Pool(workers, init, (url,)) as pool,
+        open(os.path.join(out, "_manifest.jsonl"), "a") as st,
+    ):
+        for rec in pool.imap_unordered(fetch_unit, jobs):
+            rec.update(workers=workers, unit=unit)
+            st.write(json.dumps(rec) + "\n")
+            st.flush()
+            n += rec.get("logs", 0)
+            failed += rec["status"] != "ok"
+            on_unit(rec)
+    dt = time.time() - t0
+    return {
+        "workers": workers,
+        "units": len(jobs),
+        "logs": n,
+        "wall_s": dt,
+        "logs_per_s": n / max(dt, 1e-9),
+        "failed_units": failed,
+    }
+
+
+def epoch(day: datetime.date) -> int:
+    """Unix time of midnight UTC at the start of `day`."""
+    return int(datetime.datetime(day.year, day.month, day.day, tzinfo=datetime.UTC).timestamp())
+
+
+def next_month(month: datetime.date) -> datetime.date:
+    """The first day of the month after `month`'s."""
+    return (month.replace(day=28) + datetime.timedelta(days=4)).replace(day=1)
+
+
+def month_range(rpc: RPC, month: datetime.date, unit: int, lo: int = 0) -> tuple[int, int] | None:
+    """The blocks [first, last] of the month of `month` (UTC) that the node can serve on the unit
+    grid from the month's first block: the whole month once the node has its last block, else up
+    to the last whole unit below the node's head, so later runs only add units. None when no whole
+    unit is there yet. `lo` is a block at or before the month's first, to shorten the search."""
+    head = int(rpc.call("eth_blockNumber", []), 16)
+    start, end = epoch(month.replace(day=1)), epoch(next_month(month))
+    first = first_block_at(rpc, start, lo, head)
+    if block_ts(rpc, head) >= end:
+        return first, first_block_at(rpc, end, first, head) - 1
+    last = first + (head + 1 - first) // unit * unit - 1
+    return (first, last) if last >= first and block_ts(rpc, first) >= start else None
+
+
+def fetch_months(
+    url: str,
+    raw_dir: Path,
+    first_month: datetime.date,
+    unit: int,
+    workers: int,
+    on_unit: Callable[[dict], None] = lambda rec: None,
+) -> list[Path]:
+    """Fetch every month from `first_month` to the node's head into raw_dir/YYYY-MM/, one folder
+    per month as `fetch_range` writes it, and return the folders. Finished units are skipped.
+
+    Raises RuntimeError after a month with failed units; a rerun retries them.
+    """
+    rpc, lo, month, folders = RPC(url), 0, first_month, []
+    while rng := month_range(rpc, month, unit, lo):
+        out = raw_dir / f"{month:%Y-%m}"
+        summary = fetch_range(url, *rng, unit, workers, str(out), on_unit)
+        if summary["failed_units"]:
+            raise RuntimeError(f"{out}: {summary['failed_units']} units failed; rerun to retry")
+        folders.append(out)
+        lo, month = rng[1] + 1, next_month(month)
+    return folders
+
+
 def main() -> None:
-    """Fetch all missing units of the range with a pool of worker processes."""
+    """Fetch all missing units of the range given on the command line; print progress and the
+    run's summary."""
     p = argparse.ArgumentParser()
     p.add_argument("--rpc", default="http://127.0.0.1:8545")
     p.add_argument("--start", type=int, required=True)
@@ -162,49 +264,25 @@ def main() -> None:
     p.add_argument("--out", required=True)
     a = p.parse_args()
 
-    if why := check_range(RPC(a.rpc), a.start, a.end):
-        sys.exit(why)
-    os.makedirs(a.out, exist_ok=True)
-    done = {f for f in os.listdir(a.out) if f.endswith(".parquet")}
-    grid = units(a.start, a.end, a.unit)
-    if stray := off_grid(done, grid):
-        sys.exit(
-            f"{len(stray)} files in {a.out} (e.g. {stray[0]}) are not on this run's grid: "
-            "rerun with the same --start and --unit, or use a new --out"
-        )
-    jobs = [(x, y, a.out) for x, y in grid if unit_name(x, y) not in done]
-    t0, n, failed = time.time(), 0, 0
-    with (
-        Pool(a.workers, init, (a.rpc,)) as pool,
-        open(os.path.join(a.out, "_manifest.jsonl"), "a") as st,
-    ):
-        for i, rec in enumerate(pool.imap_unordered(fetch_unit, jobs), 1):
-            rec.update(workers=a.workers, unit=a.unit)
-            st.write(json.dumps(rec) + "\n")
-            st.flush()
-            n += rec.get("logs", 0)
-            failed += rec["status"] != "ok"
-            if i % 100 == 0 or i == len(jobs):
-                dt = time.time() - t0
-                print(
-                    f"{i}/{len(jobs)} units  {n:,} logs  {dt:.0f} s  {n / dt:,.0f} logs/s",
-                    flush=True,
-                )
-    dt = time.time() - t0
-    print(
-        json.dumps(
-            {
-                "workers": a.workers,
-                "units": len(jobs),
-                "logs": n,
-                "wall_s": dt,
-                "logs_per_s": n / max(dt, 1e-9),
-                "failed_units": failed,
-            }
-        )
-    )
-    if failed:
-        sys.exit(f"{failed} units failed; rerun to retry them")
+    t0, seen = time.time(), {"units": 0, "logs": 0}
+
+    def show(rec: dict) -> None:
+        """Print a progress line every 100 units."""
+        seen["units"] += 1
+        seen["logs"] += rec.get("logs", 0)
+        if seen["units"] % 100 == 0:
+            dt, n = time.time() - t0, seen["logs"]
+            print(
+                f"{seen['units']} units  {n:,} logs  {dt:.0f} s  {n / dt:,.0f} logs/s", flush=True
+            )
+
+    try:
+        summary = fetch_range(a.rpc, a.start, a.end, a.unit, a.workers, a.out, show)
+    except ValueError as e:
+        sys.exit(str(e))
+    print(json.dumps(summary))
+    if summary["failed_units"]:
+        sys.exit(f"{summary['failed_units']} units failed; rerun to retry them")
 
 
 if __name__ == "__main__":

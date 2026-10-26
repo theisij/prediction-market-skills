@@ -81,6 +81,31 @@ def test_download_trades_reads_key_connections_and_days(
 
 
 @pytest.mark.unit
+def test_download_trades_exchange_v2_passes_rpc_and_workers(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`download trades-exchange-v2` fetches into raw/trades_exchange_v2/ from the given node,
+    with no Graph API key."""
+    seen: list[Any] = []
+
+    def fake(url: str, raw: Path, first: date, unit: int, workers: int, on_unit: Any) -> list[Path]:
+        """Record the arguments and report one unit; fetch nothing."""
+        seen.extend([url, raw, first, workers])
+        on_unit({"last": 100})
+        return []
+
+    monkeypatch.delenv("GRAPH_API_KEY", raising=False)
+    monkeypatch.setattr(cli, "fetch_months", fake)
+    result = invoke(
+        "--data-dir", str(tmp_path), "download", "trades-exchange-v2",
+        "--rpc", "http://node:8545", "--workers", "4",
+    )  # fmt: skip
+    assert result.exit_code == 0, result.output
+    paths = DataPaths(tmp_path)
+    assert seen == ["http://node:8545", paths.raw_trades_exchange_v2_dir, date(2026, 4, 1), 4]
+
+
+@pytest.mark.unit
 def test_missing_key_stops_before_any_download(monkeypatch: pytest.MonkeyPatch) -> None:
     """Without a key, `download trades` and `run` exit with a usage error and request nothing."""
     monkeypatch.delenv("GRAPH_API_KEY", raising=False)

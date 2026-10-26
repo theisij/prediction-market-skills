@@ -10,14 +10,12 @@ looked up in its transaction receipt on that node.
 """
 
 import json
-import os
 import sys
 
 import polars as pl
 
-sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "collector"))
-from contracts import EXCHANGES, ORDER_FILLED  # noqa: E402
-from rpc import RPC  # noqa: E402
+from pmskills.exchange_v2.contracts import EXCHANGES, ORDER_FILLED
+from pmskills.exchange_v2.rpc import RPC
 
 FIELDS = [
     "block_number", "contract", "order_hash", "maker", "taker", "side", "token_id",

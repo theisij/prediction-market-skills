@@ -12,11 +12,12 @@ import pytest
 from chain import bloom_bits, in_bloom, keccak256, receipts_root
 from compare_wzsg import FIELDS, field_mismatches
 from conftest import FIXTURES, POC
-from contracts import EXCHANGES, ORDER_FILLED
-from fetch import sha256
 from files import latest_records, manifest_coverage
 from manifest import extraction
 from sync_check import block_hash
+
+from pmskills.exchange_v2.contracts import EXCHANGES, ORDER_FILLED
+from pmskills.exchange_v2.fetch import sha256
 
 # Root that RootChain on Ethereum stores for checkpoint 106,560 (blocks 90,130,342 to 90,130,597).
 CHECKPOINT_ROOT = "0x6522f9b5dc234c597e50b665f6090615010159e835f4bb2e9df778d01a6b7a3a"

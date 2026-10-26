@@ -1,10 +1,24 @@
-"""Collector: decoding, adaptive eth_getLogs splitting, and the guards that keep units valid."""
+"""Tests for pmskills.exchange_v2: decoding, adaptive eth_getLogs splitting, the guards that keep
+units valid, and the month grid."""
+
+from datetime import UTC, date, datetime
 
 import polars as pl
 import pytest
-from contracts import ORDER_FILLED
-from decode import decode_dir
-from fetch import RAW_SCHEMA, check_range, get_logs, off_grid, unit_name, units
+
+from pmskills.exchange_v2 import fetch
+from pmskills.exchange_v2.contracts import ORDER_FILLED
+from pmskills.exchange_v2.decode import decode_dir
+from pmskills.exchange_v2.fetch import (
+    RAW_SCHEMA,
+    check_range,
+    fetch_months,
+    get_logs,
+    month_range,
+    off_grid,
+    unit_name,
+    units,
+)
 
 CTF = "0xe111180000d2663c0091e4f400237545b87b996b"
 TOKEN = 2**255 + 5  # needs all 256 bits
@@ -34,6 +48,7 @@ def write_raw(tmp_path, logs: list[dict]) -> str:
     return str(tmp_path)
 
 
+@pytest.mark.unit
 def test_decode_fields(tmp_path):
     row = decode_dir(write_raw(tmp_path, [raw_log()])).row(0, named=True)
     assert row["block_number"] == 90130537
@@ -51,6 +66,7 @@ def test_decode_fields(tmp_path):
     assert (row["builder"], row["metadata"]) == ("0x" + "cc" * 32, "0x" + "dd" * 32)
 
 
+@pytest.mark.unit
 def test_decode_amount_beyond_int64_fails(tmp_path):
     with pytest.raises(ValueError, match="beyond Int64"):
         decode_dir(write_raw(tmp_path, [raw_log(maker_amount=2**64)]))
@@ -75,6 +91,7 @@ class FakeNode:
         return [{"blockNumber": hex(n)} for n in range(a, b + 1)]
 
 
+@pytest.mark.unit
 def test_get_logs_splits_until_ranges_fit():
     calls = [0]
     logs = get_logs(FakeNode(limit=3), 100, 119, calls)  # type: ignore[arg-type]
@@ -82,6 +99,7 @@ def test_get_logs_splits_until_ranges_fit():
     assert calls[0] > 1
 
 
+@pytest.mark.unit
 def test_check_range():
     assert check_range(FakeNode(1, head=500), 100, 500) is None  # type: ignore[arg-type]
     assert "past the node's head" in check_range(FakeNode(1, head=499), 100, 500)  # type: ignore[arg-type]
@@ -90,6 +108,7 @@ def test_check_range():
     assert "no receipts" in check_range(FakeNode(1, receipts=err), 100, 500)  # type: ignore[arg-type]
 
 
+@pytest.mark.unit
 def test_units_and_off_grid():
     grid = units(10, 25, 5)
     assert grid == [(10, 14), (15, 19), (20, 24), (25, 25)]
@@ -97,3 +116,56 @@ def test_units_and_off_grid():
     assert off_grid(same, grid) == []
     other_unit = {unit_name(10, 19)}  # a run with --unit 10 into the same folder
     assert off_grid(same | other_unit, grid) == [unit_name(10, 19)]
+
+
+# Fake chain: block n at 2026-04-30 00:00 UTC + n hours, so May starts at block 24.
+T0 = int(datetime(2026, 4, 30, tzinfo=UTC).timestamp())
+
+
+class FakeChain:
+    """eth_blockNumber and block timestamps of an hourly chain up to `head`."""
+
+    url = "fake"
+
+    def __init__(self, head: int) -> None:
+        self.head = head
+
+    def call(self, method: str, params: list) -> object:
+        if method == "eth_blockNumber":
+            return hex(self.head)
+        n = int(params[0], 16)
+        assert n <= self.head, "asked for a block past the head"
+        return {"timestamp": hex(T0 + 3600 * n)}
+
+
+@pytest.mark.unit
+def test_month_range_whole_and_running_months():
+    """A month the node has finished ends at its last block; the running month ends at the last
+    whole unit below the head, on the same grid; a month not yet started has no range."""
+    chain = FakeChain(head=60)  # blocks 24-47 are May 1, 48-60 May 2
+    assert month_range(chain, date(2026, 4, 1), unit=10) == (0, 23)  # type: ignore[arg-type]
+    assert month_range(chain, date(2026, 5, 1), unit=10, lo=24) == (24, 53)  # type: ignore[arg-type]
+    assert month_range(chain, date(2026, 5, 1), unit=40, lo=24) is None  # type: ignore[arg-type]
+    assert month_range(chain, date(2026, 6, 1), unit=1, lo=54) is None  # type: ignore[arg-type]
+    grown = month_range(FakeChain(head=1000), date(2026, 5, 1), unit=10, lo=24)  # type: ignore[arg-type]
+    assert grown is not None and units(*grown, 10)[:3] == units(24, 53, 10)
+
+
+@pytest.mark.unit
+def test_fetch_months_one_folder_per_month(tmp_path, monkeypatch):
+    """Months are fetched in order into raw/YYYY-MM/ up to the head; a failed unit stops the run."""
+    chain = FakeChain(head=60)
+    calls = []
+
+    def fake_range(url, start, end, unit, workers, out, on_unit):
+        calls.append((start, end, out.rsplit("/", 1)[-1]))
+        return {"failed_units": 0}
+
+    monkeypatch.setattr(fetch, "RPC", lambda url: chain)
+    monkeypatch.setattr(fetch, "fetch_range", fake_range)
+    folders = fetch_months("x", tmp_path, date(2026, 4, 1), 10, 2)
+    assert calls == [(0, 23, "2026-04"), (24, 53, "2026-05")]
+    assert folders == [tmp_path / "2026-04", tmp_path / "2026-05"]
+    monkeypatch.setattr(fetch, "fetch_range", lambda *a: {"failed_units": 1})
+    with pytest.raises(RuntimeError, match="1 units failed"):
+        fetch_months("x", tmp_path, date(2026, 4, 1), 10, 2)

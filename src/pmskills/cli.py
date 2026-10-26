@@ -17,9 +17,18 @@ from rich.table import Table
 from typer.core import TyperGroup
 
 from pmskills import ui
-from pmskills.config import GRAPH_CONNECTIONS, SAMPLE_START, TRADES_LAST_DAY
+from pmskills.config import (
+    EXCHANGE_V2_FIRST_MONTH,
+    EXCHANGE_V2_UNIT,
+    EXCHANGE_V2_WORKERS,
+    GRAPH_CONNECTIONS,
+    POLYGON_RPC_URL,
+    SAMPLE_START,
+    TRADES_LAST_DAY,
+)
 from pmskills.download import trades
 from pmskills.download.markets import download_markets, make_session
+from pmskills.exchange_v2.fetch import fetch_months
 from pmskills.monthly import month_end, write_classifications
 from pmskills.paths import DEFAULT_DATA_DIR, ENV_FILE, DataPaths
 from pmskills.process.account_events import process_account_events
@@ -233,6 +242,22 @@ def run_download_trades(
         run.outputs = [trades.day_file(paths.raw_trades_dir, d) for d in days]
 
 
+def run_download_trades_exchange_v2(paths: DataPaths, rpc: str, workers: int) -> None:
+    """Download the exchange V2 fills of every block unit not yet finished."""
+    with (
+        ui.stage("download trades-exchange-v2", paths.base_dir) as run,
+        ui.progress(None, "units") as advance,
+    ):
+        run.outputs = fetch_months(
+            rpc,
+            paths.raw_trades_exchange_v2_dir,
+            EXCHANGE_V2_FIRST_MONTH,
+            EXCHANGE_V2_UNIT,
+            workers,
+            lambda rec: advance(info=f"block {rec['last']:,}"),
+        )
+
+
 def run_process_markets(paths: DataPaths) -> None:
     """Build the market table."""
     with ui.stage("process markets", paths.base_dir, [paths.raw_markets_dir], spinner=True) as run:
@@ -241,7 +266,7 @@ def run_process_markets(paths: DataPaths) -> None:
 
 def run_process_trades(paths: DataPaths) -> None:
     """Build the trade table."""
-    inputs = [paths.raw_trades_dir, paths.interim_markets_file]
+    inputs = [paths.raw_trades_dir, paths.raw_trades_exchange_v2_dir, paths.interim_markets_file]
     with ui.stage("process trades", paths.base_dir, inputs) as run:
         run.outputs = process_trades(paths)
 
@@ -373,6 +398,23 @@ def download_trades_command(
     run_download_trades(ctx.obj, require_key(api_key), connections, first_day, last_day)
 
 
+@download_app.command("trades-exchange-v2")
+def download_trades_exchange_v2_command(
+    ctx: typer.Context,
+    rpc: Annotated[str, typer.Option(help="JSON-RPC URL of a Polygon node.")] = POLYGON_RPC_URL,
+    workers: Annotated[int, typer.Option(help="Block units fetched in parallel.")] = (
+        EXCHANGE_V2_WORKERS
+    ),
+) -> None:
+    """Exchange V2 fills from a Polygon node into **raw/trades_exchange_v2/**, one folder per
+    month, one file per unit of blocks, up to the node's head.
+
+    Needs a node that serves eth_getLogs over the whole range (see polygon_poc/); public
+    endpoints cap it. Finished units are never requested again.
+    """
+    run_download_trades_exchange_v2(ctx.obj, rpc, workers)
+
+
 @process_app.callback(invoke_without_command=True)
 def process_command(ctx: typer.Context) -> None:
     """Without a step, build all three interim tables in order."""
@@ -389,8 +431,9 @@ def process_markets_command(ctx: typer.Context) -> None:
 
 @process_app.command("trades")
 def process_trades_command(ctx: typer.Context) -> None:
-    """The trade table, **interim/trades/YYYY-MM.parquet**, from **raw/trades/** and the
-    market table. Days still downloading are left out."""
+    """The trade table, **interim/trades/YYYY-MM.parquet**, from **raw/trades/**,
+    **raw/trades_exchange_v2/** and the market table. Days still downloading are left out; months
+    whose file is newer than their inputs are kept."""
     run_process_trades(ctx.obj)
 
 
@@ -461,6 +504,7 @@ def status_command(ctx: typer.Context) -> None:
     raw_markets = sorted(paths.raw_markets_dir.glob("*.jsonl.gz"))
     raw_trades = sorted(paths.raw_trades_dir.glob("*/trades_*.jsonl.gz"))
     parts = list(paths.raw_trades_dir.glob("*/trades_*.jsonl.part"))
+    raw_v2 = sorted(paths.raw_trades_exchange_v2_dir.glob("*/*.parquet"))
     markets = [f for f in [paths.interim_markets_file] if f.exists()]
     month_files = sorted(paths.interim_trades_dir.glob("*.parquet"))
     account_events = [f for f in [paths.interim_account_events_file] if f.exists()]
@@ -474,8 +518,9 @@ def status_command(ctx: typer.Context) -> None:
     layers = [
         ("raw/markets", raw_markets, latest(raw_markets), state(raw_markets, [])),
         ("raw/trades", raw_trades, latest(raw_trades), trades_state),
+        ("raw/trades_exchange_v2", raw_v2, modified(raw_v2), state(raw_v2, [])),
         ("interim/markets", markets, modified(markets), state(markets, raw_markets)),
-        ("interim/trades", month_files, latest(month_files), state(month_files, raw_trades)),
+        ("interim/trades", month_files, latest(month_files), state(month_files, raw_trades + raw_v2)),
         ("interim/account_events", account_events, modified(account_events),
          state(account_events, month_files + markets)),
         ("processed", classifications, latest(classifications),
