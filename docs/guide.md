@@ -4,9 +4,9 @@
 stage's folder:
 
 ```
-download markets ─┐
-                  ├─► raw/ ──► process ──► interim/ ──► classify ──► processed/
-download trades ──┘
+download markets ───────────┐
+download trades ────────────┼─► raw/ ──► process ──► interim/ ──► classify ──► processed/
+download trades-exchange-v2 ┘
 ```
 
 Every stage resumes where the last run stopped, so a run that dies (network, Slurm time limit,
@@ -31,6 +31,7 @@ Python is first on the `PATH`.
 |---|---|---|
 | Gamma API (`gamma-api.polymarket.com`) | `download markets` | none |
 | Polymarket subgraph, through The Graph gateway | `download trades` | `GRAPH_API_KEY` |
+| A Polygon node's JSON-RPC (`polygon_poc/`) | `download trades-exchange-v2` | none |
 
 ### Get a Graph key
 
@@ -119,8 +120,9 @@ set. `-h` on any command shows its options.
 | `pmskills connect [--reset]` | `GRAPH_API_KEY`, `.env` | `.env` (the key) |
 | `pmskills download markets` | Gamma API | `raw/markets/{events,markets,tags}_<stamp>.jsonl.gz` |
 | `pmskills download trades` | subgraph | `raw/trades/YYYY-MM/trades_YYYY-MM-DD.jsonl.gz` |
+| `pmskills download trades-exchange-v2` | Polygon node | `raw/trades_exchange_v2/YYYY-MM/<first>_<last>.parquet` |
 | `pmskills process markets` | `raw/markets/` | `interim/markets.parquet` |
-| `pmskills process trades` | `raw/trades/`, market table | `interim/trades/YYYY-MM.parquet` |
+| `pmskills process trades` | `raw/trades/`, `raw/trades_exchange_v2/`, market table | `interim/trades/YYYY-MM.parquet` |
 | `pmskills process account-events` | trade and market tables | `interim/account_events.parquet` |
 | `pmskills process account-events --last YYYY-MM-DD` | trade and market tables | `interim/account_events_YYYY-MM-DD.parquet` |
 | `pmskills process` | | the three above, in order |
@@ -161,12 +163,33 @@ one-time download: finished days are never requested again, and a day cut off mi
 from its `.part` file. `--first-day` and `--last-day` (default 2023-01-01 and 2026-04-28)
 limit the days, which is how to try it out cheaply.
 
+### `download trades-exchange-v2`
+
+Exchange V2 fills (from 2026-04-28), the `OrderFilled` logs of the exchange-V2 contracts, read
+with `eth_getLogs` from a Polygon node: one folder per month from 2026-04, one Parquet file per
+unit of 500 blocks counted from the month's first block, with a `_manifest.jsonl` of every unit
+(event count, SHA-256, retries). `--workers` units are fetched in parallel (default 16). The
+current month stops at the last whole unit below the node's finalized block, so later runs only add units.
+A unit whose calls keep failing is recorded as failed, never as empty, and the run exits
+non-zero; rerun it.
+
+Public RPC endpoints cap `eth_getLogs`, so this needs our own node, which runs on Yale
+(`polygon_poc/node/`, 6.8 TB). Run the command inside the node's allocation:
+
+```bash
+cd ~/pm-polygon-poc/polygon_poc/node    # the offline node: serves the stored chain, no peers
+HEIMDALL_URL=https://polygon-heimdall-rest.publicnode.com \
+  BOR_ARGS="--maxpeers 0 --nodiscover --history.logs.disable" sbatch --export=ALL run_node.sbatch
+srun --jobid=<node job> --overlap -n1 -c32 ~/.local/bin/uv run pmskills download trades-exchange-v2
+```
+
 ### `process`
 
-Builds the market table, then the trade table (one file per month; days still downloading are
-left out until the next run), then the account-event table (one row per account, event and month in which some of the event's
-markets resolved). Each
-step rewrites its output from scratch; `process markets`, `process trades` and
+Builds the market table, then the trade table (one file per month, exchange V1 and V2 fills
+together; days still downloading are left out until the next run, and a month whose file is
+newer than its raw files and the market table is kept), then the account-event table (one row per account, event and month in which some of the event's
+markets resolved). The other two
+steps rewrite their output from scratch; `process markets`, `process trades` and
 `process account-events` run one step, for example after a new markets download only:
 
 ```bash

@@ -216,10 +216,11 @@ def next_month(month: datetime.date) -> datetime.date:
 
 def month_range(rpc: RPC, month: datetime.date, unit: int, lo: int = 0) -> tuple[int, int] | None:
     """The blocks [first, last] of the month of `month` (UTC) that the node can serve on the unit
-    grid from the month's first block: the whole month once the node has its last block, else up
-    to the last whole unit below the node's head, so later runs only add units. None when no whole
-    unit is there yet. `lo` is a block at or before the month's first, to shorten the search."""
-    head = int(rpc.call("eth_blockNumber", []), 16)
+    grid from the month's first block: the whole month once the node has finalized its last block,
+    else up to the last whole unit below the node's finalized block, so later runs only add units
+    and no stored block can be reorganised away. None when no whole unit is there yet. `lo` is a
+    block at or before the month's first, to shorten the search."""
+    head = int(rpc.call("eth_getBlockByNumber", ["finalized", False])["number"], 16)
     start, end = epoch(month.replace(day=1)), epoch(next_month(month))
     first = first_block_at(rpc, start, lo, head)
     if block_ts(rpc, head) >= end:
@@ -236,7 +237,7 @@ def fetch_months(
     workers: int,
     on_unit: Callable[[dict], None] = lambda rec: None,
 ) -> list[Path]:
-    """Fetch every month from `first_month` to the node's head into raw_dir/YYYY-MM/, one folder
+    """Fetch every month from `first_month` to the node's finalized block into raw_dir/YYYY-MM/, one folder
     per month as `fetch_range` writes it, and return the folders. Finished units are skipped.
 
     Raises RuntimeError after a month with failed units; a rerun retries them.

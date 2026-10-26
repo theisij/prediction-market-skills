@@ -45,8 +45,9 @@ if `uv run python -c "import pmskills"` fails, run
 
 Four stages, one module each, each reading only the previous stage's folder:
 
-1. **Download** → `data/raw/`: markets and events from the Gamma API, trades (`orderFilledEvents`)
-   from the Polymarket subgraph. Raw data is stored as it arrives and never modified; runs resume
+1. **Download** → `data/raw/`: markets and events from the Gamma API, exchange V1 trades
+   (`orderFilledEvents`) from the Polymarket subgraph, exchange V2 trades (`OrderFilled` logs) from
+   a Polygon node (`exchange_v2/`, `raw/trades_exchange_v2/YYYY-MM/`, one file per 500-block unit). Raw data is stored as it arrives and never modified; runs resume
    from a checkpoint and extend from the last stored timestamp.
 2. **Process** → `data/interim/`: market table, trade table (one row per fill, one file per month,
    DuckDB for the scan and the join to the markets) and the account-event table (one row per
@@ -87,9 +88,11 @@ These are settled (README, "Decisions taken"); do not reintroduce the legacy beh
 Where the legacy code made a deliberate numerical choice, keep it:
 
 - Maker PnL per fill is `direction × shares × (outcome − price)`; direction is +1 when the maker
-  pays USDC (buys the token). `legacy_code/skill_test/pmlib/data.py` `load_trades`, `link_trades`.
+  pays USDC (buys the token). Exchange V2 logs carry the maker's `side` instead of asset ids:
+  BUY (0) gives makerAmount pUSD (6 decimals, like USDC) for takerAmount tokens, SELL the reverse. `legacy_code/skill_test/pmlib/data.py` `load_trades`, `link_trades`.
 - A fill is a taker order when its `taker` is one of the two exchange contracts (CTF and NegRisk,
-  addresses in `pmlib/config.py`).
+  addresses in `pmlib/config.py`); for exchange V2, one of the contracts in
+  `exchange_v2/contracts.py`.
 - Trade amounts are cast to Float64 before summing (Float32 sums lose up to 1.6%).
 - The actual PnL is summed exactly like the simulated ones, so ties are detected; p is the mid-p
   `(gt + 0.5 eq) / N`, clipped to `[2^-(E+1), 1 − 2^-(E+1)]` (`pmlib/skill.py` `pvalues`).

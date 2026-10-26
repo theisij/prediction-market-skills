@@ -123,7 +123,7 @@ T0 = int(datetime(2026, 4, 30, tzinfo=UTC).timestamp())
 
 
 class FakeChain:
-    """eth_blockNumber and block timestamps of an hourly chain up to `head`."""
+    """Block headers of an hourly chain finalized up to `head`."""
 
     url = "fake"
 
@@ -131,17 +131,15 @@ class FakeChain:
         self.head = head
 
     def call(self, method: str, params: list) -> object:
-        if method == "eth_blockNumber":
-            return hex(self.head)
-        n = int(params[0], 16)
-        assert n <= self.head, "asked for a block past the head"
-        return {"timestamp": hex(T0 + 3600 * n)}
+        n = self.head if params[0] == "finalized" else int(params[0], 16)
+        assert n <= self.head, "asked for a block past the finalized one"
+        return {"number": hex(n), "timestamp": hex(T0 + 3600 * n)}
 
 
 @pytest.mark.unit
 def test_month_range_whole_and_running_months():
     """A month the node has finished ends at its last block; the running month ends at the last
-    whole unit below the head, on the same grid; a month not yet started has no range."""
+    whole unit below the finalized block, on the same grid; a month not yet started has no range."""
     chain = FakeChain(head=60)  # blocks 24-47 are May 1, 48-60 May 2
     assert month_range(chain, date(2026, 4, 1), unit=10) == (0, 23)  # type: ignore[arg-type]
     assert month_range(chain, date(2026, 5, 1), unit=10, lo=24) == (24, 53)  # type: ignore[arg-type]

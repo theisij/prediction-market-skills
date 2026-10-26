@@ -407,7 +407,7 @@ def download_trades_exchange_v2_command(
     ),
 ) -> None:
     """Exchange V2 fills from a Polygon node into **raw/trades_exchange_v2/**, one folder per
-    month, one file per unit of blocks, up to the node's head.
+    month, one file per unit of blocks, up to the node's finalized block.
 
     Needs a node that serves eth_getLogs over the whole range (see polygon_poc/); public
     endpoints cap it. Finished units are never requested again.
