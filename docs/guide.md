@@ -171,7 +171,7 @@ unit of 1000 blocks counted from the month's first block, with a `_manifest.json
 (event count, SHA-256, retries). `--workers` units are fetched in parallel (default 16). The
 current month stops at the last whole unit below the node's finalized block, so later runs only add units.
 A unit whose calls keep failing is recorded as failed, never as empty, and the run exits
-non-zero; rerun it.
+non-zero; rerun it. Until then `process trades` refuses that month.
 
 Public RPC endpoints cap `eth_getLogs`, so this needs our own node, which runs on Yale
 (`polygon_poc/node/`, 6.8 TB). Run the command inside the node's allocation:
@@ -228,7 +228,8 @@ resolved; the full table has one more row per account and event for fills in mar
 ### `classify`
 
 Runs the skill test and writes one file per month-end, from 2023-01-31 to `--last` (default: the
-last complete month of trades). `--last` must be a month-end, here, in `run` and in
+last complete month of trades: the month-end before the latest month of the trade table, so a
+month that has just ended waits for the next month's first fills, about 30 minutes in). `--last` must be a month-end, here, in `run` and in
 `process account-events`; any other day is refused. Each file has one row per account with a market resolved by that
 date, each event counted on its markets resolved by then:
 
@@ -253,7 +254,9 @@ up to date with the trades history; for the first full trades download, use
 
 A table of every layer: files, size, rows (for parquet), the latest date in the file names, and
 a state: `ok`, `missing`, `stale` (an input changed after the output was built: rerun the
-stage), or for raw trades the number of days done or in progress. Its last line says whether
+stage), or for raw trades the number of days done or in progress. The trade table is judged month
+by month, each file against its own raw files and the market table, as `process trades` decides
+what to rebuild. Its last line says whether
 `GRAPH_API_KEY` is set.
 
 ## 4. A small trial run
@@ -309,3 +312,5 @@ memory to spare (building the market table peaked at 25 GB).
   rate limits; if a run still fails, rerun it later.
 - **`status` says `stale`.** An input is newer than the output: rerun that stage and the ones
   after it.
+- **`process trades` stops at a month with failed exchange V2 units.** Some units of that month
+  could not be fetched; rerun `download trades-exchange-v2`, which retries them, then `process`.

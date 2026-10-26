@@ -20,7 +20,7 @@ uv run pytest                              # tests with coverage
 uv run pytest tests/unit/test_skill.py::test_name --no-cov   # one test
 uv run pytest -m unit                      # by marker: unit, integration, regression
 PMSKILLS_REFERENCE_DIR=~/ReferenceFilesForFernando uv run pytest -m regression --no-cov   # #11, Yale: paper's reference files, full data
-uv run pmskills --help                     # the pipeline: download markets|trades, process, classify, run, status
+uv run pmskills --help                     # the pipeline: download markets|trades|trades-exchange-v2, process, classify, run, status
 uv run pmskills connect [--reset]          # enter, check or remove GRAPH_API_KEY (repo .env, read by pmskills)
 ```
 
@@ -52,7 +52,10 @@ Four stages, one module each, each reading only the previous stage's folder:
 2. **Process** → `data/interim/`: market table, trade table (one row per fill, one file per month,
    DuckDB for the scan and the join to the markets) and the account-event table (one row per
    account and event). The account-event table is the input to the test and the source of every
-   output column.
+   output column. The market table and each trade-table month are rebuilt only when an input is
+   newer (`paths.is_current`; a month file is dated by the start of its build, so raw files landing
+   during it count next run); the account-event table is always rebuilt. Code changes need the
+   outputs deleted by hand.
 3. **Skill test** (`skill.py`, `classify.py`): pure functions on the account-event table.
 4. **Output** → `data/processed/classification_YYYY-MM-DD.parquet`, one file per month-end from
    2023-01-31. `cli.py` (typer) exposes `pmskills connect | download | process | classify | run | status`;
