@@ -68,7 +68,9 @@ def field_mismatches(both: pl.DataFrame) -> dict[str, int]:
 def main() -> None:
     """Print row counts, the one-sided keys and the per-field mismatch counts as JSON."""
     ours_path, wzsg_dir, a, b = sys.argv[1], sys.argv[2], int(sys.argv[3]), int(sys.argv[4])
-    ours_lf = pl.scan_parquet(ours_path).filter(pl.col("exchange").is_in(["ctf_v2", "negrisk_v2"]))
+    ours_lf = pl.scan_parquet(ours_path).filter(
+        pl.col("exchange").is_in(["ctf_v2", "negrisk_v2"]), pl.col("block_number").is_between(a, b)
+    )
     wz_lf = pl.scan_parquet(f"{wzsg_dir}/**/*.parquet", hive_partitioning=True)
     span = (
         wz_lf.select(lo=pl.col("block_number").min(), hi=pl.col("block_number").max())

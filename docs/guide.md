@@ -167,7 +167,7 @@ limit the days, which is how to try it out cheaply.
 
 Exchange V2 fills (from 2026-04-28), the `OrderFilled` logs of the exchange-V2 contracts, read
 with `eth_getLogs` from a Polygon node: one folder per month from 2026-04, one Parquet file per
-unit of 500 blocks counted from the month's first block, with a `_manifest.jsonl` of every unit
+unit of 1000 blocks counted from the month's first block, with a `_manifest.jsonl` of every unit
 (event count, SHA-256, retries). `--workers` units are fetched in parallel (default 16). The
 current month stops at the last whole unit below the node's finalized block, so later runs only add units.
 A unit whose calls keep failing is recorded as failed, never as empty, and the run exits

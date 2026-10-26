@@ -47,7 +47,7 @@ Four stages, one module each, each reading only the previous stage's folder:
 
 1. **Download** → `data/raw/`: markets and events from the Gamma API, exchange V1 trades
    (`orderFilledEvents`) from the Polymarket subgraph, exchange V2 trades (`OrderFilled` logs) from
-   a Polygon node (`exchange_v2/`, `raw/trades_exchange_v2/YYYY-MM/`, one file per 500-block unit). Raw data is stored as it arrives and never modified; runs resume
+   a Polygon node (`exchange_v2/`, `raw/trades_exchange_v2/YYYY-MM/`, one file per 1000-block unit). Raw data is stored as it arrives and never modified; runs resume
    from a checkpoint and extend from the last stored timestamp.
 2. **Process** → `data/interim/`: market table, trade table (one row per fill, one file per month,
    DuckDB for the scan and the join to the markets) and the account-event table (one row per

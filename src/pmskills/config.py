@@ -86,8 +86,9 @@ TRADES_GZIP_LEVEL: int = 6
 # Exchange V2 fills (pmskills.exchange_v2) from the JSON-RPC of a Polygon node, which serves
 # eth_getLogs over any range for free; one folder per month from EXCHANGE_V2_FIRST_MONTH, the
 # month of the cutover. Each month's raw files are units of EXCHANGE_V2_UNIT blocks from its first
-# block, the unit and worker count of the Polygon POC's validated week (polygon_poc/).
+# block, the unit and worker count of the Polygon POC's validated week (polygon_poc/, extraction A:
+# 38.1M events in 228 s).
 POLYGON_RPC_URL: str = "http://127.0.0.1:8545"
 EXCHANGE_V2_FIRST_MONTH: date = date(2026, 4, 1)
-EXCHANGE_V2_UNIT: int = 500
+EXCHANGE_V2_UNIT: int = 1000
 EXCHANGE_V2_WORKERS: int = 16
