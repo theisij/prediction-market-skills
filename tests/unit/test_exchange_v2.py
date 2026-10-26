@@ -68,16 +68,22 @@ def test_decode_fields(tmp_path):
 
 @pytest.mark.unit
 def test_decode_in_batches_keeps_every_row_in_order(tmp_path, monkeypatch):
-    """Files decoded in several batches give the rows of all files, sorted by block and log."""
+    """Unit files decoded one batch each give the rows of all files, sorted by block and log."""
     monkeypatch.setattr(decode, "BATCH_FILES", 1)
-    logs = [
-        raw_log() | {"blockNumber": hex(b), "logIndex": hex(i)} for b, i in [(9, 0), (5, 2), (5, 1)]
-    ]
-    for k, lg in enumerate(logs):
-        pl.DataFrame([lg], schema=RAW_SCHEMA).write_parquet(tmp_path / unit_name(k, k))
+    units = {(5, 8): [(6, 2), (5, 0), (6, 1)], (1, 4): [(4, 0), (2, 3)], (9, 12): [(9, 0)]}
+    for (first, last), keys in units.items():
+        logs = [raw_log() | {"blockNumber": hex(b), "logIndex": hex(i)} for b, i in keys]
+        pl.DataFrame(logs, schema=RAW_SCHEMA).write_parquet(tmp_path / unit_name(first, last))
     df = decode_dir(str(tmp_path), ["block_number", "log_index", "maker"])
     assert df.columns == ["block_number", "log_index", "maker", "token_id"]
-    assert df.select("block_number", "log_index").rows() == [(5, 1), (5, 2), (9, 0)]
+    assert df.select("block_number", "log_index").rows() == [
+        (2, 3),
+        (4, 0),
+        (5, 0),
+        (6, 1),
+        (6, 2),
+        (9, 0),
+    ]
 
 
 @pytest.mark.unit
