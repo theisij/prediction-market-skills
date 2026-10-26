@@ -1,7 +1,7 @@
 #!/bin/bash
 # All integrity checks for one week extracted twice (WEEK/extract_A, WEEK/extract_B); results go
 # to WEEK/validation/*.json and WEEK/run_manifest.json. Run inside the node's allocation:
-#   srun --jobid=<node job> --overlap -c 32 bash run_validation.sh WEEK A B T0 T1 COMMIT [FROM_STAGE]
+#   srun --jobid=<node job> --overlap -n1 -c 32 bash run_validation.sh WEEK A B T0 T1 COMMIT [FROM_STAGE]
 # Stages: 1 decode, 2 file and chain checks, 3 comparisons and external sources, 4 manifest.
 # Parallel steps are each waited for, so one failure never cuts the others short.
 set -uo pipefail
