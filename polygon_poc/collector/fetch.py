@@ -1,0 +1,175 @@
+"""Fetch every exchange OrderFilled log in a block range from the node, stored as received.
+
+    python fetch.py --rpc http://127.0.0.1:8545 --start 95900000 --end 96200000 --out RAW --workers 8
+
+The range is cut into units of `--unit` blocks. Each unit is one file, RAW/{first}_{last}.parquet
+(written to a temp name, then renamed), so a file's presence is the checkpoint and a restart skips
+finished units. A unit's eth_getLogs call is split in half on any error until it succeeds, which
+adapts the batch size to dense blocks. Every JSON field is kept as the node returned it (hex
+strings); decode.py parses them.
+
+RAW/_manifest.jsonl gets one record per unit: block range, status, event count, eth_getLogs calls,
+extraction time, RPC endpoint, output path, output SHA-256 and timings. A unit whose calls keep
+failing is recorded as "failed" with no output file, never as an empty result, and the run exits
+non-zero.
+"""
+
+import argparse
+import datetime
+import hashlib
+import json
+import os
+import sys
+import time
+from multiprocessing import Pool
+
+import polars as pl
+from contracts import EXCHANGES, ORDER_FILLED
+from rpc import RPC
+
+RAW_SCHEMA = {
+    "address": pl.String, "topics": pl.List(pl.String), "data": pl.String,
+    "blockNumber": pl.String, "blockHash": pl.String, "blockTimestamp": pl.String,
+    "transactionHash": pl.String, "transactionIndex": pl.String, "logIndex": pl.String,
+    "removed": pl.Boolean,
+}  # fmt: skip
+_rpc: RPC | None = None
+
+
+def get_logs(rpc: RPC, a: int, b: int, calls: list[int], depth: int = 0) -> list[dict]:
+    """All OrderFilled logs of the exchanges in blocks [a, b], halving the range on errors."""
+    flt = {
+        "fromBlock": hex(a),
+        "toBlock": hex(b),
+        "address": list(EXCHANGES),
+        "topics": [[ORDER_FILLED]],
+    }
+    for attempt in range(8):
+        try:
+            calls[0] += 1
+            return rpc.call("eth_getLogs", [flt])
+        except Exception:  # noqa: BLE001 - response too large, timeout or transport error
+            if b > a:
+                m = (a + b) // 2
+                return get_logs(rpc, a, m, calls, depth + 1) + get_logs(
+                    rpc, m + 1, b, calls, depth + 1
+                )
+            time.sleep(min(2**attempt, 30))
+    raise RuntimeError(f"block {a}: eth_getLogs failed 8 times")
+
+
+def add_timestamps(rpc: RPC, logs: list[dict]) -> None:
+    """Fill blockTimestamp from the block headers when the node does not include it in logs."""
+    missing = sorted({lg["blockNumber"] for lg in logs if "blockTimestamp" not in lg})
+    if not missing:
+        return
+    heads = rpc.batch([("eth_getBlockByNumber", [n, False]) for n in missing])
+    ts = {h["number"]: h["timestamp"] for h in heads}
+    for lg in logs:
+        lg.setdefault("blockTimestamp", ts[lg["blockNumber"]])
+
+
+def init(url: str) -> None:
+    """Per-process RPC session."""
+    global _rpc
+    _rpc = RPC(url)
+
+
+def sha256(path: str) -> str:
+    """SHA-256 of a file, hex."""
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        while b := f.read(1 << 24):
+            h.update(b)
+    return h.hexdigest()
+
+
+def fetch_unit(job: tuple[int, int, str]) -> dict:
+    """Fetch one unit, write its raw file, and return its manifest record."""
+    a, b, out = job
+    rpc = _rpc
+    assert rpc is not None
+    t0, calls, n_lat, b0 = time.perf_counter(), [0], len(rpc.latencies), rpc.bytes_in
+    rec = {"first": a, "last": b, "rpc": rpc.url, "pid": os.getpid()}
+    try:
+        logs = get_logs(rpc, a, b, calls)
+        add_timestamps(rpc, logs)
+    except Exception as e:  # noqa: BLE001 - recorded as a failed unit, never as an empty one
+        now = datetime.datetime.now(datetime.UTC).isoformat()
+        return {
+            **rec,
+            "status": "failed",
+            "error": repr(e),
+            "attempts": calls[0],
+            "extracted_at": now,
+        }
+    t1 = time.perf_counter()
+    df = pl.DataFrame([{k: lg.get(k) for k in RAW_SCHEMA} for lg in logs], schema=RAW_SCHEMA)
+    t2 = time.perf_counter()
+    path = os.path.join(out, f"{a:010d}_{b:010d}.parquet")
+    df.write_parquet(path + ".tmp", compression="zstd")
+    os.replace(path + ".tmp", path)
+    t3 = time.perf_counter()
+    lat = rpc.latencies[n_lat:]
+    return {
+        **rec, "status": "ok", "logs": len(logs), "attempts": calls[0],
+        "extracted_at": datetime.datetime.now(datetime.UTC).isoformat(), "path": path, "sha256": sha256(path),
+        "bytes": rpc.bytes_in - b0, "rpc_s": t1 - t0, "frame_s": t2 - t1, "write_s": t3 - t2,
+        "lat_mean": sum(lat) / len(lat), "lat_max": max(lat), "done_at": time.time(),
+    }  # fmt: skip
+
+
+def main() -> None:
+    """Fetch all missing units of the range with a pool of worker processes."""
+    p = argparse.ArgumentParser()
+    p.add_argument("--rpc", default="http://127.0.0.1:8545")
+    p.add_argument("--start", type=int, required=True)
+    p.add_argument("--end", type=int, required=True, help="last block, inclusive")
+    p.add_argument("--unit", type=int, default=200)
+    p.add_argument("--workers", type=int, default=8)
+    p.add_argument("--out", required=True)
+    a = p.parse_args()
+
+    os.makedirs(a.out, exist_ok=True)
+    done = {f for f in os.listdir(a.out) if f.endswith(".parquet")}
+    jobs = [
+        (s, min(s + a.unit - 1, a.end), a.out)
+        for s in range(a.start, a.end + 1, a.unit)
+        if f"{s:010d}_{min(s + a.unit - 1, a.end):010d}.parquet" not in done
+    ]
+    t0, n, failed = time.time(), 0, 0
+    with (
+        Pool(a.workers, init, (a.rpc,)) as pool,
+        open(os.path.join(a.out, "_manifest.jsonl"), "a") as st,
+    ):
+        for i, rec in enumerate(pool.imap_unordered(fetch_unit, jobs), 1):
+            rec.update(workers=a.workers, unit=a.unit)
+            st.write(json.dumps(rec) + "\n")
+            st.flush()
+            n += rec.get("logs", 0)
+            failed += rec["status"] != "ok"
+            if i % 100 == 0 or i == len(jobs):
+                dt = time.time() - t0
+                print(
+                    f"{i}/{len(jobs)} units  {n:,} logs  {dt:.0f} s  {n / dt:,.0f} logs/s",
+                    flush=True,
+                )
+    dt = time.time() - t0
+    print(
+        json.dumps(
+            {
+                "workers": a.workers,
+                "units": len(jobs),
+                "logs": n,
+                "wall_s": dt,
+                "logs_per_s": n / max(dt, 1e-9),
+                "failed_units": failed,
+            }
+        )
+    )
+    if failed:
+        sys.exit(f"{failed} units failed; rerun to retry them")
+
+
+if __name__ == "__main__":
+    main()
