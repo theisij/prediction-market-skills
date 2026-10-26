@@ -136,7 +136,12 @@ def main() -> None:
         "validation": {},
     }
     for f in sorted(glob.glob(os.path.join(a.week, "validation", "*.json"))):
-        res, name = json.loads(Path(f).read_text()), os.path.basename(f)[:-5]
+        name = os.path.basename(f)[:-5]
+        try:
+            res = json.loads(Path(f).read_text())
+        except ValueError:  # empty or truncated: the check did not complete
+            out["validation"][name] = "NOT RUN"
+            continue
         if "pass" in res:  # one check per file
             out["validation"][name] = res.get("status", "PASS" if res["pass"] else "FAIL")
         else:  # several checks, each a dict with its own pass

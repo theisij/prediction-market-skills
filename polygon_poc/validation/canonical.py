@@ -29,7 +29,13 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "collector"))
 from rpc import RPC  # noqa: E402
 
 POLYGON_RPCS = ["https://polygon.drpc.org", "https://polygon.gateway.tenderly.co"]
-ETH_RPCS = ["https://eth.drpc.org", "https://1rpc.io/eth"]
+# tried in order until two serve every checkpoint (1rpc.io hit its free-tier cap mid-run)
+ETH_RPCS = [
+    "https://eth.drpc.org",
+    "https://eth-mainnet.public.blastapi.io",
+    "https://1rpc.io/eth",
+    "https://ethereum.publicnode.com",
+]
 # RootChainProxy on Ethereum mainnet (docs.polygon.technology, "Contract addresses").
 ROOT_CHAIN = "0x86E4Dc95c7FBdBf52e33D563BbDB00823894C287"
 CHECKPOINT_STEP = 10_000  # header block ids advance by 10,000 per checkpoint
@@ -156,8 +162,23 @@ def ethereum_checkpoints(heads: pl.DataFrame, a: int, b: int, local_url: str) ->
         return lo
 
     ids = list(range(first_ending_at(a), first_ending_at(b) + 1))
-    with ThreadPoolExecutor(4) as ex:  # each checkpoint from both Ethereum RPCs
-        got = [list(ex.map(lambda i, e=e: header_block(e, i * CHECKPOINT_STEP), ids)) for e in eths]
+    got, used = [], []  # every checkpoint from the first two Ethereum RPCs that serve them all
+    with ThreadPoolExecutor(4) as ex:
+        for e in eths:
+            try:
+                got.append(list(ex.map(lambda i, e=e: header_block(e, i * CHECKPOINT_STEP), ids)))
+                used.append(e.url)
+            except Exception as err:  # noqa: BLE001 - free tiers run out; try the next source
+                print(f"{e.url}: {err!r}", file=sys.stderr)
+            if len(got) == 2:
+                break
+    if len(got) < 2:
+        return {
+            "pass": False,
+            "status": "NOT VERIFIED",
+            "ethereum_rpcs": used,
+            "checkpoints": len(ids),
+        }
     cps = [
         {"id": i, "start": s, "end": e, "root": r} for i, (r, s, e) in zip(ids, got[0], strict=True)
     ]
@@ -184,7 +205,7 @@ def ethereum_checkpoints(heads: pl.DataFrame, a: int, b: int, local_url: str) ->
         "pass": ok,
         "status": "PASS" if ok else "FAIL",
         "root_chain": ROOT_CHAIN,
-        "ethereum_rpcs": ETH_RPCS,
+        "ethereum_rpcs": used,
         "checkpoints": len(cps),
         "first": cps[0],
         "last": cps[-1],
