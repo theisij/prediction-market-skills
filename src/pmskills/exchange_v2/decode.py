@@ -71,7 +71,7 @@ def decode_dir(raw_dir: str, columns: Sequence[str] = ()) -> pl.DataFrame:
     rows = decode(pl.scan_parquet(f"{raw_dir}/*.parquet"))
     if columns:
         rows = rows.select(*columns, "token_id_hex", "_overflow")
-    df = rows.collect()
+    df = rows.collect(engine="streaming")  # raw columns in batches: a month's would not fit
     if df["_overflow"].any():
         raise ValueError(f"{df['_overflow'].sum()} logs have amounts beyond Int64")
     # tokenId: 256-bit, few distinct values, so convert the uniques in Python
