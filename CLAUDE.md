@@ -62,7 +62,10 @@ Four stages, one module each, each reading only the previous stage's folder:
 
 These are settled (README, "Decisions taken"); do not reintroduce the legacy behaviour.
 
-- Only events resolved by a file's date enter its PnL and test; open positions are left out.
+- Each file applies the paper's market rule at its own month-end (#32): an event enters on its
+  markets resolved by that date, and markets still open are left out. The account-event table has
+  one row per account, event and month of market resolution; an event's rows share its draws, and
+  `n_events` counts distinct events (`skill._counts`). Legacy applied the rule once, at 2025-12-31.
 - The account id is the `maker` address of the fill records (the user's proxy wallet), not the
   legacy integer id mappings.
 - No market-maker class. Legacy `classify.py` labels market makers first; here they go through the

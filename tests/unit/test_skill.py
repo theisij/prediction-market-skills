@@ -113,6 +113,24 @@ def test_periods_are_running_tests() -> None:
 
 
 @pytest.mark.unit
+def test_event_split_over_rows_is_one_event() -> None:
+    """An event whose PnL is split over two rows, in one period or two, gives the test of one row
+    with the sum: its rows share the event's draws and count as one event."""
+    whole = [
+        (a, e, float((3 * e + i) % 7 - 3)) for i, a in enumerate((ALICE, BOB)) for e in range(25)
+    ]
+    early = [(a, e, x / 4) for a, e, x in whole if e % 2]
+    late = [(a, e, x - x / 4 if e % 2 else x) for a, e, x in whole]
+    assert result(early + late) == result(whole)
+    periods = pl.concat(
+        [table(early).with_columns(period=pl.lit(0)), table(late).with_columns(period=pl.lit(1))]
+    )
+    out = skill_test(periods, period="period")
+    assert out.filter(period=0)["n_events"].to_list() == [12, 12]
+    assert out.filter(period=1).drop("period").equals(skill_test(table(whole)))
+
+
+@pytest.mark.unit
 def test_midp_with_ties() -> None:
     """With PnLs +1 and −1 the random PnL is 0 (a tie with the actual 0) when both signs agree, so
     about half the draws tie; ties count half in p = (gt + eq / 2) / N."""
