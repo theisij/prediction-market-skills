@@ -1,7 +1,7 @@
 #!/bin/bash
 # File checks (files.py) and the wzsg comparison for every month folder that
-# `pmskills download trades-exchange-v2` wrote. Run inside the node's allocation:
-#   srun --jobid=<node job> --overlap -n1 -c32 bash validate_months.sh RAW_DIR OUT_DIR [MONTH ...]
+# `pmskills download trades-exchange-v2` wrote. No RPC; run it in its own job:
+#   sbatch validate_months.sbatch RAW_DIR OUT_DIR [MONTH ...]   (its own job: ~150 GB per month)
 # Each month is decoded to a temporary Parquet (deleted afterwards); results go to
 # OUT_DIR/<month>_files.json and OUT_DIR/<month>_wzsg.json. wzsg (~/polygon_poc_data/wzsg) starts at
 # its first event, block 86,127,122, and ends at the last block it has scanned, so its comparison
@@ -20,7 +20,7 @@ for d in $(if [ $# -gt 0 ]; then printf "$RAW/%s\n" "$@"; else ls -d "$RAW"/20*;
   echo "$m blocks $A-$B $(date -u +%T)"
   $PY -m pmskills.exchange_v2.decode "$d" "$TMP/$m.parquet" > "$OUT/${m}_decode.json" || FAIL=1
   $PY files.py --raw "$d" --decoded "$TMP/$m.parquet" --start-block "$A" --end-block "$B" > "$OUT/${m}_files.json" || FAIL=1
-  grep -o '"status": "[A-Z ]*"' "$OUT/${m}_files.json" | sort | uniq -c | tr '\n' ' '; echo
+  $PY -c "import json; r=json.load(open('$OUT/${m}_files.json')); print('files', {k: v['pass'] for k, v in r.items() if k != 'all_pass'})"
   a=$(( A > WZ_FIRST ? A : WZ_FIRST )); b=$(( B < WZ_LAST ? B : WZ_LAST ))
   if [ "$a" -le "$b" ]; then
     $PY compare_wzsg.py "$TMP/$m.parquet" "$WZ" "$a" "$b" > "$OUT/${m}_wzsg.json" || FAIL=1

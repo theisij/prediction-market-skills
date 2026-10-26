@@ -12,12 +12,19 @@ and each release is tagged `vX.Y.Z`.
 ### Added
 - `pmskills process account-events --last YYYY-MM-DD`: the account-event table of the sample ending at a
   month-end, in its own file; `--last 2025-12-31` gives the paper's sample (#30).
+- `pmskills download trades-exchange-v2`: exchange V2 fills (from 2026-04-28) from a Polygon node's
+  `eth_getLogs`, one folder per month in `raw/trades_exchange_v2/`, with the collector and checks of the
+  Polygon POC (`pmskills.exchange_v2`, `polygon_poc/`) (#13).
 
 ### Changed
 - The account-event table has one row per account, event and month in which some of the event's markets
   resolved, and each classification file counts an event on its markets resolved by its date, as the paper's
   sample does (#32). Before, an event was left out until every one of its markets had resolved. The skill
   test counts distinct events.
+- The trade table holds exchange V1 and V2 fills; April 2026 has both. `process trades` rebuilds only the
+  months whose file is missing or older than their raw files or the market table (#13).
+- `classify` without `--last` writes up to the month-end before the latest month of the trade table, no longer
+  up to 2026-03-31 (#13).
 
 ### Fixed
 - A fill of no shares no longer stops `process account-events`: its price is null and its PnL 0.
