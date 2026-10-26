@@ -8,10 +8,9 @@ import pytest
 
 from pmskills.paths import DataPaths
 from pmskills.process.account_events import (
-    event_resolution,
-    lookup_tables,
     process_account_events,
     sample,
+    token_table,
 )
 
 ALICE, BOB = "0xa11ce", "0xb0b"
@@ -67,8 +66,9 @@ def trades(rows: list[tuple[str, str, int, float, float, bool, int | None]]) -> 
 def inputs(tmp_path: Path) -> DataPaths:
     """A market table and two months of fills.
 
-    Event 10 (market 1) resolved; event 20 has a resolved market 2 and an open market 3; event 30
-    has two resolved markets, 4 and 5. Token 99 is in no market. Two event ids in the trade files
+    Event 10 (market 1) resolved in February; event 20 has a market 2 resolved in February and an
+    open market 3; event 30 has markets 4 and 5, resolved in March and April. Token 99 is in no
+    market. Two event ids in the trade files
     are stale, as if the market table had been rebuilt since: a null for token 41 and 99 for 99.
     The data folder's name has a quote, which must not break the SQL.
     """
@@ -80,7 +80,7 @@ def inputs(tmp_path: Path) -> DataPaths:
             (2, 20, day(2, 5), 0.0),
             (3, 20, None, None),
             (4, 30, day(3, 1), 0.0),
-            (5, 30, day(3, 15), 1.0),
+            (5, 30, day(4, 15), 1.0),
         ]
     ).write_parquet(paths.interim_markets_file)
     trades(
@@ -90,6 +90,8 @@ def inputs(tmp_path: Path) -> DataPaths:
             (ALICE, "41", 1, 1.0, 0.10, False, 30),
             (ALICE, "41", 1, 1.0, 0.20, False, 30),
             (ALICE, "99", 1, 5.0, 0.50, True, 99),
+            (ALICE, "51", 1, 1.0, 0.25, False, 30),
+            (BOB, "31", 1, 3.0, 0.50, False, 20),
         ]
     ).write_parquet(paths.interim_trades_dir / "2024-01.parquet")
     trades(
@@ -108,11 +110,19 @@ def table(inputs: DataPaths) -> pl.DataFrame:
 
 
 @pytest.mark.unit
-def test_one_row_per_account_event(table: pl.DataFrame) -> None:
-    """Fills of one account and event in different months share a row; the event comes from the
-    market table, so fills of tokens in no market are dropped whatever event id the trade files
-    hold; rows are sorted by account and event."""
-    assert table.select("account", "event_id").rows() == [(ALICE, 10), (ALICE, 30), (BOB, 20)]
+def test_one_row_per_account_event_and_month(table: pl.DataFrame) -> None:
+    """An account's fills in an event share a row per month in which the event's markets resolved,
+    whenever the fills were; the event comes from the market table, so fills of tokens in no market
+    are dropped whatever event id the trade files hold; rows are sorted by account, event and
+    month, the row of open markets last."""
+    assert table.select("account", "event_id").rows() == [
+        (ALICE, 10),
+        (ALICE, 30),
+        (ALICE, 30),
+        (BOB, 20),
+        (BOB, 20),
+    ]
+    assert table["resolved_at"].to_list() == [day(2, 10), day(3, 1), day(4, 15), day(2, 5), None]
 
 
 @pytest.mark.unit
@@ -130,12 +140,19 @@ def test_pnl_zero_up_to_rounding_is_zero(table: pl.DataFrame) -> None:
 
 
 @pytest.mark.unit
-def test_pnl_null_until_every_market_resolved(table: pl.DataFrame) -> None:
-    """Bob traded only the resolved market of event 20; its other market is open, so the PnL and
-    the resolution time are null while the activity columns are not."""
-    bob = table.row(2, named=True)
-    assert bob["pnl_nano"] is None and bob["resolved_at"] is None
-    assert (bob["n_trades"], bob["volume"]) == (1, 1.0)
+def test_event_counts_on_its_resolved_markets(table: pl.DataFrame) -> None:
+    """Event 20 counts on its resolved market 2 although market 3 is open: Bob's PnL there is
+    2 × (0 − 0.50) = −1. His fills in the open market form a row of their own, with null PnL and
+    resolution time but its activity; Alice's market 5 adds 1 × (1 − 0.25) in April."""
+    assert table["pnl_nano"].to_list() == [
+        4_800_000_000,
+        0,
+        750_000_000,
+        -1_000_000_000,
+        None,
+    ]
+    open_row = table.row(4, named=True)
+    assert (open_row["n_trades"], open_row["volume"]) == (1, 1.5)
 
 
 @pytest.mark.unit
@@ -143,22 +160,16 @@ def test_activity_columns(table: pl.DataFrame) -> None:
     """Number of fills, of taker fills and USDC volume per account and event; counts are integers
     and the volume an exact sum of micro-dollars (as floats, 0.1 + 0.2 + 0.3 is 0.6000000000000001)."""
     assert table.schema["n_trades"] == table.schema["n_taker"] == pl.Int64
-    assert table["n_trades"].to_list() == [2, 3, 1]
-    assert table["n_taker"].to_list() == [1, 0, 0]
-    assert table["volume"].to_list() == [6.8, 0.6, 1.0]
-
-
-@pytest.mark.unit
-def test_resolved_at_is_last_market_closing(table: pl.DataFrame) -> None:
-    """An event resolves when its last market closes, traded by the account or not."""
-    assert table["resolved_at"].to_list() == [day(2, 10), day(3, 15), None]
+    assert table["n_trades"].to_list() == [2, 3, 1, 1, 1]
+    assert table["n_taker"].to_list() == [1, 0, 0, 0, 0]
+    assert table["volume"].to_list() == [6.8, 0.6, 0.25, 1.0, 1.5]
 
 
 @pytest.mark.unit
 def test_sample_ending_at_a_month_end(inputs: DataPaths) -> None:
-    """Up to 2024-02-29, event 20 resolves on market 2 alone, as its open market 3 is out of the
-    sample: Bob's PnL is 2 × (0 − 0.50) = −1. Event 30 closes in March and is left out. The cut
-    goes to its own file; the full table is not written."""
+    """Up to 2024-02-29, event 20 counts on market 2 alone, as its open market 3 is out of the
+    sample: Bob's PnL is 2 × (0 − 0.50) = −1. Event 30's markets close in March and April, so it is
+    left out. The cut goes to its own file; the full table is not written."""
     out = process_account_events(inputs, date(2024, 2, 29))
     assert out == inputs.account_events_file(date(2024, 2, 29))
     assert not inputs.interim_account_events_file.exists()
@@ -167,6 +178,17 @@ def test_sample_ending_at_a_month_end(inputs: DataPaths) -> None:
         (ALICE, 10, 4_800_000_000, day(2, 10)),
         (BOB, 20, -1_000_000_000, day(2, 5)),
     ]
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("last", [date(2024, 1, 31), date(2024, 2, 29), date(2024, 3, 31)])
+def test_sample_is_the_full_table_up_to_its_month_end(inputs: DataPaths, last: date) -> None:
+    """The paper's sample ending at a month-end has the full table's rows resolved by then: each
+    classification file applies the paper's market rule at its date (#32)."""
+    full = pl.read_parquet(process_account_events(inputs))
+    cut = pl.read_parquet(process_account_events(inputs, last))
+    resolved = full.filter(pl.col("resolved_at").dt.date() <= last)
+    assert cut.rows() == resolved.rows()
 
 
 @pytest.mark.unit
@@ -196,33 +218,21 @@ def test_sample_keeps_the_trade_files_up_to_its_month() -> None:
 
 
 @pytest.mark.unit
-def test_event_resolution() -> None:
-    """An event without a payoff in some market is open, even if that market has closed."""
-    m = markets(
-        [
-            (1, 10, day(1, 5), 1.0),
-            (2, 10, day(1, 9), 0.5),
-            (3, 20, day(1, 5), 1.0),
-            (4, 20, None, None),
-            (5, 30, day(1, 5), None),
-        ]
-    )
-    out = event_resolution(m.lazy()).collect().sort("event_id")
-    assert out.rows() == [(10, day(1, 9)), (20, None), (30, None)]
-
-
-@pytest.mark.unit
-def test_lookup_tables() -> None:
-    """One row per token of a market in an event, with its payoff, and one per event; a token id
-    in two markets is an error."""
-    m = markets([(1, 10, day(1, 5), 1.0), (2, 20, None, None)])
-    tokens, events = lookup_tables(m.lazy())
-    assert tokens.sort("token_id").rows() == [
+def test_token_table() -> None:
+    """One row per token of a market in an event, with its payoff; a market is resolved, at its
+    closing time and in its UTC month, only once both payoffs are known; a token id in two markets
+    is an error."""
+    m = markets([(1, 10, day(1, 31), 1.0), (2, 20, None, None), (3, 30, day(1, 5), None)])
+    tokens = token_table(m.lazy()).sort("token_id")
+    assert tokens.select("token_id", "market_id", "event_id", "payoff").rows() == [
         ("11", 1, 10, 1.0),
         ("12", 1, 10, 0.0),
         ("21", 2, 20, None),
         ("22", 2, 20, None),
+        ("31", 3, 30, None),
+        ("32", 3, 30, None),
     ]
-    assert events.sort("event_id").rows() == [(10, day(1, 5)), (20, None)]
+    assert tokens["resolved_at"].to_list() == [day(1, 31), day(1, 31), None, None, None, None]
+    assert tokens["month"].to_list() == [day(1, 1), day(1, 1), None, None, None, None]
     with pytest.raises(AssertionError, match="several markets"):
-        lookup_tables(pl.concat([m, m.head(1).with_columns(market_id=pl.lit(3, pl.Int64))]).lazy())
+        token_table(pl.concat([m, m.head(1).with_columns(market_id=pl.lit(3, pl.Int64))]).lazy())

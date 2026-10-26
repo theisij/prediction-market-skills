@@ -60,7 +60,7 @@ class DataPaths:
 
     @property
     def interim_account_events_file(self) -> Path:
-        """The account-event table, one row per account and event."""
+        """The account-event table, one row per account, event and month of resolution."""
         return self.interim_dir / "account_events.parquet"
 
     def account_events_file(self, last: date) -> Path:

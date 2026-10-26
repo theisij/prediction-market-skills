@@ -37,7 +37,7 @@ import pytest
 from pmskills.classify import classify
 from pmskills.config import MIN_EVENTS, N_DRAWS, PNL_SCALE
 from pmskills.paths import DEFAULT_DATA_DIR, DataPaths, sql_path
-from pmskills.process.account_events import account_events_sql, lookup_tables, sample
+from pmskills.process.account_events import account_events_sql, sample, token_table
 from pmskills.skill import skill_test
 
 pytestmark = pytest.mark.regression
@@ -64,12 +64,11 @@ def paper_sample(paths: DataPaths) -> tuple[pl.DataFrame, pl.DataFrame, int]:
         sorted(paths.interim_trades_dir.glob("*.parquet")),
         PAPER_LAST,
     )
-    tokens, events = lookup_tables(markets)
+    tokens = token_table(markets)
     listed = ", ".join(sql_path(f) for f in files)
     fills = f"read_parquet([{listed}]) join tokens t"
     with duckdb.connect() as con:
         con.register("tokens", tokens)
-        con.register("events", events)
         account_events = con.execute(account_events_sql(files)).pl()
         times = con.execute(
             f"""select account, count(distinct t.market_id) as num_markets,
@@ -82,7 +81,7 @@ def paper_sample(paths: DataPaths) -> tuple[pl.DataFrame, pl.DataFrame, int]:
     accounts = (
         account_events.group_by("account")
         .agg(
-            num_events=pl.len(),
+            num_events=pl.col("event_id").n_unique(),
             num_trades=pl.col("n_trades").sum(),
             pnl=pl.col("pnl_nano").sum() / PNL_SCALE,
         )
@@ -185,7 +184,7 @@ def test_sample_matches_the_papers(run: dict) -> None:
         "markets": run["n_markets"],
         "events": ae["event_id"].n_unique(),
         "accounts": ae["account"].n_unique(),
-        "account-events": ae.height,
+        "account-events": ae.select("account", "event_id").n_unique(),
     }
     for what, n in new.items():
         assert abs(n / PAPER_SAMPLE[what] - 1) < 0.02, (what, n, PAPER_SAMPLE[what])

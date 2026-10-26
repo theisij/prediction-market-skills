@@ -102,6 +102,21 @@ def test_columns() -> None:
 
 
 @pytest.mark.unit
+def test_event_resolving_over_two_months() -> None:
+    """An event whose markets resolve in January and February enters January's file with the PnL of
+    its January markets and February's with the whole PnL, counted as one event."""
+    table = account_events(
+        [
+            (ALICE, 1, 2.0, 3, 1, datetime(2023, 1, 10, tzinfo=UTC)),
+            (ALICE, 1, -0.5, 1, 0, datetime(2023, 2, 3, tzinfo=UTC)),
+        ]
+    )
+    jan, feb = rows(JAN, table)[ALICE], rows(FEB, table)[ALICE]
+    assert (jan["n_events"], jan["pnl"], jan["n"]) == (1, 2.0, 3)
+    assert (feb["n_events"], feb["pnl"], feb["n"]) == (1, 1.5, 4)
+
+
+@pytest.mark.unit
 def test_row_does_not_depend_on_other_accounts() -> None:
     """An account's row is the same with and without other accounts in the table, which lets a
     later incremental update reuse rows of the previous file."""
@@ -112,12 +127,19 @@ def test_row_does_not_depend_on_other_accounts() -> None:
 @pytest.mark.unit
 def test_files_equal_the_test_from_scratch() -> None:
     """Each month-end's file equals the skill test and classification run on the account-events
-    resolved by that month-end, also in February, when no event resolves and the rows carry over."""
+    resolved by that month-end, also in February, when no event resolves and the rows carry over,
+    and for events with markets resolved in both January and March."""
     resolution = [datetime(2023, m, 1 + 9 * k, tzinfo=UTC) for m in (1, 3) for k in range(3)]
     events = [
         (account, e, ((7 * e + i) % 11 - 4.5) / 3, 1, 0, resolution[(e + i) % len(resolution)])
         for i, account in enumerate((ALICE, BOB))
         for e in range(40)
+    ]
+    # Every third event has a second row, in the other month (resolution 0-2 are in January).
+    events += [
+        (account, e, 0.5, 1, 0, resolution[(e + i + 3) % len(resolution)])
+        for i, account in enumerate((ALICE, BOB))
+        for e in range(0, 40, 3)
     ]
     table = account_events(events)
     months = account_months(table, date(2023, 3, 31))
