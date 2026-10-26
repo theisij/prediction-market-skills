@@ -233,14 +233,15 @@ def main() -> None:
         "eventless_blocks_with_hidden_events": hidden[:20],
     }
 
-    raw = (
-        pl.scan_parquet(f"{a.raw}/*.parquet")
-        .with_columns(bn=pl.col("blockNumber").str.slice(2).str.to_integer(base=16))
-        .collect()
-    )
     rng = random.Random(a.seed)
     top = sorted(per_block, key=per_block.get, reverse=True)[: a.top_blocks]
     sample = sorted(set(rng.sample(range(lo, hi + 1), a.random_blocks)) | {lo, hi} | set(top))
+    raw = (
+        pl.scan_parquet(f"{a.raw}/*.parquet")
+        .with_columns(bn=pl.col("blockNumber").str.slice(2).str.to_integer(base=16))
+        .filter(pl.col("bn").is_in(sample))
+        .collect()
+    )
     rc = receipts_check(rpc, sample, heads, raw)
     rc["max_events_in_a_block"] = per_block[top[0]]
 

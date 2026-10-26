@@ -12,10 +12,11 @@ t() { echo "$(date -u +%T) $*"; }
 t "decode both extractions with the current code"
 for x in A B; do $PY ../collector/decode.py "$WEEK/extract_$x/raw" "$WEEK/extract_$x/order_filled.parquet"; done
 
-t "files A, files B, chain checks (parallel)"
-$PY files.py --raw "$WEEK/extract_A/raw" --decoded "$WEEK/extract_A/order_filled.parquet" $BLK > "$V/files_A.json" &
-$PY files.py --raw "$WEEK/extract_B/raw" --decoded "$WEEK/extract_B/order_filled.parquet" $BLK > "$V/files_B.json" &
-$PY chain.py --raw "$WEEK/extract_A/raw" --decoded "$WEEK/extract_A/order_filled.parquet" $BLK --out "$V" > "$V/chain.json"
+t "files A then files B (each ~100 GB peak), chain checks alongside"
+$PY chain.py --raw "$WEEK/extract_A/raw" --decoded "$WEEK/extract_A/order_filled.parquet" $BLK --out "$V" > "$V/chain.json" &
+for x in A B; do
+  $PY files.py --raw "$WEEK/extract_$x/raw" --decoded "$WEEK/extract_$x/order_filled.parquet" $BLK > "$V/files_$x.json"
+done
 wait
 
 t "independent extractions, external sources, wzsg (parallel)"

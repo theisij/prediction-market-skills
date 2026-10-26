@@ -65,7 +65,7 @@ def decode(raw: pl.LazyFrame) -> pl.LazyFrame:
 
 def decode_dir(raw_dir: str) -> pl.DataFrame:
     """Decode RAW/*.parquet into the final table, sorted by (block_number, log_index)."""
-    df = decode(pl.scan_parquet(f"{raw_dir}/*.parquet")).collect(engine="streaming")
+    df = decode(pl.scan_parquet(f"{raw_dir}/*.parquet")).collect()
     if df["_overflow"].any():
         raise ValueError(f"{df['_overflow'].sum()} logs have amounts beyond Int64")
     # tokenId: 256-bit, few distinct values, so convert the uniques in Python
