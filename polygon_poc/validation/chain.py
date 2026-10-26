@@ -6,10 +6,13 @@ Needs pycryptodome, rlp and trie (uv run --with ...). Writes DIR/headers.parquet
 [A, B]) for canonical.py. Checks, each PASS or FAIL with its numbers:
 - header_chain: headers A..B are contiguous and each parentHash is the previous block's hash.
 - event_headers: every event's block hash and timestamp equal its block header's.
-- bloom_completeness: every block with events has the exchange address and OrderFilled topic in
-  its logsBloom; every block without events whose bloom matches both is re-read through
-  eth_getBlockReceipts, which must show no exchange OrderFilled log. A bloom never misses a log,
-  so this proves no block of the week lost its events.
+- bloom_completeness: every block with events has the OrderFilled topic and each of its exchanges'
+  addresses in its logsBloom; every block whose bloom also matches the topic and an exchange with
+  no event captured there (in blocks without events or alongside other exchanges' events) is
+  re-read through eth_getBlockReceipts, which must show no OrderFilled log of that exchange. A
+  bloom never misses a log, so this proves no block lost all of an exchange's events; losing some
+  of one exchange's events in a block is covered by receipts_root (sample), the second extraction
+  and the wzsg comparison.
 - receipts_root: for a sample of blocks (seeded random plus the blocks with the most events), the
   receipts from eth_getBlockReceipts are RLP-encoded (EIP-2718 typed envelopes), put in a
   Merkle-Patricia trie keyed by rlp(index), and the trie root must equal the header's
@@ -92,6 +95,12 @@ def encode_receipt(r: dict) -> bytes:
     )
     t = int(r.get("type", "0x0"), 16)
     return body if t == 0 else bytes([t]) + body
+
+
+def receipt_contracts(n: int) -> tuple[int, set[str]]:
+    """The exchanges with an OrderFilled log in block n, from its receipts."""
+    assert _rpc is not None
+    return n, {lg[4] for lg in exchange_logs(_rpc.call("eth_getBlockReceipts", [hex(n)]))}
 
 
 def receipts_root(receipts: list[dict]) -> str:
@@ -212,25 +221,30 @@ def main() -> None:
     }
     topic_bits = bloom_bits(bytes.fromhex(ORDER_FILLED[2:]))
     addr_bits = {c: bloom_bits(bytes.fromhex(c[2:])) for c in EXCHANGES}
-    missing_in_bloom, candidates = 0, []
+    missing_in_bloom, candidates = 0, {}  # block -> exchanges with events captured there
     for n, bloom_hex in heads.select("number", "logsBloom").iter_rows():
         bloom = bytes.fromhex(bloom_hex[2:])
-        if n in per_block:
-            ok = in_bloom(bloom, topic_bits) and all(
-                in_bloom(bloom, addr_bits[c]) for c in EXCHANGES if (n, c) in contracts_in_block
-            )
-            missing_in_bloom += not ok
-        elif in_bloom(bloom, topic_bits) and any(in_bloom(bloom, v) for v in addr_bits.values()):
-            candidates.append(n)
-    hidden = [n for n in candidates if exchange_logs(rpc.call("eth_getBlockReceipts", [hex(n)]))]
+        have = {c for c in EXCHANGES if (n, c) in contracts_in_block}
+        if have and not (
+            in_bloom(bloom, topic_bits) and all(in_bloom(bloom, addr_bits[c]) for c in have)
+        ):
+            missing_in_bloom += 1
+        if in_bloom(bloom, topic_bits) and any(
+            in_bloom(bloom, addr_bits[c]) for c in EXCHANGES if c not in have
+        ):
+            candidates[n] = have
+    with Pool(a.workers, init, (a.rpc,)) as pool:
+        found = dict(pool.imap_unordered(receipt_contracts, candidates, chunksize=16))
+    hidden = sorted(n for n, have in candidates.items() if found[n] - have)
     bloom = {
         "pass": missing_in_bloom == 0 and not hidden,
         "blocks": heads.height,
         "blocks_with_events": len(per_block),
         "blocks_without_events": heads.height - len(per_block),
         "event_blocks_missing_from_bloom": missing_in_bloom,
-        "eventless_bloom_matches_rechecked": len(candidates),
-        "eventless_blocks_with_hidden_events": hidden[:20],
+        "bloom_matches_rechecked": len(candidates),
+        "bloom_matches_rechecked_in_blocks_with_events": sum(bool(h) for h in candidates.values()),
+        "blocks_with_hidden_events": hidden[:20],
     }
 
     rng = random.Random(a.seed)

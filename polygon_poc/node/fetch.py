@@ -6,7 +6,7 @@ Usage: python fetch.py URL OUT [--conns 64] [--chunk-mb 256]
 To a file, each chunk is written in place with pwrite and finished chunks are recorded in
 OUT.done, so a killed run resumes. With OUT = "-" the file is streamed to stdout in order (at most
 2 x conns chunks held in memory), so extraction runs while the download is still going; a stream
-does not resume. Progress and the final average rate go to stdout (file) or stderr (stream).
+does not resume, and a chunk that fails all its retries ends the process with exit code 1. Progress and the final average rate go to stdout (file) or stderr (stream).
 """
 
 import argparse
@@ -60,7 +60,11 @@ def stream(url: str, size: int, chunk: int, conns: int) -> None:
             del buf[pos - starts[i] :]  # a retry restarts at pos; drop anything past it
             buf.extend(b)
 
-        fetch_chunk(url, sink, starts[i], min(starts[i] + chunk, size) - 1)
+        try:
+            fetch_chunk(url, sink, starts[i], min(starts[i] + chunk, size) - 1)
+        except Exception as e:  # noqa: BLE001 - the writer would wait for chunk i forever
+            print(f"FAILED: {e}", file=sys.stderr, flush=True)
+            os._exit(1)  # non-zero exit fails the `| lz4 | tar` pipeline under pipefail
         with cond:
             ready[i] = buf
             cond.notify_all()

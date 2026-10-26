@@ -35,8 +35,15 @@ fi
 sed -i -e 's#^external_address = .*#external_address = ""#' -e 's#^moniker = .*#moniker = "poc"#' "$H/config/config.toml"
 sed -i -e 's#tcp://0.0.0.0:1317#tcp://127.0.0.1:1317#' -e 's#localhost:9090#127.0.0.1:9090#' -e 's#0.0.0.0:9090#127.0.0.1:9090#' \
        -e 's#^comet_bft_rpc_url = .*#comet_bft_rpc_url = "http://127.0.0.1:26657"#' "$H/config/app.toml"
-# Mainnet genesis (4 GB), fetched in parallel ranges.
-[ -s "$H/config/genesis.json" ] || python3 "$HERE/fetch.py" https://storage.googleapis.com/mainnet-heimdallv2-genesis/migrated_dump-genesis.json "$H/config/genesis.json" --conns 32 | tail -1
-[ -f "$H/config/genesis.sha512.ok" ] || { curl -sSfL https://storage.googleapis.com/mainnet-heimdallv2-genesis/migrated_dump-genesis.json.sha512 | awk "{print \$1\"  $H/config/genesis.json\"}" | sha512sum -c - && touch "$H/config/genesis.sha512.ok"; }
+# Mainnet genesis (4 GB), fetched in parallel ranges until its SHA-512 checks out; fetch.py resumes
+# an interrupted download from genesis.json.done. A file that fails the check is removed, so the
+# next run downloads it afresh.
+G=https://storage.googleapis.com/mainnet-heimdallv2-genesis/migrated_dump-genesis.json
+if [ ! -f "$H/config/genesis.sha512.ok" ]; then
+  python3 "$HERE/fetch.py" "$G" "$H/config/genesis.json" --conns 32 | tail -1
+  curl -sSfL "$G.sha512" | awk "{print \$1\"  $H/config/genesis.json\"}" | sha512sum -c - \
+    || { rm -f "$H/config/genesis.json" "$H/config/genesis.json.done"; echo "genesis checksum failed"; exit 1; }
+  touch "$H/config/genesis.sha512.ok"
+fi
 sed "s#NODE#$NODE#g" "$HERE/bor_config.toml" > "$NODE/bor_config.toml"
 echo "setup done"

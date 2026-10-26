@@ -4,7 +4,9 @@
 
 The range is cut into units of `--unit` blocks. Each unit is one file, RAW/{first}_{last}.parquet
 (written to a temp name, then renamed), so a file's presence is the checkpoint and a restart skips
-finished units. A unit's eth_getLogs call is split in half on any error until it succeeds, which
+finished units; files from another --start or --unit stop the run, so units never overlap.
+The run also stops if the node lacks part of the range (past its head, or no receipts at --start).
+A unit's eth_getLogs call is split in half on any error until it succeeds, which
 adapts the batch size to dense blocks. Every JSON field is kept as the node returned it (hex
 strings); decode.py parses them.
 
@@ -106,7 +108,7 @@ def fetch_unit(job: tuple[int, int, str]) -> dict:
     t1 = time.perf_counter()
     df = pl.DataFrame([{k: lg.get(k) for k in RAW_SCHEMA} for lg in logs], schema=RAW_SCHEMA)
     t2 = time.perf_counter()
-    path = os.path.join(out, f"{a:010d}_{b:010d}.parquet")
+    path = os.path.join(out, unit_name(a, b))
     df.write_parquet(path + ".tmp", compression="zstd")
     os.replace(path + ".tmp", path)
     t3 = time.perf_counter()
@@ -117,6 +119,36 @@ def fetch_unit(job: tuple[int, int, str]) -> dict:
         "bytes": rpc.bytes_in - b0, "rpc_s": t1 - t0, "frame_s": t2 - t1, "write_s": t3 - t2,
         "lat_mean": sum(lat) / len(lat), "lat_max": max(lat), "done_at": time.time(),
     }  # fmt: skip
+
+
+def units(start: int, end: int, unit: int) -> list[tuple[int, int]]:
+    """The (first, last) block ranges that tile [start, end] in steps of unit."""
+    return [(s, min(s + unit - 1, end)) for s in range(start, end + 1, unit)]
+
+
+def unit_name(first: int, last: int) -> str:
+    """File name of a unit."""
+    return f"{first:010d}_{last:010d}.parquet"
+
+
+def check_range(rpc: RPC, start: int, end: int) -> str | None:
+    """Why the node cannot serve [start, end], or None. Past its head, or below its oldest
+    receipts, eth_getLogs may return [] instead of an error, which would be stored as empty units."""
+    head = int(rpc.call("eth_blockNumber", []), 16)
+    if end > head:
+        return f"--end {end} is past the node's head {head}"
+    try:
+        receipts = rpc.call("eth_getBlockReceipts", [hex(start)])
+    except Exception as e:  # noqa: BLE001 - any error means the node lacks the block's receipts
+        receipts = e
+    if not isinstance(receipts, list):
+        return f"the node has no receipts for --start {start}: {receipts!r}"
+    return None
+
+
+def off_grid(existing: set[str], grid: list[tuple[int, int]]) -> list[str]:
+    """Existing unit files that are not units of the current grid (another --start or --unit)."""
+    return sorted(existing - {unit_name(a, b) for a, b in grid})
 
 
 def main() -> None:
@@ -130,13 +162,17 @@ def main() -> None:
     p.add_argument("--out", required=True)
     a = p.parse_args()
 
+    if why := check_range(RPC(a.rpc), a.start, a.end):
+        sys.exit(why)
     os.makedirs(a.out, exist_ok=True)
     done = {f for f in os.listdir(a.out) if f.endswith(".parquet")}
-    jobs = [
-        (s, min(s + a.unit - 1, a.end), a.out)
-        for s in range(a.start, a.end + 1, a.unit)
-        if f"{s:010d}_{min(s + a.unit - 1, a.end):010d}.parquet" not in done
-    ]
+    grid = units(a.start, a.end, a.unit)
+    if stray := off_grid(done, grid):
+        sys.exit(
+            f"{len(stray)} files in {a.out} (e.g. {stray[0]}) are not on this run's grid: "
+            "rerun with the same --start and --unit, or use a new --out"
+        )
+    jobs = [(x, y, a.out) for x, y in grid if unit_name(x, y) not in done]
     t0, n, failed = time.time(), 0, 0
     with (
         Pool(a.workers, init, (a.rpc,)) as pool,

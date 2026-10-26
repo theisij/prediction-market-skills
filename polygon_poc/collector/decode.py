@@ -2,7 +2,7 @@
 
     python decode.py RAW OUT.parquet
 
-Columns follow the V2 ABI (contracts.py). Amounts and fees are uint256 on chain; they are stored as
+Columns follow the exchange-V2 ABI (contracts.py). Amounts and fees are uint256 on chain; they are stored as
 Int64 after checking that the high bits are zero (6-decimal amounts need ~40 bits), so an overflow
 fails loudly instead of truncating. tokenId uses the full 256 bits and is stored as a decimal string.
 """

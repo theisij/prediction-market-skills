@@ -137,25 +137,29 @@ def local_headers(local: RPC, a: int, b: int) -> pl.DataFrame:
     )
 
 
+def first_answering(eths: list[RPC]) -> tuple[RPC, int]:
+    """The first Ethereum RPC that answers RootChain.currentHeaderBlock(), and its answer."""
+    call = [{"to": ROOT_CHAIN, "data": selector("currentHeaderBlock()")}, "latest"]
+    for e in eths:
+        try:
+            return e, int(retry_call(e, "eth_call", call, tries=3), 16)
+        except Exception as err:  # noqa: BLE001 - try the next source
+            print(f"{e.url}: {err!r}", file=sys.stderr)
+    raise RuntimeError("no Ethereum RPC answered")
+
+
 def ethereum_checkpoints(heads: pl.DataFrame, a: int, b: int, local_url: str) -> dict:
     """Verify every checkpoint overlapping [a, b] against roots recomputed from local headers."""
     eths = [RPC(u, timeout=30) for u in ETH_RPCS]
     local = RPC(local_url, timeout=600)
-    cur = int(
-        retry_call(
-            eths[0],
-            "eth_call",
-            [{"to": ROOT_CHAIN, "data": selector("currentHeaderBlock()")}, "latest"],
-        ),
-        16,
-    )
+    first, cur = first_answering(eths)
 
     def first_ending_at(block: int) -> int:
         """Smallest checkpoint id whose end block is >= block."""
         lo, hi = 1, cur // CHECKPOINT_STEP
         while lo < hi:
             mid = (lo + hi) // 2
-            if header_block(eths[0], mid * CHECKPOINT_STEP)[2] >= block:
+            if header_block(first, mid * CHECKPOINT_STEP)[2] >= block:
                 hi = mid
             else:
                 lo = mid + 1
@@ -227,10 +231,18 @@ def main() -> None:
     p.add_argument("--seed", type=int, default=20260713)
     a = p.parse_args()
     heads = pl.read_parquet(a.headers)
-    out = {
-        "external_rpc": external_rpc(heads, a.start_block, a.end_block, a.samples, a.seed),
-        "ethereum_checkpoints": ethereum_checkpoints(heads, a.start_block, a.end_block, a.rpc),
+    checks = {
+        "external_rpc": lambda: external_rpc(heads, a.start_block, a.end_block, a.samples, a.seed),
+        "ethereum_checkpoints": lambda: ethereum_checkpoints(
+            heads, a.start_block, a.end_block, a.rpc
+        ),
     }
+    out = {}
+    for name, check in checks.items():
+        try:
+            out[name] = check()
+        except Exception as e:  # noqa: BLE001 - a source failing must not lose the other check
+            out[name] = {"pass": False, "status": "NOT VERIFIED", "error": repr(e)}
     out["all_pass"] = all(v["pass"] for v in out.values())
     print(json.dumps(out, indent=1))
 

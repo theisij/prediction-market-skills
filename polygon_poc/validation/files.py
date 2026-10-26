@@ -19,6 +19,7 @@ Needs eth-abi (uv run --with eth-abi). Checks, each PASS or FAIL with its number
 import argparse
 import json
 import os
+import random
 import sys
 
 import polars as pl
@@ -41,13 +42,20 @@ SCHEMA = {
 DATA_TYPES = ["uint8", "uint256", "uint256", "uint256", "uint256", "bytes32", "bytes32"]
 
 
-def manifest_coverage(raw: str, a: int, b: int) -> dict:
-    """Check the manifest: all units ok, exact tiling of [a, b], files match their records."""
+def latest_records(raw: str) -> dict[tuple[int, int], dict]:
+    """The last manifest record of every unit, keyed by (first, last): a rerun's record supersedes
+    the earlier one (a failed unit retried and now ok)."""
     recs: dict[tuple[int, int], dict] = {}
     with open(os.path.join(raw, "_manifest.jsonl")) as f:
         for line in f:
             r = json.loads(line)
-            recs[(r["first"], r["last"])] = r  # a rerun's record supersedes the earlier one
+            recs[(r["first"], r["last"])] = r
+    return recs
+
+
+def manifest_coverage(raw: str, a: int, b: int) -> dict:
+    """Check the manifest: all units ok, exact tiling of [a, b], files match their records."""
+    recs = latest_records(raw)
     ok = sorted(k for k, r in recs.items() if r["status"] == "ok")
     failed = sorted(k for k, r in recs.items() if r["status"] != "ok")
     gaps = [(p[1], q[0]) for p, q in zip(ok, ok[1:], strict=False) if q[0] != p[1] + 1]
@@ -158,7 +166,9 @@ def parquet_check(path: str, dec: pl.DataFrame) -> dict:
 def abi_independent(raw: str, dec: pl.DataFrame, n: int, seed: int) -> dict:
     """Decode a random sample of raw logs with eth-abi and compare every field exactly."""
     lf = raw_frame(raw).drop("file", "unit_first", "unit_last", "bn")
-    sample = lf.collect().sample(n=n, seed=seed)
+    rows = lf.select(pl.len()).collect().item()
+    idx = random.Random(seed).sample(range(rows), min(n, rows))  # only these rows are read
+    sample = lf.with_row_index("_i").filter(pl.col("_i").is_in(idx)).drop("_i").collect()
     ours = {
         (r["transaction_hash"], r["log_index"]): r
         for r in dec.join(

@@ -15,7 +15,7 @@ PY="$HOME/.local/bin/uv run --no-sync --project $HOME/pm-polygon-poc python"
 mkdir -p "$OUT"
 echo "host $(hostname) start $(date -u +%FT%TZ) blocks $START-$END workers $W unit $UNIT"
 /usr/bin/time -v $PY fetch.py --start "$START" --end "$END" --out "$OUT/raw" --workers "$W" --unit "$UNIT" \
-  2> "$OUT/fetch_time.txt" | tee "$OUT/fetch.log"
+  2> "$OUT/fetch_time.txt" | tee -a "$OUT/fetch.log"   # -a: a resumed run keeps every run's summary
 /usr/bin/time -v $PY decode.py "$OUT/raw" "$OUT/order_filled.parquet" 2> "$OUT/decode_time.txt" | tee "$OUT/decode.log"
 du -s --block-size=1M "$OUT/raw" "$OUT/order_filled.parquet"
 echo "done $(date -u +%FT%TZ)"

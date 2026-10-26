@@ -46,7 +46,7 @@ exchange addresses and topic0.
 | 6 | Independent extraction (A: 1,000-block batches, 16 workers; B: 100-block batches, 4 workers) | PASS | Same 38,147,616 event ids; decoded tables identical; Parquet files byte-identical (SHA-256 `922fba96…87113`) |
 | 7 | External dataset (wzsg) | PASS | Covers the week; same 37,909,477 exchange-V2 events, same per-contract and daily counts, same 13,825,753 transaction hashes, 0 events on one side only, 0 differences in 12 fields |
 | 8a | One decoded event per raw log | PASS | Raw and decoded key sets equal, 38,147,616 each |
-| 8b | Fields match the V2 ABI (independent decoder) | PASS | eth-abi decoded 200,000 seeded raw logs; all 16 compared fields equal, amounts compared as exact integers |
+| 8b | Fields match the exchange-V2 ABI (independent decoder) | PASS | eth-abi decoded 200,000 seeded raw logs; all 16 compared fields equal, amounts compared as exact integers |
 | 8c | Block timestamps and hashes | PASS | All 38,147,616 events: block hash and timestamp equal their header's |
 | 8d | Deterministic decoding | PASS | Decoding the raw files again gives a frame equal to the stored Parquet (A and B) |
 | 9 | Parquet integrity | PASS | Reads in full; schema as specified; 0 nulls; 0 duplicate keys; 38,147,616 rows = manifest total = raw rows; SHA-256 recorded |

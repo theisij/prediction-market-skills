@@ -25,7 +25,20 @@ echo "bor uses heimdall ${HEIMDALL_URL:-http://127.0.0.1:1317}, extra args: ${BO
 #   BOR_ARGS="--maxpeers 0 --nodiscover --history.logs.disable"
 "$B/bor" server --config "$NODE/bor_config.toml" ${HEIMDALL_URL:+--bor.heimdall "$HEIMDALL_URL"} ${BOR_ARGS:-} > "$L/bor_$SLURM_JOB_ID.log" 2>&1 &
 BP=$!
-trap 'kill -INT $BP; wait $BP; kill -INT $HP; wait $HP' TERM INT
+# stop PID SECS [LOG]: SIGINT, then SIGKILL after SECS (counted from "Blockchain stopped" in LOG if
+# given). Bor persists its state and logs "Blockchain stopped", then can idle forever without
+# exiting, holding the datadir lock; pebble's WAL makes the kill safe at that point.
+stop() {
+  kill -INT "$1" 2>/dev/null
+  for ((t = 0; t < 600; t++)); do
+    kill -0 "$1" 2>/dev/null || return 0
+    if [ -z "${3:-}" ] || grep -q "Blockchain stopped" "$3"; then ((t >= $2)) && break; fi
+    sleep 1
+  done
+  echo "killing $1 $(date -u +%FT%TZ)"; kill -9 "$1" 2>/dev/null; wait "$1" 2>/dev/null
+}
+BLOG=$L/bor_$SLURM_JOB_ID.log
+trap 'stop $BP 60 "$BLOG"; stop $HP 60; exit 0' TERM INT
 
 rpc() { curl -s -m 10 -H 'content-type: application/json' -d "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"$1\",\"params\":${2:-[]}}" http://127.0.0.1:8545; }
 echo "utc,block,block_ts,peers,bor_rss_gb,heimdall_rss_gb,disk_gb,p2p_in_gb,p2p_out_gb" > "$L/resources_$SLURM_JOB_ID.csv"
@@ -37,6 +50,8 @@ while kill -0 $BP 2>/dev/null; do
   rb=$(awk '/VmRSS/{printf "%.1f",$2/1048576}' /proc/$BP/status); rh=$(awk '/VmRSS/{printf "%.1f",$2/1048576}' /proc/$HP/status)
   (( i % 10 == 0 )) && disk=$(du -s --block-size=1G "$NODE/bor" "$NODE/heimdall" | awk '{s+=$1} END{print s}')
   echo "$(date -u +%FT%TZ),${blk:-,},$peers,$rb,$rh,$disk,${p2p:-,}" >> "$L/resources_$SLURM_JOB_ID.csv"
-  i=$((i+1)); sleep 60
+  # Bor stopped by a SIGINT sent to it directly (pkill): enforce the same bounded exit
+  grep -q "Blockchain stopped" "$BLOG" && stop $BP 60 "$BLOG"
+  i=$((i+1)); sleep 60 & wait $!   # wait, unlike sleep, is interrupted by the trap
 done
-echo "bor exited $(date -u +%FT%TZ)"; tail -30 "$L/bor_$SLURM_JOB_ID.log"; kill -INT $HP; wait $HP
+echo "bor exited $(date -u +%FT%TZ)"; tail -30 "$BLOG"; stop $HP 60

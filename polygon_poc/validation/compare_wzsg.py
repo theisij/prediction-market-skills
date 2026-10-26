@@ -61,6 +61,12 @@ def daily(lf: pl.LazyFrame, ts: str) -> dict[str, int]:
     return dict(d.iter_rows())
 
 
+def field_mismatches(both: pl.DataFrame) -> dict[str, int]:
+    """Per field, the joined rows where ours and wzsg's (suffix _ref) differ; a null on one side
+    counts as a difference."""
+    return {f: int(both[f].ne_missing(both[f"{f}_ref"]).sum()) for f in FIELDS}
+
+
 def main() -> None:
     """Print row counts, the one-sided keys and the per-field mismatch counts as JSON."""
     ours_path, wzsg_dir, a, b = sys.argv[1], sys.argv[2], int(sys.argv[3]), int(sys.argv[4])
@@ -88,7 +94,7 @@ def main() -> None:
     only_ours = ours.join(ref, on=key, how="anti")
     only_ref = ref.join(ours, on=key, how="anti")
     both = ours.join(ref, on=key, how="inner", suffix="_ref")
-    mismatch = {f: int(both[f].ne_missing(both[f"{f}_ref"]).sum()) for f in FIELDS}  # null != value
+    mismatch = field_mismatches(both)
     out = {
         "rows_ours": ours.height,
         "rows_wzsg": ref.height,

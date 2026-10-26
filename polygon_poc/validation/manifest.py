@@ -24,6 +24,7 @@ from Crypto.Hash import keccak
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "collector"))
 from contracts import EXCHANGES, ORDER_FILLED, ORDER_FILLED_SIG  # noqa: E402
+from files import latest_records  # noqa: E402
 from rpc import RPC  # noqa: E402
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -79,16 +80,18 @@ def sha256(path: str) -> str:
 
 def extraction(d: str) -> dict:
     """Configuration and totals of one extraction directory, from its manifest and logs."""
-    recs = [json.loads(x) for x in Path(d, "raw", "_manifest.jsonl").read_text().splitlines()]
-    summary = json.loads(Path(d, "fetch.log").read_text().strip().splitlines()[-1])
+    ok = [r for r in latest_records(os.path.join(d, "raw")).values() if r["status"] == "ok"]
+    # fetch.log is appended to by every run (resumes included); its JSON lines are run summaries
+    runs = [json.loads(x) for x in Path(d, "fetch.log").read_text().splitlines() if x[:1] == "{"]
     return {
         "dir": d,
-        "workers": recs[0]["workers"],
-        "batch_blocks": recs[0]["unit"],
-        "rpc": recs[0]["rpc"],
-        "units": len(recs),
-        "events": summary["logs"],
-        "wall_s": summary["wall_s"],
+        "workers": sorted({r["workers"] for r in ok}),
+        "batch_blocks": sorted({r["unit"] for r in ok}),
+        "rpc": sorted({r["rpc"] for r in ok}),
+        "units": len(ok),
+        "events": sum(r["logs"] for r in ok),
+        "runs": len(runs),
+        "wall_s": sum(r["wall_s"] for r in runs),
         "decoded_parquet_sha256": sha256(os.path.join(d, "order_filled.parquet")),
     }
 
