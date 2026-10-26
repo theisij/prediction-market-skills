@@ -66,7 +66,11 @@ def main() -> None:
     ours_path, wzsg_dir, a, b = sys.argv[1], sys.argv[2], int(sys.argv[3]), int(sys.argv[4])
     ours_lf = pl.scan_parquet(ours_path).filter(pl.col("exchange").is_in(["ctf_v2", "negrisk_v2"]))
     wz_lf = pl.scan_parquet(f"{wzsg_dir}/**/*.parquet", hive_partitioning=True)
-    span = wz_lf.select(pl.col("block_number").min(), pl.col("block_number").max()).collect().row(0)
+    span = (
+        wz_lf.select(lo=pl.col("block_number").min(), hi=pl.col("block_number").max())
+        .collect()
+        .row(0)
+    )
     if not (span[0] <= a and span[1] >= b):
         print(json.dumps({"status": "NOT VERIFIED", "pass": False, "wzsg_blocks": span}))
         return
