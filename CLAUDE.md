@@ -122,6 +122,20 @@ timestamp and skips that second's rows already stored, so requests never overlap
 1.20B fills, 122k queries (0.6% retried), 130 GB gzipped. Of the two V1 indexers, StakeSquid has
 been down since about May 2026, so Ellipfra served everything.
 
+`exchange_v2/` reads exchange V2 `OrderFilled` logs from our own Polygon node (Bor + Heimdall,
+`polygon_poc/node/`; `eth_getLogs` on `--rpc`, default `127.0.0.1:8545`), so `download
+trades-exchange-v2` runs inside the node's Slurm allocation (`srun --jobid --overlap`). Each month
+is a grid of 1000-block units anchored at its first block (16 workers fetched 38M logs in 228 s in
+the POC); the current month stops at the node's `finalized` block, so the grid never moves and
+later runs only add units. Only RPC clients belong in the node job: a 144 GB check there
+OOM-killed Bor and Heimdall. `decode_dir` finishes each batch of 100 unit files on its own
+(token ids, sort), since a month-wide pass needs 221 GB (May 2026, 191M logs). Exchange V2 took
+fills from 2026-04-03, before the cutover (7,769 fills, ~$102k); they are kept. The Hugging Face
+dataset `wzsg/polymarket-orderfilled-v2` (blocks 86,127,122 to 91,397,218) matches every fill but
+lacks 354 whole blocks of 2026-05-03 (45,883 fills; dRPC and 1RPC return our counts), and its
+`builder` and `metadata` fields are zero to early May. The Protocol V2 proxy's fills match no
+market in the market table (0.4-0.6% of fills from June 2026).
+
 "V2" means three things at Polymarket; never write a bare "V2":
 - **Exchange V1 / exchange V2** (Polymarket: "CLOB V2"): the exchange contracts trades settle on.
   Exchange V2 went live 2026-04-28 ~11:00 UTC; the V1 exchanges have emitted no `OrderFilled`

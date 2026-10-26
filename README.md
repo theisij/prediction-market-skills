@@ -148,7 +148,7 @@ Validation
 
 Exchange V2, once the V1 pipeline is done and tested
 
-12. [ ] **Exchange V2 trades.** (#13) Fills from the V2 exchanges (live 2026-04-28) from the community V2 orderbook subgraph, checked against the Polygon logs, mapped to the same trade-table columns. Until then 2026-03-31 is the last complete classification file.
+12. [x] **Exchange V2 trades.** (#13) `OrderFilled` logs of the two exchange V2 contracts from our own Polygon node (`exchange_v2/`, `polygon_poc/`), one folder per month of 1000-block units in `data/raw/trades_exchange_v2/`, mapped to the same trade-table columns and joined with the V1 fills in 2026-04. Through 2026-10-24: 903M fills, 70 GB, in 65 min with 16 workers; the trade table of the seven new months in 10 min. Every unit passes the POC file checks, and the fills match the Hugging Face dataset `wzsg/polymarket-orderfilled-v2` to its last block (2026-08-03), except 354 blocks of 2026-05-03 that it lacks (two public RPCs confirm our counts). Classification files now run to 2026-09-30; the old files gain a few accounts (6 in 2023-08-31, 20 in 2026-03-31) from later fills on events already resolved.
 
 ## Legacy code
 

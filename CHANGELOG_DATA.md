@@ -7,10 +7,14 @@ something else changed. Code changes are in [CHANGELOG.md](CHANGELOG.md).
 
 ## Unreleased
 __First data set__ (not yet published):
-- One file per month-end from 2023-01-31 to 2026-03-31, one row per account with an event resolved by that date:
+- One file per month-end from 2023-01-31 to 2026-09-30, one row per account with an event resolved by that date:
   `account_id`, `n`, `n_events`, `taker_share`, `pnl`, `p`, `class` (definitions in [docs/guide.md](docs/guide.md)).
-- Fills from the exchange V1 contracts only. Exchange V2 went live 2026-04-28, so 2026-03-31 is the last complete
-  month-end until its fills are added ([#13](https://github.com/theisij/prediction-market-skills/issues/13)).
+- Fills from the exchange V1 contracts to the 2026-04-28 cutover and from the two exchange V2 contracts after it
+  ([#13](https://github.com/theisij/prediction-market-skills/issues/13)), including 7,769 exchange V2 fills from
+  2026-04-03 on, before the cutover. Fills on the Protocol V2 proxy (0.4-0.6% of fills from June 2026) match no
+  market in the market table and are left out. Since a file takes all fills on its events, including later ones,
+  the exchange V2 fills on events resolved earlier add 6 accounts to every file from 2023-08-31 and 20 to
+  2026-03-31, and change 37 of its rows.
 - Differences from the paper's classification ([#11](https://github.com/theisij/prediction-market-skills/issues/11)):
   an event enters a file on its markets resolved by that date, the paper's rule applied at every month-end
   ([#32](https://github.com/theisij/prediction-market-skills/issues/32)). Against the earlier rule (an event

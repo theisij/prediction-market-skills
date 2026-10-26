@@ -15,7 +15,7 @@ OrderFilled per maker order plus one for the taker order, so a log is a fill, no
 EXCHANGES: dict[str, str] = {
     "0xe111180000d2663c0091e4f400237545b87b996b": "ctf_v2",
     "0xe2222d279d744050d28e00520010520000310f59": "negrisk_v2",
-    # "Polymarket Protocol V2" exchange proxy, canary markets from October 2026; emits the same
+    # "Polymarket Protocol V2" exchange proxy, canary markets (fills in June 2026); emits the same
     # OrderFilled topic. Fetched and labelled separately, not part of the exchange-V2 target.
     "0xe3333700ca9d93003f00f0f71f8515005f6c00aa": "protocol_v2_proxy",
 }
