@@ -13,6 +13,6 @@ data/processed/*
 !data/**/.gitkeep
 .venv/
 *.egg-info/
-.coverage
+.coverage*
 .pytest_cache/
 .ruff_cache/
