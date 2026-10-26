@@ -63,22 +63,27 @@ def decode(raw: pl.LazyFrame) -> pl.LazyFrame:
     )
 
 
-def main() -> None:
-    """Decode RAW/*.parquet into OUT, timing the decode and the write separately."""
-    raw_dir, out = sys.argv[1], sys.argv[2]
-    t0 = time.perf_counter()
-    df = decode(pl.scan_parquet(f"{raw_dir}/*.parquet")).collect()
+def decode_dir(raw_dir: str) -> pl.DataFrame:
+    """Decode RAW/*.parquet into the final table, sorted by (block_number, log_index)."""
+    df = decode(pl.scan_parquet(f"{raw_dir}/*.parquet")).collect(engine="streaming")
     if df["_overflow"].any():
         raise ValueError(f"{df['_overflow'].sum()} logs have amounts beyond Int64")
     # tokenId: 256-bit, few distinct values, so convert the uniques in Python
     ids = df["token_id_hex"].unique()
     ids_dec = pl.Series([str(int(h, 16)) for h in ids])
-    df = (
+    return (
         df.drop("_overflow")
         .with_columns(token_id=pl.col("token_id_hex").replace_strict(ids, ids_dec))
         .drop("token_id_hex")
         .sort("block_number", "log_index")
     )
+
+
+def main() -> None:
+    """Decode RAW/*.parquet into OUT, timing the decode and the write separately."""
+    raw_dir, out = sys.argv[1], sys.argv[2]
+    t0 = time.perf_counter()
+    df = decode_dir(raw_dir)
     t1 = time.perf_counter()
     df.write_parquet(out, compression="zstd", compression_level=3, row_group_size=1 << 20)
     t2 = time.perf_counter()

@@ -1,16 +1,23 @@
 """Compare our decoded week with the wzsg/polymarket-orderfilled-v2 dataset (Hugging Face).
 
-    python compare_wzsg.py OURS.parquet WZSG_DIR START_BLOCK END_BLOCK > compare.json
+    python compare_wzsg.py OURS.parquet WZSG_DIR START_BLOCK END_BLOCK [RPC] > compare.json
 
 wzsg covers the two exchange-V2 contracts only, so the protocol-V2 proxy is left out of our side.
 Rows are matched on (transaction_hash, log_index); every shared field of the matched rows is
 compared after putting both sides in one form (lower-case hex, amounts as decimal strings).
+Neither side is assumed correct: with RPC given, each event found on one side only (up to 50) is
+looked up in its transaction receipt on that node.
 """
 
 import json
+import os
 import sys
 
 import polars as pl
+
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "collector"))
+from contracts import EXCHANGES, ORDER_FILLED  # noqa: E402
+from rpc import RPC  # noqa: E402
 
 FIELDS = [
     "block_number", "contract", "order_hash", "maker", "taker", "side", "token_id",
@@ -37,12 +44,33 @@ def norm(lf: pl.LazyFrame) -> pl.LazyFrame:
     )
 
 
+def in_receipt(rpc: RPC, tx: str, log_index: int) -> bool:
+    """Whether the transaction's receipt holds an exchange OrderFilled log at log_index."""
+    r = rpc.call("eth_getTransactionReceipt", [tx])
+    return any(
+        int(lg["logIndex"], 16) == log_index
+        and lg["address"] in EXCHANGES
+        and lg["topics"][:1] == [ORDER_FILLED]
+        for lg in (r or {}).get("logs", [])
+    )
+
+
+def daily(lf: pl.LazyFrame, ts: str) -> dict[str, int]:
+    """Event count per UTC day."""
+    d = lf.group_by(day=pl.col(ts).dt.date().cast(pl.String)).len().sort("day").collect()
+    return dict(d.iter_rows())
+
+
 def main() -> None:
     """Print row counts, the one-sided keys and the per-field mismatch counts as JSON."""
     ours_path, wzsg_dir, a, b = sys.argv[1], sys.argv[2], int(sys.argv[3]), int(sys.argv[4])
-    ours = norm(
-        pl.scan_parquet(ours_path).filter(pl.col("exchange").is_in(["ctf_v2", "negrisk_v2"]))
-    ).collect()
+    ours_lf = pl.scan_parquet(ours_path).filter(pl.col("exchange").is_in(["ctf_v2", "negrisk_v2"]))
+    wz_lf = pl.scan_parquet(f"{wzsg_dir}/**/*.parquet", hive_partitioning=True)
+    span = wz_lf.select(pl.col("block_number").min(), pl.col("block_number").max()).collect().row(0)
+    if not (span[0] <= a and span[1] >= b):
+        print(json.dumps({"status": "NOT VERIFIED", "pass": False, "wzsg_blocks": span}))
+        return
+    ours = norm(ours_lf).collect()
     ref = (
         norm(
             pl.scan_parquet(f"{wzsg_dir}/**/*.parquet", hive_partitioning=True).filter(
@@ -69,8 +97,22 @@ def main() -> None:
         "field_mismatches": mismatch,
         "only_ours_blocks": only_ours["block_number"].unique().sort().head(20).to_list(),
         "only_wzsg_blocks": only_ref["block_number"].unique().sort().head(20).to_list(),
+        "unique_tx_ours": ours["transaction_hash"].n_unique(),
+        "unique_tx_wzsg": ref["transaction_hash"].n_unique(),
+        "daily_ours": daily(ours_lf, "block_timestamp"),
+        "daily_wzsg": daily(wz_lf.filter(pl.col("block_number").is_between(a, b)), "datetime"),
+        "wzsg_blocks_downloaded": span,
     }
+    if len(sys.argv) > 5:
+        rpc = RPC(sys.argv[5])
+        out["receipt_lookup"] = {
+            side: {
+                f"{t}:{i}": in_receipt(rpc, t, i) for t, i in df.select(key).head(50).iter_rows()
+            }
+            for side, df in [("only_ours", only_ours), ("only_wzsg", only_ref)]
+        }
     out["pass"] = out["only_ours"] == 0 and out["only_wzsg"] == 0 and not any(mismatch.values())
+    out["status"] = "PASS" if out["pass"] else "FAIL"
     print(json.dumps(out, indent=1))
 
 

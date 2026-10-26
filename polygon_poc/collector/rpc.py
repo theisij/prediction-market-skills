@@ -16,6 +16,8 @@ class RPC:
         """Open a session to `url`."""
         self.url, self.timeout = url, timeout
         self.session = requests.Session()
+        # some public endpoints reject the default python-requests agent
+        self.session.headers["User-Agent"] = "pm-polygon-poc/0.1"
         self.latencies: list[float] = []
         self.bytes_in = 0
 
