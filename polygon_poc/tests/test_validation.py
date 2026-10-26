@@ -1,5 +1,6 @@
 """Validation: receipt and checkpoint roots on real chain data, manifest bookkeeping, comparisons."""
 
+import gzip
 import json
 import os
 import subprocess
@@ -24,7 +25,7 @@ CHECKPOINT_ROOT = "0x6522f9b5dc234c597e50b665f6090615010159e835f4bb2e9df778d01a6
 @pytest.fixture(scope="module")
 def block() -> dict:
     """One real block of the week: its receipts (typed and state-sync), receiptsRoot, logsBloom."""
-    with open(os.path.join(FIXTURES, "block_receipts.json")) as f:
+    with gzip.open(os.path.join(FIXTURES, "block_receipts.json.gz"), "rt") as f:
         return json.load(f)
 
 

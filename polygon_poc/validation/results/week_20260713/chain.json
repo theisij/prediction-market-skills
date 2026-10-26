@@ -17,13 +17,14 @@
   "blocks_with_events": 402858,
   "blocks_without_events": 340,
   "event_blocks_missing_from_bloom": 0,
-  "eventless_bloom_matches_rechecked": 3,
-  "eventless_blocks_with_hidden_events": []
+  "bloom_matches_rechecked": 34565,
+  "bloom_matches_rechecked_in_blocks_with_events": 34562,
+  "blocks_with_hidden_events": []
  },
  "receipts_root": {
   "pass": true,
   "blocks_checked": 252,
-  "receipts_encoded": 35880,
+  "receipts_encoded": 35951,
   "root_matches": {
    "all": 252,
    "last_excluded": 0

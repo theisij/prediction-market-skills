@@ -1,6 +1,6 @@
 {
  "chain_id": 137,
- "client_version": "bor/c003/v2.10.3/linux-amd64/go1.26.8",
+ "client_version": "bor/c002/v2.10.3/linux-amd64/go1.26.8",
  "bor_version": "Version: 2.10.3\nGitCommit: a16f123d9b4f41a552a3a98d93a0340430838576",
  "heimdall_version": "0.12.2",
  "snapshots": {
@@ -33,8 +33,8 @@
    "slurm_state": "COMPLETED      0:0"
   }
  },
- "node_head_block": 96120767,
- "node_head_timestamp": 1792886522,
+ "node_head_block": 96120776,
+ "node_head_timestamp": 1792886535,
  "node_config": "# Bor full node for the POC: PBSS + pebble (matches the PublicNode full snapshot, base + part),\n# RPC on localhost only. Paths are filled in by run_node.sbatch ($/home/ffr7/polygon_node).\nchain = \"mainnet\"\ndatadir = \"/home/ffr7/polygon_node/bor\"\n\"db.engine\" = \"pebble\"\n\"state.scheme\" = \"path\"\n# Full sync: every block is executed against local state. (The PublicNode pruned snapshot\n# is from a stateless node, holds partial state and cannot sync in this mode; see node_setup.md.)\nsyncmode = \"full\"\ngcmode = \"full\"\n\n[heimdall]\n    url = \"http://127.0.0.1:1317\"\n    \"grpc-address\" = \"\"\n\n[p2p]\n    maxpeers = 200\n    port = 30303\n    [p2p.discovery]\n        static-nodes = [ \"enode://48e6326841ce106f6b4e229a1be7e98a1d12be57e328b08cb461f6744ae4e78f5ec2340996ce9b40928a1a90137aadea13e25ca34774b52a3600d13a52c5c7bb@34.185.209.56:30303\",\"enode://8ab6905fe76aa9001adb77135250e918db888cac216870c0e95cf26650d83d31d8c2c93d54c3333e0a2196517c41651d174b743ec3e11f44e595f62b77fec7ba@34.185.162.14:30303\",\"enode://02e0b33cf60fb1f88f853c7c04830156151f4acd1c36173cd3fe1f375801fb4f5be5b3a89c98527915d37ed217752933c3faf4c820df740c9dd681294caebcf6@34.179.171.228:30303\",\"enode://079c387b65b09674825462ea63c528ca996af7b03d19b1b2ab6557347434838067db6dd7ae5e0c2e08d5ba164117f3d7faffbf3e890cb91cffbdf45a433ddfce@35.246.166.189:30303\",\"enode://191d06720948ae0119343e5798098f5b1f95a308174c4119d226da91833bc0176009bcc8bf5012e490500562d4d5b5427c307b01f3485b2e8351ac5afd946864@34.142.28.190:30303\",\"enode://30a4651b245e9a0cec674b9ecb5a06ca01553aa727e14a77d0f1ccdb9e48a975f3be631505f417aae438be545ac3b290cd3ed00bef96efd7fb0fb7f916397b3f@34.39.56.114:30303\",\"enode://b950b98b92e118551d79c7280b97ddfcdf3dacb620367ebd45e8382f8e69390df192055386221025ffd3c03912da2aadf668ae6ea7b35f391d82ef87452b3f02@34.147.169.102:30303\",\"enode://5f6232dc546bf615c7b5bc1c896323340892a1c41097a89a1d38385a5d48bb02f9023377e526911a9da6e4112415aa9f3803cbeeef8243a2bfc4a3d0219ae69e@35.230.142.203:30303\" ]\n        dns = [ \"enrtree://AKUEZKN7PSKVNR65FZDHECMKOJQSGPARGTPPBI7WS2VUL4EGR6XPC@pos.polygon-peers.io\" ]\n\n[jsonrpc]\n    ipcpath = \"/home/ffr7/polygon_node/bor.ipc\"\n    \"rpc.rangelimit\" = 0\n    [jsonrpc.http]\n        enabled = true\n        port = 8545\n        host = \"127.0.0.1\"\n        api = [\"eth\", \"net\", \"web3\", \"bor\", \"debug\"]\n        vhosts = [\"localhost\"]\n\n[cache]\n    cache = 32768\n\n[telemetry]\n    metrics = true\n\n",
  "node_extra_args": [
   "--maxpeers 0 --nodiscover --history.logs.disable"
@@ -54,38 +54,56 @@
  "event_signature": "OrderFilled(bytes32,address,address,uint8,uint256,uint256,uint256,uint256,bytes32,bytes32)",
  "topic0": "0xd543adfd945773f1a62f74f0ee55a5e3b9b1a28262980ba90b1a89f2ea84d8ee",
  "topic0_recomputed_matches": true,
- "code_commit": "8027c5aa5c1d05211731e93b9e86307a4e20278a",
+ "code_commit": "910c9aaa64c97eb08eaff07e1049a65cb836d155",
  "code_sha256": {
   "collector/contracts.py": "660b3a522cbaf8f9ce8729a6fb09ed2ca9d0247e6e332c5491707a78c4bd4187",
-  "collector/decode.py": "644fdc0942b6340f896d63103054489c2da0b359117ed00e8e619b46ca1221e0",
-  "collector/fetch.py": "e712e0b6ba2c788396f34b59997f4d12e2a7aeece186afc839c8d6a7453825f7",
+  "collector/decode.py": "553a76ca5074cea03c8ff469863bbadb29c7ee59b9fc98b056e69b02c30d9827",
+  "collector/fetch.py": "3a4400145bf01a9cf809285b4158e31618ff58318dfa77c305f20e22fd847ff0",
   "collector/rpc.py": "9a25ffa9bb5d4d834d7b9148e1f8d9bd64688270c1a5109da657e26eb5fade61",
-  "node/fetch.py": "1e24bbfd72e1cd72cb4d24b9bf53a19cf05f3cc4ea464cbb06045efecde08c84",
-  "validation/canonical.py": "752e862ea555509f3fc1c4ff3587a1671e9a62a6b73e0f38726fdb1bc1644ecc",
-  "validation/chain.py": "7625ff818444bac7668ccc67848a0190f0d7c1af713caf4ab82f27c80b3fc006",
+  "node/fetch.py": "590682391a423388de568cea2a011387ab7dab7f842e93d39e31d89df00eff68",
+  "tests/conftest.py": "cf8586a058c6717db4fbc0685e38a1e8459516c38c7a7dad625421f681bd84ab",
+  "tests/test_collector.py": "9ebac6788361558452a1af42bc3ec68b3e512c3b9a7d370d2afe6b5ba9cab20b",
+  "tests/test_validation.py": "a30da748afc083c6fc71da3c4546d33d7a2b60582731d036ff88e342634ad7b7",
+  "validation/canonical.py": "32f691da9b44738798ba43807f8268c4732d953b4ed60d4fccc7236587d243e7",
+  "validation/chain.py": "9d5cc358c40f10e8b4ce34a2c4bbb0833e1c78b7ea2d4d676ed9ff6914b80aa8",
   "validation/compare_extractions.py": "2a9d0a1b93d07757b66c7501c552ee93ec11163e3c8711f2007748539023982c",
-  "validation/compare_wzsg.py": "9bb8df11dbed63f2703a3367b7452e3a416c9fbb0f19c7bc8f4f83d58851bea9",
-  "validation/files.py": "a10c1539559e6034f9093c541e86e3dfcf86cabea76eb07bc8e0eeca694aac25",
-  "validation/manifest.py": "847c9c84a787170e1d802253b59bfe9d70b48548a552f6f500a1fc1c49967966"
+  "validation/compare_wzsg.py": "876e8e9a55204d36dffc2898f36ac6c4a49cc8feefac1df4d4282f956b7b1e5a",
+  "validation/files.py": "dc9fb24fba17ab5e754b9f6df85ff1dce7797734b3721c2a938865e1caf76df3",
+  "validation/manifest.py": "a739e285a3f9ce249f2b0ee9bda8eaf19c4c54558b8b782e4a274874d3f6c6da",
+  "validation/sync_check.py": "2e13b5e5a66a35ab5c38a9608448125372d4a2c6fce0b17a7322b6156b5561af"
  },
  "extractions": {
   "extract_A": {
    "dir": "/home/ffr7/polygon_poc_data/week_20260713/extract_A",
-   "workers": 16,
-   "batch_blocks": 1000,
-   "rpc": "http://127.0.0.1:8545",
+   "workers": [
+    16
+   ],
+   "batch_blocks": [
+    1000
+   ],
+   "rpc": [
+    "http://127.0.0.1:8545"
+   ],
    "units": 404,
    "events": 38147616,
+   "runs": 1,
    "wall_s": 228.48002910614014,
    "decoded_parquet_sha256": "922fba961fec28b54cff486f795cb9fd7f96e2264c9af2300fee8c84b2b87113"
   },
   "extract_B": {
    "dir": "/home/ffr7/polygon_poc_data/week_20260713/extract_B",
-   "workers": 4,
-   "batch_blocks": 100,
-   "rpc": "http://127.0.0.1:8545",
+   "workers": [
+    4
+   ],
+   "batch_blocks": [
+    100
+   ],
+   "rpc": [
+    "http://127.0.0.1:8545"
+   ],
    "units": 4032,
    "events": 38147616,
+   "runs": 1,
    "wall_s": 711.6218264102936,
    "decoded_parquet_sha256": "922fba961fec28b54cff486f795cb9fd7f96e2264c9af2300fee8c84b2b87113"
   }

@@ -38,10 +38,10 @@ exchange addresses and topic0.
 | 1d | Node syncs beyond the snapshot height | PASS | Online, the node executed blocks from its state head 96,120,677 on and stored 28 new blocks past the snapshot's header head (96,120,699 to 96,120,726); all 28 hashes equal drpc's; no bad block |
 | 2a | Block hash and receiptsRoot against two independent Polygon RPCs | PASS | 1,000 seeded blocks (first and last included) × drpc and Tenderly: 0 mismatches, 0 errors |
 | 2b | Ethereum checkpoint commitments | PASS | All 561 checkpoints covering the week (blocks 90,130,342 to 90,534,309), read from two Ethereum RPCs, which agree; every root equals the root recomputed from our headers, both in Python and with Bor's `bor_getRootHash` |
-| 3 | Receipts-root reconstruction | PASS | 252 blocks (200 random, the 50 with the most events, the first and the last), 35,880 receipts: trie root equals the header's receiptsRoot in every block |
+| 3 | Receipts-root reconstruction | PASS | 252 blocks (200 random, the 50 with the most events, the first and the last), 35,951 receipts: trie root equals the header's receiptsRoot in every block |
 | 4a | Every block in exactly one successful interval | PASS | A: 404 intervals; B: 4,032 intervals; both tile 90,130,537 to 90,533,734 with no gap or overlap; 0 failed intervals |
 | 4b | Output files match the manifest | PASS | Every interval file's SHA-256 and row count equal its manifest record; no unlisted files |
-| 4c | No silently incomplete response | PASS | logsBloom of all 403,198 headers: every block with events has the exchange address and topic in its bloom; the 3 blocks without events whose bloom matched were re-read through receipts, and none hides an event |
+| 4c | No exchange's events lost from a block | PASS | logsBloom of all 403,198 headers: every block with events has the topic and each of its exchanges' addresses in its bloom; the 34,565 blocks whose bloom also matches an exchange with no captured event there (3 without events, 34,562 alongside another exchange's events) were re-read through receipts, and none hides an event |
 | 5 | Event uniqueness and validity | PASS | 0 duplicate (transaction_hash, log_index); 0 events outside their interval or the week; 0 unexpected contracts; 0 wrong topic0 or topic counts; 0 malformed hashes or indices; 0 `removed` |
 | 6 | Independent extraction (A: 1,000-block batches, 16 workers; B: 100-block batches, 4 workers) | PASS | Same 38,147,616 event ids; decoded tables identical; Parquet files byte-identical (SHA-256 `922fba96…87113`) |
 | 7 | External dataset (wzsg) | PASS | Covers the week; same 37,909,477 exchange-V2 events, same per-contract and daily counts, same 13,825,753 transaction hashes, 0 events on one side only, 0 differences in 12 fields |
@@ -101,7 +101,7 @@ type byte when it is a typed transaction. It then inserted them into a Merkle-Pa
 
 | Sample | Blocks | Receipts | Root matches | OrderFilled logs compared |
 |---|---|---|---|---|
-| 200 seeded random + 50 densest + first and last | 252 | 35,880 | 252 / 252 | 57,858, all equal to ours |
+| 200 seeded random + 50 densest + first and last | 252 | 35,951 | 252 / 252 | 57,858, all equal to ours |
 
 Transaction types seen were 0, 2, 4 (EIP-7702) and 0x7f (Polygon state-sync, included in the block
 since the 2025 hard fork). The densest block has 990 events. The full chain of evidence runs: our
@@ -126,7 +126,10 @@ run exits non-zero.
 
 `eth_getLogs` on Bor has no result-count limit (`rpc.logquerylimit` caps the number of addresses and
 topics, not results), so a response cannot be silently cut short by the node. The logsBloom check
-(4c) and the receipts check (3) test this independently.
+(4c) shows that no block lost all of an exchange's events. Losing only some of one exchange's events
+in a block would pass the bloom; it is excluded by the receipts check (3, on its sample), the second
+extraction (6) and the exact wzsg match (7). The collector also refuses a range past the node's head
+or without receipts, where `eth_getLogs` may return an empty result instead of an error.
 
 ## 5. Event uniqueness
 
@@ -163,7 +166,7 @@ environment variable and is not documented.
 By contract: CTF V2 31,622,327 and NegRisk V2 6,287,150 on both sides. Unique transactions: 13,825,753
 on both sides. Exact id overlap: 37,909,477; missing from either side: 0. Field differences over
 block_number, contract, order_hash, maker, taker, side, token_id, both amounts, fee, builder and
-metadata: 0. The receipt lookup for one-sided events had nothing to look up.
+metadata: 0 (a null on one side counts as a difference). The receipt lookup for one-sided events had nothing to look up.
 
 ## 8. Raw data and decoding
 
@@ -202,18 +205,22 @@ Code commits on branch `polygon-rpc-poc`:
 | Decoding, file and chain checks | `79e5864` |
 | Extraction and wzsg comparisons | `f4395fe` |
 | Canonical checks and manifest | `8027c5a` |
-| Sync check, manifest rerun (Heimdall version, `--node-job`), this report | the commit that adds this report |
+| Sync check, manifest rerun (Heimdall version, `--node-job`), this report | `449a54a` |
+| wzsg null-aware field comparison | `e161d6a` |
+| Code-review fixes; all checks rerun (results in `validation/results/`) | `910c9aa` |
 
-Later commits changed only validation code and the RPC client's User-Agent, not how events are
-fetched or decoded. The determinism check re-decoded the raw files with `79e5864` and reproduced the
-stored files.
+Later commits did not change how events are fetched or decoded: they changed validation code, the
+RPC client's User-Agent, and the collector's guards against bad ranges and resumes. Every check was
+rerun with `910c9aa`; decoding the raw files again with it reproduced the stored Parquet files
+byte for byte (SHA-256 unchanged).
 
 ## Limitations
 
 1. **Snapshot checksum.** NOT VERIFIED, for the reasons in 1a. Checks 2b and 3 cover authenticity,
    which is what matters for the research.
-2. **Receipts.** Receipt-root reconstruction ran on 252 blocks, not all 403,198. Completeness for
-   every block rests on the logsBloom check, the two extractions and the exact wzsg match.
+2. **Receipts.** Receipt-root reconstruction ran on 252 blocks, not all 403,198. The logsBloom
+   check covers every block but cannot see a block that lost only some of one exchange's events;
+   that case rests on the receipts sample, the two extractions and the exact wzsg match.
    Reconstructing every block is possible (about 400k `eth_getBlockReceipts` calls) if a complete
    check is wanted.
 3. **Shared database.** Extractions A and B read the same database. Their agreement tests the
