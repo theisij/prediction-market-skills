@@ -13,9 +13,10 @@ import pytest
 
 from pmskills.config import CTF_EXCHANGE, NEGRISK_EXCHANGE
 from pmskills.exchange_v2.contracts import ORDER_FILLED
-from pmskills.exchange_v2.fetch import RAW_SCHEMA
+from pmskills.exchange_v2.fetch import RAW_SCHEMA, unit_name
 from pmskills.paths import DataPaths
-from pmskills.process.trades import process_trades
+from pmskills.process import trades
+from pmskills.process.trades import month_inputs, process_trades
 
 ALICE, BOB = "0xa11ce", "0xb0b"
 CTF_V2 = "0xe111180000d2663c0091e4f400237545b87b996b"
@@ -85,6 +86,16 @@ def v2_log(ts: int, maker: str, taker: str, side: int, token: int, maker_amt: in
         "topics": [ORDER_FILLED, "0x" + "00" * 32, "0x" + maker[2:].zfill(64), "0x" + taker[2:].zfill(64)],
         "data": "0x" + "".join(f"{w:064x}" for w in words),
     }  # fmt: skip
+
+
+def write_unit(folder: Path, first: int, last: int, logs: list[dict], status: str = "ok") -> None:
+    """One exchange V2 unit as `fetch_range` leaves it: its raw file when ok, and its manifest
+    record."""
+    folder.mkdir(parents=True, exist_ok=True)
+    if status == "ok":
+        pl.DataFrame(logs, schema=RAW_SCHEMA).write_parquet(folder / unit_name(first, last))
+    with open(folder / "_manifest.jsonl", "a") as f:
+        f.write(json.dumps({"first": first, "last": last, "status": status}) + "\n")
 
 
 @pytest.fixture
@@ -163,23 +174,22 @@ def test_cutover_month_has_both_exchanges(tmp_path: Path) -> None:
         paths.raw_trades_dir / "2026-04" / "trades_2026-04-28.jsonl.gz",
         [fill(1777370000, ALICE, BOB, "0", "11", 4_000_000, 10_000_000)],
     )
-    april, may = (
+    write_unit(
         paths.raw_trades_exchange_v2_dir / "2026-04",
-        paths.raw_trades_exchange_v2_dir / "2026-05",
-    )
-    april.mkdir(parents=True)
-    may.mkdir()
-    pl.DataFrame(
+        1,
+        2,
         [
             # Carol buys 10 shares of token 12 for 3 pUSD with a taker order; Dave sells them.
             v2_log(1777390000, CAROL, CTF_V2, 0, 12, 3_000_000, 10_000_000, 1),
             v2_log(1777390000, DAVE, CAROL, 1, 12, 10_000_000, 3_000_000, 2),
         ],
-        schema=RAW_SCHEMA,
-    ).write_parquet(april / "0000000001_0000000002.parquet")
-    pl.DataFrame(
-        [v2_log(1777600000, CAROL, DAVE, 1, 2**255, 1_000_000, 500_000, 0)], schema=RAW_SCHEMA
-    ).write_parquet(may / "0000000003_0000000004.parquet")
+    )
+    write_unit(
+        paths.raw_trades_exchange_v2_dir / "2026-05",
+        3,
+        4,
+        [v2_log(1777600000, CAROL, DAVE, 1, 2**255, 1_000_000, 500_000, 0)],
+    )
     files = process_trades(paths)
     assert [f.name for f in files] == ["2026-04.parquet", "2026-05.parquet"]
     cols = ["account", "counterparty", "token_id", "direction", "shares", "usdc", "price",
@@ -209,3 +219,56 @@ def test_months_newer_than_their_inputs_are_kept(tmp_path: Path) -> None:
     assert [f.name for f in process_trades(paths)] == ["2024-02.parquet"]
     os.utime(paths.interim_markets_file, (time.time() + 20, time.time() + 20))
     assert len(process_trades(paths)) == 2
+
+
+@pytest.mark.unit
+def test_month_with_failed_units_is_not_built(tmp_path: Path) -> None:
+    """An exchange V2 month whose latest record for a unit is a failure stops the build."""
+    paths = market_table(tmp_path)
+    april = paths.raw_trades_exchange_v2_dir / "2026-04"
+    write_unit(april, 1, 2, [v2_log(1777390000, CAROL, DAVE, 0, 12, 1, 1, 0)])
+    write_unit(april, 3, 4, [], status="failed")
+    with pytest.raises(ValueError, match="2026-04: 1 exchange V2 units failed"):
+        process_trades(paths)
+    assert not paths.interim_trades_dir.joinpath("2026-04.parquet").exists()
+    write_unit(april, 3, 4, [v2_log(1777390001, CAROL, DAVE, 0, 12, 1, 1, 0)])
+    assert len(process_trades(paths)) == 1
+
+
+@pytest.mark.unit
+def test_file_written_during_a_build_rebuilds_its_month(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A raw file that lands while its month is being built is taken up by the next run."""
+    paths = market_table(tmp_path)
+    jan = paths.raw_trades_dir / "2024-01"
+    write(jan / "trades_2024-01-30.jsonl.gz", [fill(1706572800, ALICE, BOB, "0", "11", 1, 1)])
+    build = trades.build_month
+
+    def build_while_downloading(*args: Any) -> int:
+        write(jan / "trades_2024-01-31.jsonl.gz", [fill(1706659200, ALICE, BOB, "0", "11", 1, 1)])
+        return build(*args)
+
+    monkeypatch.setattr(trades, "build_month", build_while_downloading)
+    [out] = process_trades(paths)
+    assert pl.read_parquet(out).height == 1
+    monkeypatch.setattr(trades, "build_month", build)
+    assert process_trades(paths) == [out]
+    assert pl.read_parquet(out).height == 2
+    assert process_trades(paths) == []
+
+
+@pytest.mark.unit
+def test_month_inputs_leave_out_unfinished_downloads(tmp_path: Path) -> None:
+    """Months with only a day still downloading, or an exchange V2 folder without units, have no
+    inputs yet."""
+    paths = DataPaths(tmp_path)
+    write(paths.raw_trades_dir / "2024-01" / "trades_2024-01-31.jsonl.gz", [])
+    write(paths.raw_trades_dir / "2024-02" / "trades_2024-02-01.jsonl.part", [], gz=False)
+    write_unit(paths.raw_trades_exchange_v2_dir / "2026-04", 1, 2, [])
+    write_unit(paths.raw_trades_exchange_v2_dir / "2026-05", 3, 4, [], status="failed")
+    v1, v2 = paths.raw_trades_dir, paths.raw_trades_exchange_v2_dir
+    assert month_inputs(paths) == {
+        "2024-01": ([v1 / "2024-01" / "trades_2024-01-31.jsonl.gz"], None),
+        "2026-04": ([], v2 / "2026-04"),
+    }

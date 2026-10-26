@@ -186,10 +186,14 @@ srun --jobid=<node job> --overlap -n1 -c32 ~/.local/bin/uv run pmskills download
 ### `process`
 
 Builds the market table, then the trade table (one file per month, exchange V1 and V2 fills
-together; days still downloading are left out until the next run, and a month whose file is
-newer than its raw files and the market table is kept), then the account-event table (one row per account, event and month in which some of the event's
-markets resolved). The other two
-steps rewrite their output from scratch; `process markets`, `process trades` and
+together; days still downloading are left out until the next run), then the account-event table
+(one row per account, event and month in which some of the event's markets resolved). The market
+table is kept while it is newer than its raw files, and a trade-table month while its file is newer
+than its raw files and the market table, so a new markets download rebuilds every month and new
+exchange V2 units only their own. An exchange V2 month with failed units stops the step; rerun the
+download first. The account-event table is always rebuilt. The dates do not see code changes: after
+changing how the market or trade table is built, delete `interim/markets.parquet` and
+`interim/trades/` to rebuild them. `process markets`, `process trades` and
 `process account-events` run one step, for example after a new markets download only:
 
 ```bash

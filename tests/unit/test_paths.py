@@ -1,13 +1,14 @@
 """Tests for pmskills.paths."""
 
 import dataclasses
+import os
 from datetime import date
 from pathlib import Path
 
 import duckdb
 import pytest
 
-from pmskills.paths import DataPaths, sql_path
+from pmskills.paths import DataPaths, is_current, sql_path
 
 
 @pytest.mark.unit
@@ -81,3 +82,19 @@ def test_classification_file(tmp_path: Path) -> None:
     """The classification files are named by their month-end, inside the processed folder."""
     path = DataPaths(tmp_path).classification_file(date(2023, 1, 31))
     assert path == tmp_path / "processed" / "classification_2023-01-31.parquet"
+
+
+@pytest.mark.unit
+def test_is_current(tmp_path: Path) -> None:
+    """An output is current when it exists and no input is newer."""
+    out, a, b = tmp_path / "out", tmp_path / "a", tmp_path / "b"
+    for f in (a, b):
+        f.touch()
+    assert not is_current(out, [a, b])
+    out.touch()
+    os.utime(out, (100, 100))
+    os.utime(a, (100, 100))
+    os.utime(b, (50, 50))
+    assert is_current(out, [a, b])
+    os.utime(b, (101, 101))
+    assert not is_current(out, [a, b])

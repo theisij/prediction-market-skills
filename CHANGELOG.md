@@ -22,7 +22,9 @@ and each release is tagged `vX.Y.Z`.
   sample does (#32). Before, an event was left out until every one of its markets had resolved. The skill
   test counts distinct events.
 - The trade table holds exchange V1 and V2 fills; April 2026 has both. `process trades` rebuilds only the
-  months whose file is missing or older than their raw files or the market table (#13).
+  months whose file is missing or older than their raw files or the market table, and stops at an exchange V2
+  month with failed units; `process markets` keeps a market table newer than its raw files; `status` judges
+  the trade table month by month (#13).
 - `classify` without `--last` writes up to the month-end before the latest month of the trade table, no longer
   up to 2026-03-31 (#13).
 

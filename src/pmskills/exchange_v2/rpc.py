@@ -46,7 +46,10 @@ class RPC:
         r = self.session.post(self.url, json=body, timeout=self.timeout)
         self.bytes_in += len(r.content)
         r.raise_for_status()
-        out = {x["id"]: x for x in r.json()}
+        answer = r.json()
+        if isinstance(answer, dict):  # one error for the whole batch, e.g. too many calls
+            raise RPCError(answer.get("error", answer))
+        out = {x["id"]: x for x in answer}
         if any("error" in x for x in out.values()):
             raise RPCError([x["error"] for x in out.values() if "error" in x][:3])
         return [out[i]["result"] for i in range(len(calls))]

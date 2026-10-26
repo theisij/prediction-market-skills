@@ -192,3 +192,10 @@ def test_last_complete_month(tmp_path: Path) -> None:
     for month in ("2026-03", "2026-04", "2026-10"):
         (paths.interim_trades_dir / f"{month}.parquet").touch()
     assert last_complete_month(paths) == date(2026, 9, 30)
+
+
+@pytest.mark.unit
+def test_last_complete_month_needs_a_trade_table(tmp_path: Path) -> None:
+    """Without a trade table there is no last month-end to default to."""
+    with pytest.raises(ValueError, match="no trade table"):
+        last_complete_month(DataPaths(tmp_path))

@@ -16,6 +16,11 @@ def sql_path(path: Path) -> str:
     return "'" + path.as_posix().replace("'", "''") + "'"
 
 
+def is_current(out: Path, inputs: list[Path]) -> bool:
+    """Whether `out` exists and is at least as new as every input."""
+    return out.exists() and out.stat().st_mtime >= max(f.stat().st_mtime for f in inputs)
+
+
 @dataclass(frozen=True)
 class DataPaths:
     """The data folders, all under one base directory.

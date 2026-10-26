@@ -13,6 +13,8 @@ ids, so each month has exactly as many rows as its raw files.
 """
 
 import logging
+import os
+import time
 from pathlib import Path
 
 import duckdb
@@ -22,7 +24,8 @@ from pmskills import ui
 from pmskills.config import CTF_EXCHANGE, NEGRISK_EXCHANGE
 from pmskills.exchange_v2.contracts import EXCHANGES
 from pmskills.exchange_v2.decode import decode_dir
-from pmskills.paths import DataPaths, sql_path
+from pmskills.exchange_v2.fetch import failed_units
+from pmskills.paths import DataPaths, is_current, sql_path
 from pmskills.process.markets import market_tokens
 
 log = logging.getLogger(__name__)
@@ -137,16 +140,13 @@ def month_inputs(paths: DataPaths) -> dict[str, tuple[list[Path], Path | None]]:
     return {m: (v1.get(m, []), v2.get(m)) for m in months}
 
 
-def is_current(out: Path, inputs: list[Path]) -> bool:
-    """Whether `out` exists and is newer than every input."""
-    return out.exists() and out.stat().st_mtime >= max(f.stat().st_mtime for f in inputs)
-
-
 def process_trades(paths: DataPaths) -> list[Path]:
     """Build the trade table, one file per month of raw fills; return the files written.
 
     A month is rebuilt only when its file is missing or older than its raw files or the market
-    table, so new exchange V2 months leave the exchange V1 months as they are.
+    table: new exchange V2 units rebuild their month only, a new market table every month. A month
+    file is dated by the start of its build, so raw files written during the build count as new on
+    the next run. Raises ValueError, before building, for an exchange V2 month with failed units.
     """
     tokens = (
         market_tokens(pl.scan_parquet(paths.interim_markets_file))
@@ -158,13 +158,21 @@ def process_trades(paths: DataPaths) -> list[Path]:
     paths.interim_trades_dir.mkdir(parents=True, exist_ok=True)
     written = []
     months = month_inputs(paths)
+    for month, (_, v2_dir) in months.items():
+        if v2_dir and (failed := failed_units(v2_dir)):
+            raise ValueError(
+                f"{month}: {len(failed)} exchange V2 units failed (e.g. {failed[0]}); "
+                "rerun pmskills download trades-exchange-v2"
+            )
     with ui.progress(len(months), "months") as advance:
         for month, (files, v2_dir) in months.items():
             out = paths.interim_trades_dir / f"{month}.parquet"
             v2_files = sorted(v2_dir.glob("*.parquet")) if v2_dir else []
             if not is_current(out, [paths.interim_markets_file, *files, *v2_files]):
+                t0 = time.time()
                 v2 = exchange_v2_fills(v2_dir) if v2_dir else None
                 n = build_month(files, v2, tokens, out)
+                os.utime(out, (t0, t0))
                 log.info(
                     "%s: %d fills, %d V1 days, %d V2 units", month, n, len(files), len(v2_files)
                 )

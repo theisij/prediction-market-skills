@@ -362,3 +362,34 @@ def test_connect_reset_removes_only_the_key(
     monkeypatch.delenv("GRAPH_API_KEY")
     result = invoke("connect", "--reset")
     assert "no key saved" in result.output and "unset" not in result.output
+
+
+@pytest.mark.unit
+def test_status_judges_the_trade_table_month_by_month(tmp_path: Path) -> None:
+    """A trade-table month is stale only against its own raw files and the market table, not
+    against another month's newer raw files."""
+    paths = DataPaths(tmp_path)
+    paths.interim_trades_dir.mkdir(parents=True)
+    pl.DataFrame({"x": [1]}).write_parquet(paths.interim_markets_file)
+    stamps = {paths.interim_markets_file: 100}
+    for month, raw_t, out_t in (("2024-01", 100, 200), ("2024-02", 300, 400)):
+        raw = paths.raw_trades_dir / month / f"trades_{month}-01.jsonl.gz"
+        raw.parent.mkdir(parents=True)
+        raw.write_bytes(b"x")
+        out = paths.interim_trades_dir / f"{month}.parquet"
+        pl.DataFrame({"x": [1]}).write_parquet(out)
+        stamps |= {raw: raw_t, out: out_t}
+    for f, t in stamps.items():
+        os.utime(f, (t, t))
+
+    def trades_row() -> str:
+        result = runner.invoke(
+            cli.app, ["--data-dir", str(tmp_path), "status"], env={"COLUMNS": "120"}
+        )
+        return next(
+            line for line in result.output.splitlines() if line.startswith("interim/trades")
+        )
+
+    assert "ok" in trades_row()
+    os.utime(paths.raw_trades_dir / "2024-02" / "trades_2024-02-01.jsonl.gz", (500, 500))
+    assert "stale" in trades_row()

@@ -86,8 +86,12 @@ def classification(months: pl.DataFrame, end: date) -> pl.DataFrame:
 
 def last_complete_month(paths: DataPaths) -> date:
     """The month-end before the latest month of the trade table, whose fills may still be coming
-    in."""
-    latest = max(f.stem for f in paths.interim_trades_dir.glob("*.parquet"))
+    in. A month that has just ended therefore waits until the next month's first fills are in
+    (the first 1000-block unit, ~30 min)."""
+    months = [f.stem for f in paths.interim_trades_dir.glob("*.parquet")]
+    if not months:
+        raise ValueError("no trade table: run pmskills process trades first")
+    latest = max(months)
     return date.fromisoformat(f"{latest}-01") - timedelta(days=1)
 
 

@@ -2,6 +2,7 @@
 
 import gzip
 import json
+import os
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -182,3 +183,20 @@ def test_token_coverage(table: pl.DataFrame, tmp_path: Path) -> None:
     shares = markets.token_coverage(table.lazy(), trades)
     assert shares["fills"] == pytest.approx(1 / 3)
     assert shares["volume"] == pytest.approx(10 / 50)
+
+
+@pytest.mark.unit
+def test_market_table_is_rebuilt_only_after_a_new_download(
+    table: pl.DataFrame, tmp_path: Path
+) -> None:
+    """A market table newer than its raw files is kept; a newer raw file rebuilds it."""
+    paths = DataPaths(tmp_path)
+    out = paths.interim_markets_file
+    for raw in paths.raw_markets_dir.glob("*.jsonl.gz"):
+        os.utime(raw, (1e9, 1e9))
+    os.utime(out, (1e9, 1e9))
+    markets.process_markets(paths)
+    assert out.stat().st_mtime == 1e9
+    os.utime(raw, (1e9 + 1, 1e9 + 1))
+    markets.process_markets(paths)
+    assert out.stat().st_mtime > 1e9 + 1

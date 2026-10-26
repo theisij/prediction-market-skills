@@ -30,10 +30,10 @@ from pmskills.download import trades
 from pmskills.download.markets import download_markets, make_session
 from pmskills.exchange_v2.fetch import fetch_months
 from pmskills.monthly import month_end, write_classifications
-from pmskills.paths import DEFAULT_DATA_DIR, ENV_FILE, DataPaths
+from pmskills.paths import DEFAULT_DATA_DIR, ENV_FILE, DataPaths, is_current
 from pmskills.process.account_events import process_account_events
 from pmskills.process.markets import process_markets
-from pmskills.process.trades import process_trades
+from pmskills.process.trades import month_inputs, process_trades
 
 T = TypeVar("T")
 
@@ -496,6 +496,20 @@ def state(files: list[Path], inputs: list[Path]) -> str:
     return "[green]ok"
 
 
+def trade_table_state(paths: DataPaths, month_files: list[Path]) -> str:
+    """`state` of the trade table, month by month: each file against its own raw files and the
+    market table, as `process trades` decides what to rebuild."""
+    if not month_files:
+        return "[red]missing"
+    market_table = [paths.interim_markets_file] if paths.interim_markets_file.exists() else []
+    for month, (files, v2_dir) in month_inputs(paths).items():
+        v2_files = sorted(v2_dir.glob("*.parquet")) if v2_dir else []
+        out = paths.interim_trades_dir / f"{month}.parquet"
+        if not is_current(out, [*market_table, *files, *v2_files]):
+            return "[yellow]stale"
+    return "[green]ok"
+
+
 @app.command("status", rich_help_panel=INSPECT)
 def status_command(ctx: typer.Context) -> None:
     """What the data folder holds: files, size, rows and latest date of each table, and whether
@@ -520,7 +534,7 @@ def status_command(ctx: typer.Context) -> None:
         ("raw/trades", raw_trades, latest(raw_trades), trades_state),
         ("raw/trades_exchange_v2", raw_v2, modified(raw_v2), state(raw_v2, [])),
         ("interim/markets", markets, modified(markets), state(markets, raw_markets)),
-        ("interim/trades", month_files, latest(month_files), state(month_files, raw_trades + raw_v2)),
+        ("interim/trades", month_files, latest(month_files), trade_table_state(paths, month_files)),
         ("interim/account_events", account_events, modified(account_events),
          state(account_events, month_files + markets)),
         ("processed", classifications, latest(classifications),

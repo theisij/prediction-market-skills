@@ -32,6 +32,7 @@ import polars as pl
 
 from pmskills.exchange_v2.contracts import EXCHANGES, ORDER_FILLED
 from pmskills.exchange_v2.rpc import RPC, block_ts, first_block_at
+from pmskills.monthly import month_end
 
 RAW_SCHEMA = {
     "address": pl.String, "topics": pl.List(pl.String), "data": pl.String,
@@ -42,7 +43,7 @@ RAW_SCHEMA = {
 _rpc: RPC | None = None
 
 
-def get_logs(rpc: RPC, a: int, b: int, calls: list[int], depth: int = 0) -> list[dict]:
+def get_logs(rpc: RPC, a: int, b: int, calls: list[int]) -> list[dict]:
     """All OrderFilled logs of the exchanges in blocks [a, b], halving the range on errors."""
     flt = {
         "fromBlock": hex(a),
@@ -57,9 +58,7 @@ def get_logs(rpc: RPC, a: int, b: int, calls: list[int], depth: int = 0) -> list
         except Exception:  # noqa: BLE001 - response too large, timeout or transport error
             if b > a:
                 m = (a + b) // 2
-                return get_logs(rpc, a, m, calls, depth + 1) + get_logs(
-                    rpc, m + 1, b, calls, depth + 1
-                )
+                return get_logs(rpc, a, m, calls) + get_logs(rpc, m + 1, b, calls)
             time.sleep(min(2**attempt, 30))
     raise RuntimeError(f"block {a}: eth_getLogs failed 8 times")
 
@@ -95,7 +94,8 @@ def fetch_unit(job: tuple[int, int, str]) -> dict:
     a, b, out = job
     rpc = _rpc
     assert rpc is not None
-    t0, calls, n_lat, b0 = time.perf_counter(), [0], len(rpc.latencies), rpc.bytes_in
+    rpc.latencies.clear()
+    t0, calls, b0 = time.perf_counter(), [0], rpc.bytes_in
     rec = {"first": a, "last": b, "rpc": rpc.url, "pid": os.getpid()}
     try:
         logs = get_logs(rpc, a, b, calls)
@@ -116,7 +116,7 @@ def fetch_unit(job: tuple[int, int, str]) -> dict:
     df.write_parquet(path + ".tmp", compression="zstd")
     os.replace(path + ".tmp", path)
     t3 = time.perf_counter()
-    lat = rpc.latencies[n_lat:]
+    lat = rpc.latencies
     return {
         **rec, "status": "ok", "logs": len(logs), "attempts": calls[0],
         "extracted_at": datetime.datetime.now(datetime.UTC).isoformat(), "path": path, "sha256": sha256(path),
@@ -204,14 +204,19 @@ def fetch_range(
     }
 
 
+def failed_units(out: Path) -> list[str]:
+    """The units of `out` whose latest manifest record is not "ok", as file names."""
+    latest = {}
+    with open(out / "_manifest.jsonl") as f:
+        for line in f:
+            rec = json.loads(line)
+            latest[unit_name(rec["first"], rec["last"])] = rec["status"]
+    return sorted(name for name, status in latest.items() if status != "ok")
+
+
 def epoch(day: datetime.date) -> int:
     """Unix time of midnight UTC at the start of `day`."""
     return int(datetime.datetime(day.year, day.month, day.day, tzinfo=datetime.UTC).timestamp())
-
-
-def next_month(month: datetime.date) -> datetime.date:
-    """The first day of the month after `month`'s."""
-    return (month.replace(day=28) + datetime.timedelta(days=4)).replace(day=1)
 
 
 def month_range(rpc: RPC, month: datetime.date, unit: int, lo: int = 0) -> tuple[int, int] | None:
@@ -221,7 +226,7 @@ def month_range(rpc: RPC, month: datetime.date, unit: int, lo: int = 0) -> tuple
     and no stored block can be reorganised away. None when no whole unit is there yet. `lo` is a
     block at or before the month's first, to shorten the search."""
     head = int(rpc.call("eth_getBlockByNumber", ["finalized", False])["number"], 16)
-    start, end = epoch(month.replace(day=1)), epoch(next_month(month))
+    start, end = epoch(month.replace(day=1)), epoch(month_end(month) + datetime.timedelta(days=1))
     first = first_block_at(rpc, start, lo, head)
     if block_ts(rpc, head) >= end:
         return first, first_block_at(rpc, end, first, head) - 1
@@ -249,7 +254,7 @@ def fetch_months(
         if summary["failed_units"]:
             raise RuntimeError(f"{out}: {summary['failed_units']} units failed; rerun to retry")
         folders.append(out)
-        lo, month = rng[1] + 1, next_month(month)
+        lo, month = rng[1] + 1, month_end(month) + datetime.timedelta(days=1)
     return folders
 
 

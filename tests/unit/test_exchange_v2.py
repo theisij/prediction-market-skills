@@ -1,6 +1,7 @@
 """Tests for pmskills.exchange_v2: decoding, adaptive eth_getLogs splitting, the guards that keep
 units valid, and the month grid."""
 
+import json
 from datetime import UTC, date, datetime
 
 import polars as pl
@@ -12,6 +13,7 @@ from pmskills.exchange_v2.decode import decode_dir
 from pmskills.exchange_v2.fetch import (
     RAW_SCHEMA,
     check_range,
+    failed_units,
     fetch_months,
     get_logs,
     month_range,
@@ -19,6 +21,7 @@ from pmskills.exchange_v2.fetch import (
     unit_name,
     units,
 )
+from pmskills.exchange_v2.rpc import RPC, RPCError
 
 CTF = "0xe111180000d2663c0091e4f400237545b87b996b"
 TOKEN = 2**255 + 5  # needs all 256 bits
@@ -187,3 +190,30 @@ def test_fetch_months_one_folder_per_month(tmp_path, monkeypatch):
     monkeypatch.setattr(fetch, "fetch_range", lambda *a: {"failed_units": 1})
     with pytest.raises(RuntimeError, match="1 units failed"):
         fetch_months("x", tmp_path, date(2026, 4, 1), 10, 2)
+
+
+def test_failed_units_takes_each_units_latest_record(tmp_path):
+    """A unit that failed and then succeeded is done; one whose latest record failed is not."""
+    records = [(1, 10, "failed"), (11, 20, "ok"), (1, 10, "ok"), (21, 30, "ok"), (21, 30, "failed")]
+    (tmp_path / "_manifest.jsonl").write_text(
+        "".join(json.dumps({"first": a, "last": b, "status": s}) + "\n" for a, b, s in records)
+    )
+    assert failed_units(tmp_path) == [unit_name(21, 30)]
+
+
+def test_batch_error_for_the_whole_batch(monkeypatch):
+    """A node that answers a batch with one error object raises RPCError, not a TypeError."""
+
+    class Answer:
+        content = b"{}"
+
+        def raise_for_status(self):
+            pass
+
+        def json(self):
+            return {"jsonrpc": "2.0", "id": None, "error": {"code": -32600, "message": "too many"}}
+
+    rpc = RPC("http://node")
+    monkeypatch.setattr(rpc.session, "post", lambda *a, **k: Answer())
+    with pytest.raises(RPCError, match="too many"):
+        rpc.batch([("eth_blockNumber", [])] * 2)
