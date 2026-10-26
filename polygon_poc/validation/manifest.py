@@ -37,7 +37,8 @@ JOB_LOGS = os.path.expanduser("~/pmskills_jobs/polygon_poc")
 def run(cmd: list[str]) -> str:
     """stdout of a command, or the error text."""
     try:
-        return subprocess.run(cmd, capture_output=True, text=True, timeout=120).stdout.strip()
+        r = subprocess.run(cmd, capture_output=True, text=True, timeout=120)
+        return (r.stdout or r.stderr).strip()  # heimdalld prints its version to stderr
     except Exception as e:  # noqa: BLE001
         return f"ERR {e}"
 
@@ -100,17 +101,27 @@ def main() -> None:
     for k in ["--start-block", "--end-block", "--start-ts", "--end-ts"]:
         p.add_argument(k, type=int, required=True)
     p.add_argument("--rpc", default="http://127.0.0.1:8545")
+    p.add_argument(
+        "--node-job", default="*", help="Slurm job of the node that served the extraction"
+    )
     a = p.parse_args()
     rpc = RPC(a.rpc)
     head = rpc.call("eth_getBlockByNumber", ["latest", False])
-    node_log = sorted(glob.glob(os.path.join(JOB_LOGS, "node_*.log")))[-1]
+    node_log = sorted(glob.glob(os.path.join(JOB_LOGS, f"node_{a.node_job}.log")))[-1]
     topic0 = "0x" + keccak.new(digest_bits=256, data=ORDER_FILLED_SIG.encode()).hexdigest()
     code = sorted(glob.glob(os.path.join(HERE, "..", "*", "*.py")))
     out = {
         "chain_id": int(rpc.call("eth_chainId", []), 16),
         "client_version": rpc.call("web3_clientVersion", []),
         "bor_version": run([os.path.join(a.node, "bin", "bor"), "version"]),
-        "heimdall_version": run([os.path.join(a.node, "bin", "heimdalld"), "version"]),
+        "heimdall_version": run(
+            [
+                os.path.join(a.node, "bin", "heimdalld"),
+                "version",
+                "--home",
+                os.path.join(a.node, "heimdall"),
+            ]
+        ),
         "snapshots": {n: snapshot(n, j) for n, j in SNAPSHOTS.items()},
         "node_head_block": int(head["number"], 16),
         "node_head_timestamp": int(head["timestamp"], 16),
