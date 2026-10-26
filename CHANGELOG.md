@@ -13,6 +13,12 @@ and each release is tagged `vX.Y.Z`.
 - `pmskills process account-events --last YYYY-MM-DD`: the account-event table of the sample ending at a
   month-end, in its own file; `--last 2025-12-31` gives the paper's sample (#30).
 
+### Changed
+- The account-event table has one row per account, event and month in which some of the event's markets
+  resolved, and each classification file counts an event on its markets resolved by its date, as the paper's
+  sample does (#32). Before, an event was left out until every one of its markets had resolved. The skill
+  test counts distinct events.
+
 ### Fixed
 - A fill of no shares no longer stops `process account-events`: its price is null and its PnL 0.
 - `process account-events --last` before the first month of fills stops with a clear error.

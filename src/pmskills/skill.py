@@ -15,6 +15,10 @@ Two changes from legacy:
   not depend on the order of addition, so the counts are deterministic, and a random PnL equal to
   the actual one in exact arithmetic is counted as a tie.
 
+An event can have several rows, one per month in which some of its markets resolved (#32). Its rows
+share the event's draws, so their signed sum is the signed event PnL, and the number of events
+counts each event once.
+
 The kernel keeps an account's 1,000 random PnLs as running sums, so one pass gives the test at the
 end of every period (e.g. month of resolution), each on the account's events up to that period.
 """
@@ -110,6 +114,7 @@ def pvalue() -> pl.Expr:
 def _counts(
     bits: np.ndarray,
     pnl: np.ndarray,
+    new_event: np.ndarray,
     account_starts: np.ndarray,
     test_starts: np.ndarray,
     n_draws: int,
@@ -117,7 +122,8 @@ def _counts(
     """Per test: the counts of draws whose random PnL is above (`gt`) and equal to (`eq`) the actual
     PnL, the actual PnL and the number of events, all on the account's events up to the test's end.
 
-    Rows (events, with their draw bits and PnL) are sorted by account and test; the rows of test t
+    Rows (events or parts of events, with their draw bits and PnL) are sorted by account and test;
+    `new_event` is 1 on the first row of each of the account's events. The rows of test t
     are test_starts[t] to test_starts[t + 1] and the tests of account a are account_starts[a] to
     account_starts[a + 1]. Accounts run in parallel; each keeps its random PnLs as running sums.
     """
@@ -129,10 +135,12 @@ def _counts(
     for a in nb.prange(account_starts.size - 1):
         sims = np.zeros(n_draws, np.int64)
         total = 0
+        seen = 0
         for t in range(account_starts[a], account_starts[a + 1]):
             for r in range(test_starts[t], test_starts[t + 1]):
                 x = pnl[r]
                 total += x
+                seen += new_event[r]
                 for w in range(bits.shape[1]):
                     word = bits[r, w]
                     for j in range(min(64, n_draws - 64 * w)):
@@ -146,7 +154,7 @@ def _counts(
             gt[t] = above
             eq[t] = ties
             actual[t] = total
-            n_events[t] = test_starts[t + 1] - test_starts[account_starts[a]]
+            n_events[t] = seen
     return gt, eq, actual, n_events
 
 
@@ -169,20 +177,27 @@ def skill_test(
     """Per account: number of events, actual PnL, counts of draws whose random PnL is above (`gt`)
     and equal to (`eq`) the actual PnL, the number of draws and the p-value, `pvalue()`.
 
-    `account_events` holds `account`, `event_id` and `pnl_nano`, one row per account and event, and
-    only the events that enter the test (resolved, so `pnl_nano` is not null). The output `pnl` is
+    `account_events` holds `account`, `event_id` and `pnl_nano`, one or more rows per account and
+    event, and only the rows that enter the test (resolved, so `pnl_nano` is not null). An event's
+    rows share its draws, and `n_events` counts distinct events. The output `pnl` is
     the exact sum in dollars. With `period`, a column of `account_events` such as the month of
     resolution, there is one row per account and period in which it has events, each the test on
     the account's events up to and including that period. Rows are sorted by account (and period).
     """
     keys = ["account"] if period is None else ["account", period]
     events = account_events.select(*keys, "event_id", "pnl_nano")
-    events = with_draw_bits(with_draw_key(events, seed), n_draws).sort(keys).collect()
+    events = (
+        with_draw_bits(with_draw_key(events, seed), n_draws)
+        .sort(keys)
+        .with_columns(new_event=pl.col("event_id").is_first_distinct().over("account"))
+        .collect()
+    )
     first_row = events.select(_first(keys)).to_series()
     tests = events.select(keys).filter(first_row)
     gt, eq, pnl, n_events = _counts(
         np.ascontiguousarray(events.select(pl.col(r"^bits_\d+$")).to_numpy()),
         events["pnl_nano"].to_numpy(),
+        events["new_event"].cast(pl.UInt8).to_numpy(),
         _starts(tests.select(_first(["account"])).to_series()),
         _starts(first_row),
         n_draws,

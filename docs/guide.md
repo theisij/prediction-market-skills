@@ -164,7 +164,8 @@ limit the days, which is how to try it out cheaply.
 ### `process`
 
 Builds the market table, then the trade table (one file per month; days still downloading are
-left out until the next run), then the account-event table (one row per account and event). Each
+left out until the next run), then the account-event table (one row per account, event and month in which some of the event's
+markets resolved). Each
 step rewrites its output from scratch; `process markets`, `process trades` and
 `process account-events` run one step, for example after a new markets download only:
 
@@ -181,26 +182,28 @@ uv run pmskills process account-events --last 2025-12-31   # → interim/account
 ```
 
 The sample is defined as in the paper: markets closed by that date, fills up to it, and the events
-of those markets only. An event's markets that close later are left out, so the event resolves on
-the rest. The classification file of the same date instead leaves an event out until all its
-markets have resolved, so the two differ for events whose markets close on both sides of the date.
-The file has one row per account and event:
+of those markets only. An event's markets that close later are left out, so the event counts on
+the rest. Every classification file applies the same rule at its own month-end, so the sample of a
+month-end holds the full table's rows resolved by then.
+
+Both tables have one row per account, event and month in which some of the event's markets
+resolved; the full table has one more row per account and event for fills in markets still open:
 
 | Column | Definition |
 |---|---|
 | `account` | the account's proxy wallet address |
 | `event_id` | the Gamma event id |
-| `pnl_nano` | profit and loss on the event, in units of 1e-9 dollars (divide by 1e9 for dollars) |
+| `pnl_nano` | profit and loss on the event's markets resolved that month, in units of 1e-9 dollars (divide by 1e9 for dollars); null for open markets |
 | `n_trades`, `n_taker` | number of fills, and of fills that are taker orders |
 | `volume` | USDC traded |
-| `resolved_at` | when the event's last market in the sample closed |
+| `resolved_at` | when the last of those markets closed; null for open markets |
 
 ### `classify`
 
 Runs the skill test and writes one file per month-end, from 2023-01-31 to `--last` (default: the
 last complete month of trades). `--last` must be a month-end, here, in `run` and in
-`process account-events`; any other day is refused. Each file has one row per account with an event resolved by that
-date:
+`process account-events`; any other day is refused. Each file has one row per account with a market resolved by that
+date, each event counted on its markets resolved by then:
 
 | Column | Definition |
 |---|---|

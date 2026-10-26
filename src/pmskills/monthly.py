@@ -1,10 +1,11 @@
 """The monthly classification files: data/processed/classification_YYYY-MM-DD.parquet.
 
-Each file runs the skill test and the classification on the account-events whose event resolved by
-its month-end; events still open then are left out, as are accounts with no resolved event.
+Each file runs the skill test and the classification on the account-event rows resolved by its
+month-end: each event on its markets resolved by then, as in the paper's sample (#32). Markets still
+open are left out, as are accounts with no resolved market.
 
 The draws depend only on (account, event, draw), so an account's random PnLs at a month-end are its
-random PnLs at the previous month-end plus those of its events resolved in between. The test is
+random PnLs at the previous month-end plus those of its rows resolved in between. The test is
 therefore run once, with the resolution month as the period of `skill_test`: one pass gives each
 account's test at every month in which it has a newly resolved event. A file holds every account's
 latest such row, which is unchanged until the account's next one. The result is the same as testing

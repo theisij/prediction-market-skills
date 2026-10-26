@@ -113,8 +113,8 @@ every command, a small trial run and the full run on Yale HPC.
 Each item is a GitHub issue with the details, the relevant legacy code and the definition of done; the
 number in parentheses links to it. Items are in dependency order.
 
-Decisions taken: only events resolved by a file's date enter its PnL and skill test, open positions
-are left out; the account id is the `maker` address of the fill records, the user's proxy wallet;
+Decisions taken: an event enters a file's PnL and skill test on its markets resolved by the file's
+date, as in the paper's sample, and markets still open are left out (#32); the account id is the `maker` address of the fill records, the user's proxy wallet;
 market makers are classified by the test like every other account, so there is no market-maker class.
 
 Foundations
@@ -130,7 +130,7 @@ Process: raw to analysis tables in `data/interim/`
 
 4. [x] **Market table.** (#4) One row per market: event id, the two token ids, the outcome of each token once resolved, creation and resolution times.
 5. [x] **Trade table.** (#5) One row per fill: timestamp, account (`maker`), counterparty (`taker`), token, direction, shares, USDC, price, taker flag, market and event ids from the market table. One parquet per month in `data/interim/trades/`, built in DuckDB (1.20B fills, 33 GB, 5 min on Yale).
-6. [x] **Account-event table.** (#6) One row per account and event: PnL (null until every market of the event has resolved; whether to follow legacy here is #32), number of trades and of taker trades, volume, resolution date. The input to the test and the source of every column of the output file. `data/interim/account_events.parquet`, built in DuckDB (153M rows, 3.5 GB, 24 s on Yale).
+6. [x] **Account-event table.** (#6) One row per account, event and month in which some of the event's markets resolved (#32), plus one for its open markets: PnL (null for open markets), number of trades and of taker trades, volume, resolution date. The input to the test and the source of every column of the output file. `data/interim/account_events.parquet`, built in DuckDB (153M rows, 3.5 GB, 24 s on Yale).
 
 Skill test: pure functions on the account-event table
 
