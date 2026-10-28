@@ -7,7 +7,8 @@ Reproduces the maker PnL of legacy `link_trades` and `account_event_table`
 event's markets that resolved in that month. Each fill's PnL is rounded to 1 / PNL_SCALE dollars and
 summed as an integer, so the sum does not depend on the order DuckDB adds in, which varies between
 builds; this replaces legacy `zero_small`. The table keeps the exact sum, `pnl_nano`, an Int64 in
-1 / PNL_SCALE dollars.
+1 / PNL_SCALE dollars. `fee_nano`, the fees the account paid on those fills (the trade table's
+`fee`), is summed the same way.
 
 An event counts on its markets resolved by a date, as in the paper's sample (legacy `load_markets`
 drops the markets not closed by its cutoff, #32): the file of month-end M takes the rows with
@@ -53,9 +54,10 @@ def account_events_sql(files: list[Path]) -> str:
             count(*) as n_trades,
             count_if(is_taker)::bigint as n_taker,  -- HUGEINT, written to parquet as DOUBLE
             sum(round(usdc * 1e6)::bigint)::double / 1e6 as volume,  -- exact: USDC has 6 decimals
+            sum(round(fee * {PNL_SCALE})::bigint)::bigint as fee_nano,
             max(resolved_at) as resolved_at
         from (
-            select account, token_id, direction, shares, price, usdc, is_taker
+            select account, token_id, direction, shares, price, usdc, is_taker, fee
             from read_parquet([{paths}])
         ) join tokens using (token_id)
         group by account, event_id, month

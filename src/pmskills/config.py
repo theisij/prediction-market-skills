@@ -82,3 +82,23 @@ GRAPH_RETRIES: int = 8  # attempts per request on transient errors before the ru
 GRAPH_BACKOFF: float = 2.0  # retry waits: 2, 4, 8, ... s, capped at GRAPH_BACKOFF_MAX
 GRAPH_BACKOFF_MAX: float = 60.0
 TRADES_GZIP_LEVEL: int = 6
+
+# Exchange V2 fills (pmskills.exchange_v2) from the JSON-RPC of a Polygon node, which serves
+# eth_getLogs over any range for free; one folder per month from EXCHANGE_V2_FIRST_MONTH, the
+# month of the cutover. Each month's raw files are units of EXCHANGE_V2_UNIT blocks from its first
+# block, the unit and worker count of the Polygon POC's validated week (polygon_poc/, extraction A:
+# 38.1M events in 228 s).
+POLYGON_RPC_URL: str = "http://127.0.0.1:8545"
+EXCHANGE_V2_FIRST_MONTH: date = date(2026, 4, 1)
+EXCHANGE_V2_UNIT: int = 1000
+EXCHANGE_V2_WORKERS: int = 16
+
+# Version of the code that builds each interim layer, recorded in interim/_versions/<layer> when
+# a rebuild of the layer starts (`paths.start_rebuild`). A code change that alters a layer's output bumps its number here, and `process`
+# rebuilds that layer whole; later layers follow because their inputs are then newer.
+BUILD_VERSIONS: dict[str, int] = {
+    "markets": 1,
+    "trades_exchange_v1": 1,
+    "trades_exchange_v2": 1,
+    "trades": 1,
+}

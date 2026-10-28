@@ -20,13 +20,22 @@ import polars as pl
 
 from pmskills import ui
 from pmskills.classify import classify
-from pmskills.config import SAMPLE_START, TRADES_LAST_DAY
+from pmskills.config import PNL_SCALE, SAMPLE_START
 from pmskills.paths import DataPaths
 from pmskills.skill import skill_test
 
 log = logging.getLogger(__name__)
 
-COLUMNS: tuple[str, ...] = ("account_id", "n", "n_events", "taker_share", "pnl", "p", "class")
+COLUMNS: tuple[str, ...] = (
+    "account_id",
+    "n",
+    "n_events",
+    "taker_share",
+    "pnl",
+    "fees",
+    "p",
+    "class",
+)
 
 
 def month_end(day: date) -> date:
@@ -49,7 +58,7 @@ def account_months(account_events: pl.LazyFrame, last: date) -> pl.DataFrame:
     event: the columns of the classification file on all its events resolved by that month-end,
     `month` and `next_month`, the account's next such month-end (null if none).
 
-    `n`, `n_events`, `taker_share` and `pnl` cover the same account-events as the test. Rows are
+    `n`, `n_events`, `taker_share`, `pnl` and `fees` cover the same account-events as the test. Rows are
     sorted by account and month.
     """
     cutoff = datetime.combine(last + timedelta(days=1), time(), UTC)
@@ -59,9 +68,13 @@ def account_months(account_events: pl.LazyFrame, last: date) -> pl.DataFrame:
     keys = ["account", "month"]
     activity = (
         resolved.group_by(keys)
-        .agg(n=pl.col("n_trades").sum(), n_taker=pl.col("n_taker").sum())
+        .agg(
+            n=pl.col("n_trades").sum(),
+            n_taker=pl.col("n_taker").sum(),
+            fee_nano=pl.col("fee_nano").sum(),
+        )
         .sort(keys)
-        .with_columns(pl.col("n", "n_taker").cum_sum().over("account"))
+        .with_columns(pl.col("n", "n_taker", "fee_nano").cum_sum().over("account"))
     )
     tests = classify(skill_test(resolved, period="month").lazy())
     return (
@@ -70,6 +83,7 @@ def account_months(account_events: pl.LazyFrame, last: date) -> pl.DataFrame:
             account_id=pl.col("account").str.to_lowercase(),
             next_month=pl.col("month").shift(-1).over("account"),
             taker_share=pl.col("n_taker") / pl.col("n"),
+            fees=pl.col("fee_nano") / PNL_SCALE,
         )
         .select("account_id", "month", "next_month", *COLUMNS[1:])
         .collect()
@@ -84,14 +98,24 @@ def classification(months: pl.DataFrame, end: date) -> pl.DataFrame:
     return months.filter(latest).select(COLUMNS)
 
 
+def last_complete_month(paths: DataPaths) -> date:
+    """The month-end before the latest month of the trade table, whose fills may still be coming
+    in. A month that has just ended therefore waits until the next month's first fills are in
+    (the first 1000-block unit, ~30 min)."""
+    months = [f.stem for f in paths.interim_trades_dir.glob("*.parquet")]
+    if not months:
+        raise ValueError("no trade table: run pmskills process trades first")
+    latest = max(months)
+    return date.fromisoformat(f"{latest}-01") - timedelta(days=1)
+
+
 def write_classifications(paths: DataPaths, last: date | None = None) -> list[Path]:
     """Write the classification file of every month-end from the sample start to `last` and return
-    their paths. `last` defaults to the last month of trades that is complete, the month before
-    TRADES_LAST_DAY's.
+    their paths. `last` defaults to `last_complete_month`.
 
     Each file is written next to its final path and renamed, so a killed run leaves no partial file.
     """
-    last = last or TRADES_LAST_DAY.replace(day=1) - timedelta(days=1)
+    last = last or last_complete_month(paths)
     months = account_months(pl.scan_parquet(paths.interim_account_events_file), last)
     log.info("%d account-months", months.height)
     paths.processed_dir.mkdir(parents=True, exist_ok=True)

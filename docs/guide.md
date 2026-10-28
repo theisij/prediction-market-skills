@@ -4,9 +4,10 @@
 stage's folder:
 
 ```
-download markets ─┐
-                  ├─► raw/ ──► process ──► interim/ ──► classify ──► processed/
-download trades ──┘
+download markets ───────────┐
+download trades ────────────┤
+download trades-exchange-v2 ┼─► raw/ ──► process ──► interim/ ──► classify ──► processed/
+download fee-refunds ───────┘
 ```
 
 Every stage resumes where the last run stopped, so a run that dies (network, Slurm time limit,
@@ -31,6 +32,7 @@ Python is first on the `PATH`.
 |---|---|---|
 | Gamma API (`gamma-api.polymarket.com`) | `download markets` | none |
 | Polymarket subgraph, through The Graph gateway | `download trades` | `GRAPH_API_KEY` |
+| A Polygon node's JSON-RPC (`polygon_poc/`) | `download trades-exchange-v2`, `download fee-refunds` | none |
 
 ### Get a Graph key
 
@@ -119,13 +121,15 @@ set. `-h` on any command shows its options.
 | `pmskills connect [--reset]` | `GRAPH_API_KEY`, `.env` | `.env` (the key) |
 | `pmskills download markets` | Gamma API | `raw/markets/{events,markets,tags}_<stamp>.jsonl.gz` |
 | `pmskills download trades` | subgraph | `raw/trades/YYYY-MM/trades_YYYY-MM-DD.jsonl.gz` |
+| `pmskills download trades-exchange-v2` | Polygon node | `raw/trades_exchange_v2/YYYY-MM/<first>_<last>.parquet` |
+| `pmskills download fee-refunds` | Polygon node | `raw/fee_refunds/YYYY-MM/<first>_<last>.parquet` |
 | `pmskills process markets` | `raw/markets/` | `interim/markets.parquet` |
-| `pmskills process trades` | `raw/trades/`, market table | `interim/trades/YYYY-MM.parquet` |
+| `pmskills process trades` | `raw/trades/`, `raw/fee_refunds/`, `raw/trades_exchange_v2/`, market table | `interim/trades_exchange_v1/`, `interim/trades_exchange_v2/`, `interim/trades/YYYY-MM.parquet` |
 | `pmskills process account-events` | trade and market tables | `interim/account_events.parquet` |
 | `pmskills process account-events --last YYYY-MM-DD` | trade and market tables | `interim/account_events_YYYY-MM-DD.parquet` |
 | `pmskills process` | | the three above, in order |
 | `pmskills classify` | `interim/account_events.parquet` | `processed/classification_YYYY-MM-DD.parquet` |
-| `pmskills run` | | every stage above, then a summary |
+| `pmskills run` | | the API downloads, `process` and `classify`, then a summary; not the node downloads |
 | `pmskills status` | file listings only | nothing |
 
 What each prints, on a terminal:
@@ -161,12 +165,64 @@ one-time download: finished days are never requested again, and a day cut off mi
 from its `.part` file. `--first-day` and `--last-day` (default 2023-01-01 and 2026-04-28)
 limit the days, which is how to try it out cheaply.
 
+### `download trades-exchange-v2`
+
+Exchange V2 fills (from 2026-04-28), the `OrderFilled` logs of the exchange-V2 contracts, read
+with `eth_getLogs` from a Polygon node: one folder per month from 2026-04, one Parquet file per
+unit of 1000 blocks counted from the month's first block, with a `_manifest.jsonl` of every unit
+(event count, SHA-256, retries). `--workers` units are fetched in parallel (default 16). The
+current month stops at the last whole unit below the node's finalized block, so later runs only add units.
+A unit whose calls keep failing is recorded as failed, never as empty, and the run exits
+non-zero; rerun it. Until then `process trades` refuses that month. The folder's `_range.json`,
+written before any unit, holds the range the run set out to fetch, so the units an interrupted
+run never reached count as failed too.
+
+Public RPC endpoints cap `eth_getLogs`, so this needs our own node, which runs on Yale
+(`polygon_poc/node/`, 6.8 TB). Run the command inside the node's allocation:
+
+```bash
+cd ~/pm-polygon-poc/polygon_poc/node    # the offline node: serves the stored chain, no peers
+HEIMDALL_URL=https://polygon-heimdall-rest.publicnode.com \
+  BOR_ARGS="--maxpeers 0 --nodiscover --history.logs.disable" sbatch --export=ALL run_node.sbatch
+srun --jobid=<node job> --overlap -n1 -c32 ~/.local/bin/uv run pmskills download trades-exchange-v2
+```
+
+ExchangeV3 (`0xe333…`, Polymarket's "Protocol V2" exchange, where new markets move from
+2026-11-02) is fetched with them. Its parlay fills (token module 03), which belong to no market,
+are left out of the trade table.
+
+### `download fee-refunds`
+
+Exchange V1 fee refunds: the `FeeRefunded` logs of Polymarket's fee modules (one to 2025, one
+from 2026), which charge an order's fee at its signed rate and refund the part above the
+operator's fee in the same transaction. The subgraph's fills hold the charged fee only, so `process trades` needs the refunds
+of every month of exchange V1 fills and stops at a month without them. It fetches the months of
+the downloaded exchange V1 days (2023-01 to 2026-04 for the full sample, about 30 minutes). Same
+node, same layout (units of 1000 blocks) and same retry rules as `download trades-exchange-v2`;
+run it inside the node's allocation:
+
+```bash
+srun --jobid=<node job> --overlap -n1 -c32 ~/.local/bin/uv run pmskills download fee-refunds
+```
+
 ### `process`
 
-Builds the market table, then the trade table (one file per month; days still downloading are
-left out until the next run), then the account-event table (one row per account, event and month in which some of the event's
-markets resolved). Each
-step rewrites its output from scratch; `process markets`, `process trades` and
+Builds the market table, then the trade table (one file per month, exchange V1 and V2 fills
+together; days still downloading are left out until the next run), then the account-event table
+(one row per account, event and month in which some of the event's markets resolved). The market
+table is kept while it is newer than its raw files, and a trade-table month while its file is newer
+than its raw files and the market table, so a new markets download rebuilds every month and new
+exchange V2 units only their own. The raw files are parsed once: each exchange V1 day into
+`interim/trades_exchange_v1/YYYY-MM/trades_YYYY-MM-DD.parquet` (its fields typed) and each
+exchange V2 unit into `interim/trades_exchange_v2/YYYY-MM/` (its fills), each kept while newer than
+its raw file. Month builds read these and the raw fee refunds as Parquet, so DuckDB streams a month
+through its joins and sort instead of holding it, and a new markets download rebuilds the months
+without parsing the 130 GB of gzipped JSON again. A month with failed exchange V2 or fee refund units, or with exchange
+V1 fills and no fee refunds, stops the step; run the download first. The account-event table is always rebuilt. A code version that builds a
+table differently rebuilds it whole on the next run, and `status` shows it, and the tables built
+from it, as stale; `--force` (`uv run pmskills process --force`) rebuilds every table regardless.
+Such a rebuild is dated in `interim/_versions/` before it starts, so after an interruption the next
+run resumes it instead of starting over. `process markets`, `process trades` and
 `process account-events` run one step, for example after a new markets download only:
 
 ```bash
@@ -196,12 +252,14 @@ resolved; the full table has one more row per account and event for fills in mar
 | `pnl_nano` | profit and loss on the event's markets resolved that month, in units of 1e-9 dollars (divide by 1e9 for dollars); null for open markets |
 | `n_trades`, `n_taker` | number of fills, and of fills that are taker orders |
 | `volume` | USDC traded |
+| `fee_nano` | fees paid on those fills, in units of 1e-9 dollars, open markets included |
 | `resolved_at` | when the last of those markets closed; null for open markets |
 
 ### `classify`
 
 Runs the skill test and writes one file per month-end, from 2023-01-31 to `--last` (default: the
-last complete month of trades). `--last` must be a month-end, here, in `run` and in
+last complete month of trades: the month-end before the latest month of the trade table, so a
+month that has just ended waits for the next month's first fills, about 30 minutes in). `--last` must be a month-end, here, in `run` and in
 `process account-events`; any other day is refused. Each file has one row per account with a market resolved by that
 date, each event counted on its markets resolved by then:
 
@@ -211,7 +269,8 @@ date, each event counted on its markets resolved by then:
 | `n` | number of fills |
 | `n_events` | number of resolved events traded |
 | `taker_share` | share of the fills that are taker orders |
-| `pnl` | profit and loss in dollars, on resolved events |
+| `pnl` | profit and loss in dollars, on resolved events, gross of fees |
+| `fees` | fees paid in dollars on the same fills: an exchange V1 fee (in tokens on a buy, valued at the fill price) net of its refund, an exchange V2 fee as charged; 0 before 2026 but for $23k in 2023-05 to 2023-09 and $121 in 2024. A refund can exceed the fee charged: 18 exchange V1 taker sells in 2026-02 to 2026-04 have a negative fee, $2.90 in all, the cash the account received |
 | `p` | p-value of the skill test (1000 sign draws) |
 | `class` | `skilled` (p < 0.05), `anti-skilled` (p > 0.95), both only with at least 10 events; otherwise `lucky` (PnL > 0) or `unlucky` |
 
@@ -226,18 +285,23 @@ up to date with the trades history; for the first full trades download, use
 
 A table of every layer: files, size, rows (for parquet), the latest date in the file names, and
 a state: `ok`, `missing`, `stale` (an input changed after the output was built: rerun the
-stage), or for raw trades the number of days done or in progress. Its last line says whether
+stage), or for raw trades the number of days done or in progress. The trade table is judged month
+by month, each file against its own raw files and the market table, as `process trades` decides
+what to rebuild. Its last line says whether
 `GRAPH_API_KEY` is set.
 
 ## 4. A small trial run
 
 January 2023, the first and quietest month, with the markets ending in it, in a scratch folder:
-about a minute and a few dozen queries.
+about a minute and a few dozen queries, plus the fee refunds, which `process` needs for every
+month of exchange V1 fills and which come from the Polygon node (`download fee-refunds` fetches
+the months of the downloaded days, here January 2023).
 
 ```bash
 D=/tmp/pmskills-trial
 uv run pmskills --data-dir $D download markets --end-date-min 2023-01-01 --end-date-max 2023-02-01
 uv run pmskills --data-dir $D download trades --first-day 2023-01-01 --last-day 2023-01-31
+srun --jobid=<node job> --overlap -n1 -c32 ~/.local/bin/uv run pmskills --data-dir $D download fee-refunds
 uv run pmskills --data-dir $D process
 uv run pmskills --data-dir $D classify --last 2023-01-31
 uv run pmskills --data-dir $D status
@@ -267,7 +331,8 @@ export PYTHONUNBUFFERED=1
 ```
 
 `sbatch trades.sbatch`, then follow it with `tail -f pmskills-trades_<jobid>.log`. If the job
-hits its time limit, submit it again: it resumes. For the monthly update, once the trades are downloaded, one job runs
+hits its time limit, submit it again: it resumes. For the monthly update, first run `download trades-exchange-v2` in a node job for the new
+exchange V2 fills; then one job runs
 `pmskills download markets && pmskills process && pmskills classify`; give it 32 CPUs and
 memory to spare (building the market table peaked at 25 GB).
 
@@ -282,3 +347,7 @@ memory to spare (building the market table peaked at 25 GB).
   rate limits; if a run still fails, rerun it later.
 - **`status` says `stale`.** An input is newer than the output: rerun that stage and the ones
   after it.
+- **`process trades` stops at a month with failed exchange V2 units.** Some units of that month
+  could not be fetched; rerun `download trades-exchange-v2`, which retries them, then `process`.
+- **`process trades` says a month has no fee refunds or failed fee refund units.** Run
+  `download fee-refunds` in the node's allocation (it skips finished units), then `process`.

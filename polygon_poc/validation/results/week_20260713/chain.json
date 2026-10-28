@@ -1,0 +1,38 @@
+{
+ "header_chain": {
+  "pass": true,
+  "headers": 403198,
+  "parent_link_breaks": 0
+ },
+ "event_headers": {
+  "pass": true,
+  "events": 38147616,
+  "no_header": 0,
+  "hash_mismatch": 0,
+  "timestamp_mismatch": 0
+ },
+ "bloom_completeness": {
+  "pass": true,
+  "blocks": 403198,
+  "blocks_with_events": 402858,
+  "blocks_without_events": 340,
+  "event_blocks_missing_from_bloom": 0,
+  "bloom_matches_rechecked": 34565,
+  "bloom_matches_rechecked_in_blocks_with_events": 34562,
+  "blocks_with_hidden_events": []
+ },
+ "receipts_root": {
+  "pass": true,
+  "blocks_checked": 252,
+  "receipts_encoded": 35951,
+  "root_matches": {
+   "all": 252,
+   "last_excluded": 0
+  },
+  "root_mismatches": [],
+  "orderfilled_logs_compared": 57858,
+  "log_mismatch_blocks": [],
+  "max_events_in_a_block": 990
+ },
+ "all_pass": true
+}

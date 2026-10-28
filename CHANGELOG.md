@@ -12,12 +12,35 @@ and each release is tagged `vX.Y.Z`.
 ### Added
 - `pmskills process account-events --last YYYY-MM-DD`: the account-event table of the sample ending at a
   month-end, in its own file; `--last 2025-12-31` gives the paper's sample (#30).
+- `pmskills download trades-exchange-v2`: exchange V2 fills (from 2026-04-28) from a Polygon node's
+  `eth_getLogs`, one folder per month in `raw/trades_exchange_v2/`, with the collector and checks of the
+  Polygon POC (`pmskills.exchange_v2`, `polygon_poc/`) (#13).
+- `pmskills download fee-refunds`: the fee modules' `FeeRefunded` logs, 2023-01 to 2026-04, from the same node,
+  in `raw/fee_refunds/` (#40).
+- `process trades` parses each raw exchange V1 day and exchange V2 unit once, into `interim/trades_exchange_v1/`
+  and `interim/trades_exchange_v2/`; month builds read those Parquet files, so a new market table no longer
+  re-parses the gzipped JSON and DuckDB streams a month instead of holding it. `status` lists both folders.
+- A `fee` column in the trade table (exchange V1 fees net of refunds, exchange V2 fees as charged), `fee_nano` in
+  the account-event table and `fees` in the classification files (#40).
+- `process --force` (also on `process markets` and `process trades`) rebuilds every output; a code change to a
+  table bumps its number in `config.BUILD_VERSIONS`, and `process` rebuilds that table whole. An interrupted
+  rebuild resumes; `status` shows the rebuilt table and those built from it as stale.
 
 ### Changed
 - The account-event table has one row per account, event and month in which some of the event's markets
   resolved, and each classification file counts an event on its markets resolved by its date, as the paper's
   sample does (#32). Before, an event was left out until every one of its markets had resolved. The skill
   test counts distinct events.
+- The trade table holds exchange V1 and V2 fills; April 2026 has both. `process trades` rebuilds only the
+  months whose file is missing or older than their raw files or the market table, and stops at an exchange V2
+  month with failed units; `process markets` keeps a market table newer than its raw files; `status` judges
+  the trade table month by month (#13).
+- `classify` without `--last` writes up to the month-end before the latest month of the trade table, no longer
+  up to 2026-03-31 (#13).
+- ExchangeV3 parlay fills (token module 03) are left out of the trade table; `process trades` stops at a month of
+  exchange V1 fills without fee refunds (#40).
+- `status` reads the row counts of the node downloads from their manifests and shows none for the converted
+  folders, instead of opening ~70k Parquet footers.
 
 ### Fixed
 - A fill of no shares no longer stops `process account-events`: its price is null and its PnL 0.

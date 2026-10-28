@@ -15,7 +15,7 @@ import duckdb
 import polars as pl
 
 from pmskills.config import SAMPLE_START, TAGS_MAIN
-from pmskills.paths import DataPaths, sql_path
+from pmskills.paths import DataPaths, is_current, sql_path, start_rebuild
 
 # The fields read from the raw files; the rest of each record is skipped by the parser.
 MARKET_SCHEMA: dict[str, pl.DataType] = {
@@ -216,7 +216,10 @@ def token_coverage(markets: pl.LazyFrame, trades_dir: Path) -> dict[str, float]:
 
 
 def process_markets(paths: DataPaths) -> Path:
-    """Build the market table from the raw files and write it; return its path.
+    """Build the market table from the raw files and write it, unless it is newer than all of
+    them and than the start of a rebuild for a new code version or `--force` (`start_rebuild`);
+    return its path. Every trade-table month depends on it, so an unchanged market table keeps
+    them all.
 
     The markets and events files are read in one `collect_all`, so their gzip streams decompress
     in parallel; in a single plan the join reads one side after the other (62 s instead of 41 s
@@ -224,10 +227,16 @@ def process_markets(paths: DataPaths) -> Path:
     """
     raw = paths.raw_markets_dir
     out = paths.interim_markets_file
+    since = start_rebuild(paths, "markets")
+    inputs = sorted(raw.glob("markets_*.jsonl.gz")) + sorted(raw.glob("events_*.jsonl.gz"))
+    if is_current(out, inputs, since):
+        return out
     out.parent.mkdir(parents=True, exist_ok=True)
     markets, events = pl.collect_all(
         [scan_raw(raw, "markets", MARKET_SCHEMA), scan_raw(raw, "events", EVENT_SCHEMA)]
     )
     tags = event_tags(latest(events.lazy()))
-    build_markets(latest(markets.lazy()), tags).sink_parquet(out)
+    tmp = out.with_suffix(".tmp")
+    build_markets(latest(markets.lazy()), tags).sink_parquet(tmp)
+    tmp.rename(out)
     return out

@@ -43,7 +43,8 @@ def markets(rows: list[tuple[int, int, datetime | None, float | None]]) -> pl.Da
 
 
 def trades(rows: list[tuple[str, str, int, float, float, bool, int | None]]) -> pl.DataFrame:
-    """A trade table of (account, token, direction, shares, price, taker flag, event id) rows."""
+    """A trade table of (account, token, direction, shares, price, taker flag, event id) rows, each
+    fill's fee 1% of its USDC."""
     account, token, direction, shares, price, is_taker, event = zip(*rows, strict=True)
     return pl.DataFrame(
         {
@@ -56,6 +57,7 @@ def trades(rows: list[tuple[str, str, int, float, float, bool, int | None]]) -> 
             "usdc": [q * p for q, p in zip(shares, price, strict=True)],
             "price": price,
             "is_taker": is_taker,
+            "fee": [q * p / 100 for q, p in zip(shares, price, strict=True)],
             "event_id": event,
         },
         schema_overrides={"timestamp": UTC_US, "direction": pl.Int8, "event_id": pl.Int64},
@@ -157,12 +159,15 @@ def test_event_counts_on_its_resolved_markets(table: pl.DataFrame) -> None:
 
 @pytest.mark.unit
 def test_activity_columns(table: pl.DataFrame) -> None:
-    """Number of fills, of taker fills and USDC volume per account and event; counts are integers
-    and the volume an exact sum of micro-dollars (as floats, 0.1 + 0.2 + 0.3 is 0.6000000000000001)."""
+    """Number of fills, of taker fills, USDC volume and fees per account and event, open markets
+    included; counts are integers, the volume an exact sum of micro-dollars (as floats,
+    0.1 + 0.2 + 0.3 is 0.6000000000000001) and the fees an exact sum of nano-dollars."""
     assert table.schema["n_trades"] == table.schema["n_taker"] == pl.Int64
     assert table["n_trades"].to_list() == [2, 3, 1, 1, 1]
     assert table["n_taker"].to_list() == [1, 0, 0, 0, 0]
     assert table["volume"].to_list() == [6.8, 0.6, 0.25, 1.0, 1.5]
+    assert table.schema["fee_nano"] == pl.Int64
+    assert table["fee_nano"].to_list() == [68_000_000, 6_000_000, 2_500_000, 10_000_000, 15_000_000]
 
 
 @pytest.mark.unit

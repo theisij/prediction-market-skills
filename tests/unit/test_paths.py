@@ -1,13 +1,23 @@
 """Tests for pmskills.paths."""
 
 import dataclasses
+import math
+import os
 from datetime import date
 from pathlib import Path
 
 import duckdb
 import pytest
 
-from pmskills.paths import DataPaths, sql_path
+from pmskills.config import BUILD_VERSIONS
+from pmskills.paths import (
+    DataPaths,
+    fs_now,
+    is_current,
+    rebuilt_since,
+    sql_path,
+    start_rebuild,
+)
 
 
 @pytest.mark.unit
@@ -56,6 +66,20 @@ def test_interim_trades_dir_is_under_interim(tmp_path: Path) -> None:
 
 
 @pytest.mark.unit
+def test_converted_raw_files_mirror_their_raw_folders(tmp_path: Path) -> None:
+    """A raw exchange V1 day and exchange V2 unit convert to files of the same month in interim."""
+    paths = DataPaths(tmp_path)
+    day = paths.raw_trades_dir / "2024-01" / "trades_2024-01-31.jsonl.gz"
+    unit = paths.raw_trades_exchange_v2_dir / "2026-05" / "0000000001_0000001000.parquet"
+    assert paths.exchange_v1_day_file(day) == (
+        tmp_path / "interim" / "trades_exchange_v1" / "2024-01" / "trades_2024-01-31.parquet"
+    )
+    assert paths.exchange_v2_unit_file(unit) == (
+        tmp_path / "interim" / "trades_exchange_v2" / "2026-05" / "0000000001_0000001000.parquet"
+    )
+
+
+@pytest.mark.unit
 def test_interim_account_events_file_is_under_interim(tmp_path: Path) -> None:
     """The account-event table is written inside the interim folder."""
     paths = DataPaths(tmp_path)
@@ -81,3 +105,50 @@ def test_classification_file(tmp_path: Path) -> None:
     """The classification files are named by their month-end, inside the processed folder."""
     path = DataPaths(tmp_path).classification_file(date(2023, 1, 31))
     assert path == tmp_path / "processed" / "classification_2023-01-31.parquet"
+
+
+@pytest.mark.unit
+def test_is_current(tmp_path: Path) -> None:
+    """An output is current when it exists and no input is newer."""
+    out, a, b = tmp_path / "out", tmp_path / "a", tmp_path / "b"
+    for f in (a, b):
+        f.touch()
+    assert not is_current(out, [a, b])
+    out.touch()
+    os.utime(out, (100, 100))
+    os.utime(a, (100, 100))
+    os.utime(b, (50, 50))
+    assert is_current(out, [a, b])
+    os.utime(b, (101, 101))
+    assert not is_current(out, [a, b])
+    assert is_current(out, [])
+    assert not is_current(out, [a], since=101)
+    assert not is_current(out, [a], since=100)  # same clock tick as the rebuild's start
+
+
+@pytest.mark.unit
+def test_rebuild_markers(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Version 1 without a marker needs no rebuild; a bumped version needs one from the moment it
+    starts, which stays the cutoff for later runs, until `force` starts another."""
+    paths = DataPaths(tmp_path)
+    assert rebuilt_since(paths, "trades") == 0.0 == start_rebuild(paths, "trades")
+    monkeypatch.setitem(BUILD_VERSIONS, "trades", 2)
+    assert rebuilt_since(paths, "trades") == math.inf
+    since = start_rebuild(paths, "trades")
+    assert since == paths.version_file("trades").stat().st_mtime < math.inf
+    assert fs_now(tmp_path) > since  # files written from now on are newer than the start
+    assert paths.version_file("trades").read_text() == "2"
+    os.utime(paths.version_file("trades"), (since - 10, since - 10))
+    assert start_rebuild(paths, "trades") == since - 10
+    assert start_rebuild(paths, "trades", force=True) > since - 10
+    assert rebuilt_since(paths, "markets") == 0.0
+    assert [f.name for f in paths.version_file("trades").parent.iterdir()] == ["trades"]
+
+
+@pytest.mark.unit
+def test_fs_now_is_the_file_clock(tmp_path: Path) -> None:
+    """The time a file created now gets, leaving no file behind."""
+    before = fs_now(tmp_path)
+    (tmp_path / "f").touch()
+    assert before <= (tmp_path / "f").stat().st_mtime <= fs_now(tmp_path)
+    assert [f.name for f in tmp_path.iterdir()] == ["f"]

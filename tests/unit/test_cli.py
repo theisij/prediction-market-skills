@@ -1,6 +1,9 @@
 """Tests for pmskills.cli."""
 
+import json
+import math
 import os
+import shutil
 import time
 from datetime import date
 from pathlib import Path
@@ -11,6 +14,8 @@ import pytest
 from typer.testing import CliRunner
 
 from pmskills import cli
+from pmskills.config import BUILD_VERSIONS
+from pmskills.exchange_v2.fetch import unit_name
 from pmskills.paths import DataPaths
 
 runner = CliRunner()
@@ -81,6 +86,57 @@ def test_download_trades_reads_key_connections_and_days(
 
 
 @pytest.mark.unit
+def test_download_trades_exchange_v2_passes_rpc_and_workers(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`download trades-exchange-v2` fetches into raw/trades_exchange_v2/ from the given node,
+    with no Graph API key."""
+    seen: list[Any] = []
+
+    def fake(url: str, raw: Path, first: date, unit: int, workers: int, on_unit: Any) -> list[Path]:
+        """Record the arguments and report one unit; fetch nothing."""
+        seen.extend([url, raw, first, workers])
+        on_unit({"last": 100})
+        return []
+
+    monkeypatch.delenv("GRAPH_API_KEY", raising=False)
+    monkeypatch.setattr(cli, "fetch_months", fake)
+    result = invoke(
+        "--data-dir", str(tmp_path), "download", "trades-exchange-v2",
+        "--rpc", "http://node:8545", "--workers", "4",
+    )  # fmt: skip
+    assert result.exit_code == 0, result.output
+    paths = DataPaths(tmp_path)
+    assert seen == ["http://node:8545", paths.raw_trades_exchange_v2_dir, date(2026, 4, 1), 4]
+
+
+@pytest.mark.unit
+def test_download_fee_refunds_covers_the_exchange_v1_months(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`download fee-refunds` fetches FeeRefunded logs into raw/fee_refunds/ for the months of the
+    downloaded exchange V1 days, or the sample's months when none is downloaded."""
+    seen: list[Any] = []
+
+    def fake(url: str, raw: Path, first: date, unit: int, workers: int, on_unit: Any,
+             source: str, last_month: date) -> list[Path]:  # fmt: skip
+        """Record the arguments; fetch nothing."""
+        seen.extend([url, raw, first, source, last_month])
+        return []
+
+    monkeypatch.setattr(cli, "fetch_months", fake)
+    result = invoke("--data-dir", str(tmp_path), "download", "fee-refunds", "--rpc", "http://n")
+    assert result.exit_code == 0, result.output
+    assert seen == ["http://n", DataPaths(tmp_path).raw_fee_refunds_dir, date(2023, 1, 1),
+                    "fee_refunded", date(2026, 4, 1)]  # fmt: skip
+    for day in ("2022-12-31", "2026-05-01"):
+        raw = DataPaths(tmp_path).raw_trades_dir / day[:7] / f"trades_{day}.jsonl.gz"
+        raw.parent.mkdir(parents=True)
+        raw.write_bytes(b"")
+    assert cli.refund_months(DataPaths(tmp_path)) == (date(2022, 12, 1), date(2026, 5, 1))
+
+
+@pytest.mark.unit
 def test_missing_key_stops_before_any_download(monkeypatch: pytest.MonkeyPatch) -> None:
     """Without a key, `download trades` and `run` exit with a usage error and request nothing."""
     monkeypatch.delenv("GRAPH_API_KEY", raising=False)
@@ -123,6 +179,29 @@ def test_process_runs_all_steps_in_order_or_one(
     calls.clear()
     assert invoke("--data-dir", str(tmp_path), "process", "markets").exit_code == 0
     assert calls == ["process markets"]
+
+
+@pytest.mark.unit
+def test_process_force_starts_rebuilds_of_its_steps(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`--force`, before or after a step, writes the rebuild markers of the layers the step
+    builds before it runs; without it, none are written."""
+    fake_stages(monkeypatch, tmp_path)
+    versions = DataPaths(tmp_path).version_file("markets").parent
+
+    def forced(*args: str) -> set[str]:
+        """The layers whose rebuild `process *args` starts."""
+        shutil.rmtree(versions, ignore_errors=True)
+        assert invoke("--data-dir", str(tmp_path), "process", *args).exit_code == 0
+        return {f.name for f in versions.iterdir()} if versions.exists() else set()
+
+    trade_layers = {"trades_exchange_v1", "trades_exchange_v2", "trades"}
+    assert forced("--force") == set(BUILD_VERSIONS)
+    assert forced() == set()
+    assert forced("trades", "--force") == trade_layers
+    assert forced("--force", "trades") == trade_layers
+    assert forced("markets", "--force") == {"markets"}
 
 
 @pytest.mark.unit
@@ -337,3 +416,101 @@ def test_connect_reset_removes_only_the_key(
     monkeypatch.delenv("GRAPH_API_KEY")
     result = invoke("connect", "--reset")
     assert "no key saved" in result.output and "unset" not in result.output
+
+
+@pytest.mark.unit
+def test_status_judges_the_trade_table_month_by_month(tmp_path: Path) -> None:
+    """A trade-table month is stale only against the files its build reads (its converted days)
+    and the market table, not against another month's newer files."""
+    paths = DataPaths(tmp_path)
+    paths.interim_trades_dir.mkdir(parents=True)
+    pl.DataFrame({"x": [1]}).write_parquet(paths.interim_markets_file)
+    stamps = {paths.interim_markets_file: 100}
+    for month, raw_t, out_t in (("2024-01", 100, 200), ("2024-02", 300, 400)):
+        raw = paths.raw_trades_dir / month / f"trades_{month}-01.jsonl.gz"
+        raw.parent.mkdir(parents=True)
+        raw.write_bytes(b"x")
+        day = paths.exchange_v1_day_file(raw)
+        day.parent.mkdir(parents=True)
+        pl.DataFrame({"x": [1]}).write_parquet(day)
+        out = paths.interim_trades_dir / f"{month}.parquet"
+        pl.DataFrame({"x": [1]}).write_parquet(out)
+        stamps |= {raw: raw_t, day: raw_t, out: out_t}
+    for f, t in stamps.items():
+        os.utime(f, (t, t))
+
+    def trades_row() -> str:
+        result = runner.invoke(
+            cli.app, ["--data-dir", str(tmp_path), "status"], env={"COLUMNS": "120"}
+        )
+        return next(
+            line for line in result.output.splitlines() if line.startswith("interim/trades ")
+        )
+
+    assert "ok" in trades_row()
+    os.utime(
+        paths.exchange_v1_day_file(paths.raw_trades_dir / "2024-02" / "trades_2024-02-01.jsonl.gz"),
+        (500, 500),
+    )
+    assert "stale" in trades_row()
+
+
+@pytest.mark.unit
+def test_converted_state_judges_each_file_against_its_raw_file(tmp_path: Path) -> None:
+    """A converted folder is ok while every converted file is newer than its own raw file, even
+    when an older converted file predates a newer raw file of another pair."""
+    old_raw, old_out, new_raw, new_out = (tmp_path / n for n in ("r1", "c1", "r2", "c2"))
+    for f, t in ((old_raw, 100), (old_out, 200), (new_raw, 300), (new_out, 400)):
+        f.touch()
+        os.utime(f, (t, t))
+    assert "ok" in cli.converted_state([(old_raw, old_out), (new_raw, new_out)])
+    os.utime(new_raw, (500, 500))
+    assert "stale" in cli.converted_state([(old_raw, old_out), (new_raw, new_out)])
+    assert "missing" in cli.converted_state([(tmp_path / "r3", tmp_path / "c3")])
+
+
+@pytest.mark.unit
+def test_status_reads_unit_rows_from_manifests_and_flags_old_versions(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Node downloads count rows from their manifests, converted folders show none, and a table
+    built by another code version is stale, as are the tables built from it."""
+    monkeypatch.delenv("GRAPH_API_KEY", raising=False)
+    paths = DataPaths(tmp_path)
+    for month, logs in (("2026-05", 7), ("2026-06", 5)):
+        folder = paths.raw_trades_exchange_v2_dir / month
+        folder.mkdir(parents=True)
+        (folder / "_manifest.jsonl").write_text(
+            json.dumps({"first": 1, "last": 2, "status": "ok", "logs": logs}) + "\n"
+        )
+        pl.DataFrame({"x": [1]}).write_parquet(folder / unit_name(1, 2))
+        converted = paths.interim_trades_exchange_v2_dir / month / unit_name(1, 2)
+        converted.parent.mkdir(parents=True)
+        pl.DataFrame({"x": [1, 2, 3]}).write_parquet(converted)
+    paths.raw_markets_dir.mkdir(parents=True)
+    pl.DataFrame({"x": [1]}).write_parquet(paths.interim_markets_file)
+    paths.interim_trades_dir.mkdir()
+    later = time.time() + 60
+    for month in ("2026-05", "2026-06"):
+        pl.DataFrame({"x": [1]}).write_parquet(paths.interim_trades_dir / f"{month}.parquet")
+        os.utime(paths.interim_trades_dir / f"{month}.parquet", (later, later))
+    status = runner.invoke(cli.app, ["--data-dir", str(tmp_path), "status"], env={"COLUMNS": "200"})
+    assert "interim/trades " in status.output and status.output.count("stale") == 0, status.output
+    monkeypatch.setitem(BUILD_VERSIONS, "markets", 2)
+    result = runner.invoke(cli.app, ["--data-dir", str(tmp_path), "status"], env={"COLUMNS": "200"})
+    assert result.exit_code == 0, result.output
+    lines = {line.split()[0]: line.split() for line in result.output.splitlines() if line.strip()}
+    assert "12" in lines["raw/trades_exchange_v2"]
+    assert (
+        "3" not in lines["interim/trades_exchange_v2"]
+        and lines["interim/trades_exchange_v2"][-1] == "ok"
+    )
+    assert lines["interim/markets"][-1] == "stale"
+    assert lines["interim/trades"][-1] == "stale"
+    paths.interim_markets_file.unlink()
+    result = runner.invoke(cli.app, ["--data-dir", str(tmp_path), "status"], env={"COLUMNS": "200"})
+    lines = {line.split()[0]: line.split() for line in result.output.splitlines() if line.strip()}
+    assert lines["interim/markets"][-1] == "missing"
+    assert lines["interim/trades"][-1] == "stale"
+    monkeypatch.setitem(BUILD_VERSIONS, "trades", 2)
+    assert "stale" in cli.trade_table_state(DataPaths(tmp_path / "empty"), [tmp_path], math.inf)

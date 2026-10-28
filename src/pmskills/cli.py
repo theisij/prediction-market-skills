@@ -4,6 +4,7 @@ Every command reads and writes under one data folder, `--data-dir` (default the 
 Each stage runs in a `ui.stage`, which prints its inputs, its outputs and its time.
 """
 
+import math
 import os
 import sys
 from collections.abc import Callable
@@ -17,19 +18,40 @@ from rich.table import Table
 from typer.core import TyperGroup
 
 from pmskills import ui
-from pmskills.config import GRAPH_CONNECTIONS, SAMPLE_START, TRADES_LAST_DAY
+from pmskills.config import (
+    BUILD_VERSIONS,
+    EXCHANGE_V2_FIRST_MONTH,
+    EXCHANGE_V2_UNIT,
+    EXCHANGE_V2_WORKERS,
+    GRAPH_CONNECTIONS,
+    POLYGON_RPC_URL,
+    SAMPLE_START,
+    TRADES_LAST_DAY,
+)
 from pmskills.download import trades
 from pmskills.download.markets import download_markets, make_session
+from pmskills.exchange_v2.fetch import fetch_months, manifest_logs
 from pmskills.monthly import month_end, write_classifications
-from pmskills.paths import DEFAULT_DATA_DIR, ENV_FILE, DataPaths
+from pmskills.paths import (
+    DEFAULT_DATA_DIR,
+    ENV_FILE,
+    DataPaths,
+    is_current,
+    rebuilt_since,
+    start_rebuild,
+)
 from pmskills.process.account_events import process_account_events
 from pmskills.process.markets import process_markets
-from pmskills.process.trades import process_trades
+from pmskills.process.trades import month_inputs, month_sources, process_trades, stale
 
 T = TypeVar("T")
 
 SETUP, PIPELINE, INSPECT = "Setup", "Pipeline", "Inspect"
 PROCESS_STEPS = ["process markets", "process trades", "process account-events"]
+# The layers (config.BUILD_VERSIONS) that `process markets` and `process trades` build
+MARKET_LAYERS = ["markets"]
+TRADE_LAYERS = ["trades_exchange_v1", "trades_exchange_v2", "trades"]
+FOOTERS = "footers"  # a status row counted from the Parquet footers of its files
 
 
 class PipelineOrder(TyperGroup):
@@ -99,6 +121,9 @@ ApiKey = Annotated[
     ),
 ]
 Connections = Annotated[int, typer.Option(help="Days downloaded in parallel.")]
+Force = Annotated[
+    bool, typer.Option("--force", help="Rebuild every output, the converted raw files included.")
+]
 FirstDay = Annotated[date, day_option("First day of fills.")]
 LastDay = Annotated[date, day_option("Last day of fills.")]
 LastMonth = Annotated[
@@ -233,6 +258,58 @@ def run_download_trades(
         run.outputs = [trades.day_file(paths.raw_trades_dir, d) for d in days]
 
 
+def run_download_trades_exchange_v2(paths: DataPaths, rpc: str, workers: int) -> None:
+    """Download the exchange V2 fills of every block unit not yet finished."""
+    with (
+        ui.stage("download trades-exchange-v2", paths.base_dir) as run,
+        ui.progress(None, "units") as advance,
+    ):
+        run.outputs = fetch_months(
+            rpc,
+            paths.raw_trades_exchange_v2_dir,
+            EXCHANGE_V2_FIRST_MONTH,
+            EXCHANGE_V2_UNIT,
+            workers,
+            lambda rec: advance(info=f"block {rec['last']:,}"),
+        )
+
+
+def refund_months(paths: DataPaths) -> tuple[date, date]:
+    """The first and last month (their first days) of the downloaded exchange V1 days, whose fee
+    refunds `process trades` needs; the sample's months when no day is downloaded."""
+    months = [m for m, (files, _, _) in month_inputs(paths).items() if files]
+    if not months:
+        return SAMPLE_START, TRADES_LAST_DAY.replace(day=1)
+    return date.fromisoformat(f"{months[0]}-01"), date.fromisoformat(f"{months[-1]}-01")
+
+
+def run_download_fee_refunds(paths: DataPaths, rpc: str, workers: int) -> None:
+    """Download the exchange V1 fee refunds of every block unit not yet finished, for the months
+    of the downloaded exchange V1 days."""
+    first, last = refund_months(paths)
+    with (
+        ui.stage("download fee-refunds", paths.base_dir) as run,
+        ui.progress(None, "units") as advance,
+    ):
+        run.outputs = fetch_months(
+            rpc,
+            paths.raw_fee_refunds_dir,
+            first,
+            EXCHANGE_V2_UNIT,
+            workers,
+            lambda rec: advance(info=f"block {rec['last']:,}"),
+            source="fee_refunded",
+            last_month=last,
+        )
+
+
+def force_rebuild(paths: DataPaths, layers: list[str]) -> None:
+    """Start a rebuild of every layer of `layers` (`start_rebuild`) before any step runs, so a
+    forced run that stops early resumes on the next `process`."""
+    for layer in layers:
+        start_rebuild(paths, layer, force=True)
+
+
 def run_process_markets(paths: DataPaths) -> None:
     """Build the market table."""
     with ui.stage("process markets", paths.base_dir, [paths.raw_markets_dir], spinner=True) as run:
@@ -241,7 +318,12 @@ def run_process_markets(paths: DataPaths) -> None:
 
 def run_process_trades(paths: DataPaths) -> None:
     """Build the trade table."""
-    inputs = [paths.raw_trades_dir, paths.interim_markets_file]
+    inputs = [
+        paths.raw_trades_dir,
+        paths.raw_fee_refunds_dir,
+        paths.raw_trades_exchange_v2_dir,
+        paths.interim_markets_file,
+    ]
     with ui.stage("process trades", paths.base_dir, inputs) as run:
         run.outputs = process_trades(paths)
 
@@ -373,24 +455,69 @@ def download_trades_command(
     run_download_trades(ctx.obj, require_key(api_key), connections, first_day, last_day)
 
 
+@download_app.command("trades-exchange-v2")
+def download_trades_exchange_v2_command(
+    ctx: typer.Context,
+    rpc: Annotated[str, typer.Option(help="JSON-RPC URL of a Polygon node.")] = POLYGON_RPC_URL,
+    workers: Annotated[int, typer.Option(help="Block units fetched in parallel.")] = (
+        EXCHANGE_V2_WORKERS
+    ),
+) -> None:
+    """Exchange V2 fills from a Polygon node into **raw/trades_exchange_v2/**, one folder per
+    month, one file per unit of blocks, up to the node's finalized block.
+
+    Needs a node that serves eth_getLogs over the whole range (see polygon_poc/); public
+    endpoints cap it. Finished units are never requested again.
+    """
+    run_download_trades_exchange_v2(ctx.obj, rpc, workers)
+
+
+@download_app.command("fee-refunds")
+def download_fee_refunds_command(
+    ctx: typer.Context,
+    rpc: Annotated[str, typer.Option(help="JSON-RPC URL of a Polygon node.")] = POLYGON_RPC_URL,
+    workers: Annotated[int, typer.Option(help="Block units fetched in parallel.")] = (
+        EXCHANGE_V2_WORKERS
+    ),
+) -> None:
+    """Exchange V1 fee refunds (FeeRefunded logs) from a Polygon node into **raw/fee_refunds/**,
+    one folder per month of exchange V1 fills, one file per unit of blocks. `process trades` nets
+    them out of the exchange V1 fees.
+
+    Needs a node that serves eth_getLogs back to 2023 (see polygon_poc/). Finished units are never
+    requested again.
+    """
+    run_download_fee_refunds(ctx.obj, rpc, workers)
+
+
 @process_app.callback(invoke_without_command=True)
-def process_command(ctx: typer.Context) -> None:
-    """Without a step, build all three interim tables in order."""
+def process_command(ctx: typer.Context, force: Force = False) -> None:
+    """Without a step, build all three interim tables in order. Each output is kept while it is
+    newer than its inputs and built by the current code; `--force` rebuilds them all, also when
+    given before a step."""
+    ctx.meta["force"] = force
     if ctx.invoked_subcommand is None:
+        if force:
+            force_rebuild(ctx.obj, [*MARKET_LAYERS, *TRADE_LAYERS])
         with ui.steps(PROCESS_STEPS):
             run_process(ctx.obj)
 
 
 @process_app.command("markets")
-def process_markets_command(ctx: typer.Context) -> None:
+def process_markets_command(ctx: typer.Context, force: Force = False) -> None:
     """The market table, **interim/markets.parquet**, from **raw/markets/**."""
+    if force or ctx.meta["force"]:
+        force_rebuild(ctx.obj, MARKET_LAYERS)
     run_process_markets(ctx.obj)
 
 
 @process_app.command("trades")
-def process_trades_command(ctx: typer.Context) -> None:
-    """The trade table, **interim/trades/YYYY-MM.parquet**, from **raw/trades/** and the
-    market table. Days still downloading are left out."""
+def process_trades_command(ctx: typer.Context, force: Force = False) -> None:
+    """The trade table, **interim/trades/YYYY-MM.parquet**, from **raw/trades/**,
+    **raw/trades_exchange_v2/** and the market table. Days still downloading are left out; months
+    whose file is newer than their inputs are kept."""
+    if force or ctx.meta["force"]:
+        force_rebuild(ctx.obj, TRADE_LAYERS)
     run_process_trades(ctx.obj)
 
 
@@ -419,8 +546,9 @@ def run_command(
     last_day: LastDay = TRADES_LAST_DAY,
     last: LastMonth = None,
 ) -> None:
-    """The whole pipeline: download markets and trades, process, classify, with a task list of
-    every stage and its time."""
+    """The whole pipeline but the node downloads: download markets and trades, process, classify,
+    with a task list of every stage and its time. Run `download fee-refunds` and
+    `download trades-exchange-v2` in a node job first; `process` stops without the refunds."""
     paths: DataPaths = ctx.obj
     key = require_key(api_key)  # before any download, so a missing key stops nothing midway
     names = ["download markets", "download trades", *PROCESS_STEPS, "classify"]
@@ -444,24 +572,75 @@ def modified(files: list[Path]) -> str:
     return datetime.fromtimestamp(stamp).strftime("%Y-%m-%d %H:%M")
 
 
-def state(files: list[Path], inputs: list[Path]) -> str:
-    """`missing`, `stale` (an input changed after the oldest file), or `ok`."""
+def state(files: list[Path], inputs: list[Path], since: float = 0.0) -> str:
+    """`missing`, `stale` (an input changed after the oldest file, or the oldest file is not newer
+    than `since`, the start of a rebuild: `paths.rebuilt_since`), or `ok`."""
     if not files:
         return "[red]missing"
-    if inputs and max(f.stat().st_mtime for f in inputs) > min(f.stat().st_mtime for f in files):
+    oldest = min(f.stat().st_mtime for f in files)
+    if since >= oldest or max((f.stat().st_mtime for f in inputs), default=0.0) > oldest:
         return "[yellow]stale"
     return "[green]ok"
+
+
+def after(flag: str, *upstream: str) -> str:
+    """`flag`, or stale when it is ok but a layer it is built from is stale or missing, since the
+    next `process` builds that layer and then this one."""
+    return "[yellow]stale" if flag == "[green]ok" and set(upstream) - {"[green]ok"} else flag
+
+
+def converted_state(pairs: list[tuple[Path, Path]], since: float = 0.0) -> str:
+    """`state` of a folder of converted raw files, file by file as `process trades` converts them:
+    stale when a (raw, converted) pair's converted file is missing or older than its raw file or
+    `since`."""
+    if not any(out.exists() for _, out in pairs):
+        return "[red]missing"
+    return "[yellow]stale" if stale(pairs, since) else "[green]ok"
+
+
+def trade_table_state(paths: DataPaths, month_files: list[Path], since: float) -> str:
+    """`state` of the trade table, month by month: each file against the files its build reads
+    (`month_sources`), the market table and `since`, the start of a rebuild, as `process trades`
+    decides what to rebuild."""
+    if not month_files:
+        return "[red]missing"
+    if since == math.inf:
+        return "[yellow]stale"
+    market_table = [paths.interim_markets_file] if paths.interim_markets_file.exists() else []
+    for month, (files, refund_dir, v2_dir) in month_inputs(paths).items():
+        v2_units = sorted(v2_dir.glob("*.parquet")) if v2_dir else []
+        days, refund_files, units = month_sources(paths, files, refund_dir, v2_units)
+        inputs = [*market_table, *days, *refund_files, *units]
+        out = paths.interim_trades_dir / f"{month}.parquet"
+        if not all(f.exists() for f in inputs) or not is_current(out, inputs, since):
+            return "[yellow]stale"
+    return "[green]ok"
+
+
+def unit_rows(files: list[Path]) -> int | None:
+    """The rows of the unit files of a raw unit layer, from the manifests of their month folders
+    (`manifest_logs`)."""
+    months: dict[Path, set[str]] = {}
+    for f in files:
+        months.setdefault(f.parent, set()).add(f.name)
+    return sum(manifest_logs(d, names) for d, names in months.items()) if files else None
 
 
 @app.command("status", rich_help_panel=INSPECT)
 def status_command(ctx: typer.Context) -> None:
     """What the data folder holds: files, size, rows and latest date of each table, and whether
-    an output is missing or older than its inputs. Reads only file listings."""
+    an output is missing or older than its inputs. Reads file listings, the download manifests
+    (rows of the raw unit folders) and the footers of the table files; converted folders show no
+    rows, which would mean opening thousands of footers."""
     paths: DataPaths = ctx.obj
     raw_markets = sorted(paths.raw_markets_dir.glob("*.jsonl.gz"))
     raw_trades = sorted(paths.raw_trades_dir.glob("*/trades_*.jsonl.gz"))
     parts = list(paths.raw_trades_dir.glob("*/trades_*.jsonl.part"))
+    raw_v2 = sorted(paths.raw_trades_exchange_v2_dir.glob("*/*.parquet"))
+    raw_refunds = sorted(paths.raw_fee_refunds_dir.glob("*/*.parquet"))
     markets = [f for f in [paths.interim_markets_file] if f.exists()]
+    v1_days = sorted(paths.interim_trades_exchange_v1_dir.glob("*/trades_*.parquet"))
+    v2_units = sorted(paths.interim_trades_exchange_v2_dir.glob("*/*.parquet"))
     month_files = sorted(paths.interim_trades_dir.glob("*.parquet"))
     account_events = [f for f in [paths.interim_account_events_file] if f.exists()]
     classifications = sorted(paths.processed_dir.glob("classification_*.parquet"))
@@ -471,21 +650,44 @@ def status_command(ctx: typer.Context) -> None:
         trades_state = f"[yellow]{len(parts)} days in progress"
     elif raw_trades and len(raw_trades) < n_days:
         trades_state = f"[yellow]{len(raw_trades)}/{n_days} days"
+    since = {layer: rebuilt_since(paths, layer) for layer in BUILD_VERSIONS}
+    markets_state = state(markets, raw_markets, since["markets"])
+    v1_state = converted_state(
+        [(f, paths.exchange_v1_day_file(f)) for f in raw_trades], since["trades_exchange_v1"]
+    )
+    v2_state = converted_state(
+        [(f, paths.exchange_v2_unit_file(f)) for f in raw_v2], since["trades_exchange_v2"]
+    )
+    built_from = [markets_state]  # a converted layer counts when it has raw files to convert
+    if raw_trades:
+        built_from.append(v1_state)
+    if raw_v2:
+        built_from.append(v2_state)
+    month_state = after(trade_table_state(paths, month_files, since["trades"]), *built_from)
+    events_state = after(state(account_events, month_files + markets), markets_state, month_state)
+    # rows: FOOTERS counts them in the Parquet footers, None shows none (thousands of footers)
     layers = [
-        ("raw/markets", raw_markets, latest(raw_markets), state(raw_markets, [])),
-        ("raw/trades", raw_trades, latest(raw_trades), trades_state),
-        ("interim/markets", markets, modified(markets), state(markets, raw_markets)),
-        ("interim/trades", month_files, latest(month_files), state(month_files, raw_trades)),
-        ("interim/account_events", account_events, modified(account_events),
-         state(account_events, month_files + markets)),
+        ("raw/markets", raw_markets, latest(raw_markets), state(raw_markets, []), FOOTERS),
+        ("raw/trades", raw_trades, latest(raw_trades), trades_state, FOOTERS),
+        ("raw/trades_exchange_v2", raw_v2, modified(raw_v2), state(raw_v2, []),
+         unit_rows(raw_v2)),
+        ("raw/fee_refunds", raw_refunds, modified(raw_refunds), state(raw_refunds, []),
+         unit_rows(raw_refunds)),
+        ("interim/markets", markets, modified(markets), markets_state, FOOTERS),
+        ("interim/trades_exchange_v1", v1_days, latest(v1_days), v1_state, None),
+        ("interim/trades_exchange_v2", v2_units, modified(v2_units), v2_state, None),
+        ("interim/trades", month_files, latest(month_files), month_state, FOOTERS),
+        ("interim/account_events", account_events, modified(account_events), events_state, FOOTERS),
         ("processed", classifications, latest(classifications),
-         state(classifications, account_events)),
+         after(state(classifications, account_events), events_state), FOOTERS),
     ]  # fmt: skip
     table = Table(box=None, header_style="bold", pad_edge=False)
     for column in ("layer", "files", "size", "rows", "latest", "state"):
         table.add_column(column, justify="right" if column in ("files", "size", "rows") else "left")
-    for name, files, newest, flag in layers:
-        n, n_bytes, rows = ui.describe(files)
+    for name, files, newest, flag, rows in layers:
+        n, n_bytes, footer_rows = ui.describe(files, rows=rows == FOOTERS)
+        if rows == FOOTERS:
+            rows = footer_rows
         rows_text = f"{rows:,}" if rows is not None else ""
         table.add_row(name, str(n), ui.size(n_bytes), rows_text, newest, flag)
     ui.console.print(table)

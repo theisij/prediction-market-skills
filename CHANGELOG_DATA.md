@@ -7,10 +7,18 @@ something else changed. Code changes are in [CHANGELOG.md](CHANGELOG.md).
 
 ## Unreleased
 __First data set__ (not yet published):
-- One file per month-end from 2023-01-31 to 2026-03-31, one row per account with an event resolved by that date:
-  `account_id`, `n`, `n_events`, `taker_share`, `pnl`, `p`, `class` (definitions in [docs/guide.md](docs/guide.md)).
-- Fills from the exchange V1 contracts only. Exchange V2 went live 2026-04-28, so 2026-03-31 is the last complete
-  month-end until its fills are added ([#13](https://github.com/theisij/prediction-market-skills/issues/13)).
+- One file per month-end from 2023-01-31 to 2026-09-30, one row per account with an event resolved by that date:
+  `account_id`, `n`, `n_events`, `taker_share`, `pnl`, `fees`, `p`, `class` (definitions in [docs/guide.md](docs/guide.md)).
+  `pnl` and the test are gross of fees; `fees` is what the account paid on the same fills, 0 before 2026 but for $23k in 2023-05 to 2023-09 and $121 in 2024,
+  exchange V1 fees net of the fee modules' refunds, so negative ($2.90 in all) for 18 exchange V1 taker sells in 2026-02 to 2026-04 whose refund exceeds the fee charged
+  ([#40](https://github.com/theisij/prediction-market-skills/issues/40)).
+- Fills from the exchange V1 contracts to the 2026-04-28 cutover and from the two exchange V2 contracts after it
+  ([#13](https://github.com/theisij/prediction-market-skills/issues/13)), including 7,769 exchange V2 fills from
+  2026-04-03 on, before the cutover, and the ExchangeV3 contract of Polymarket's "Protocol V2". Its parlay fills
+  (3.9M from May to October 2026, $463M) belong to no market and are left out
+  ([#40](https://github.com/theisij/prediction-market-skills/issues/40)); its fills in ordinary markets are kept. Since a file takes all fills on its events, including later ones,
+  the exchange V2 fills on events resolved earlier add 6 accounts to every file from 2023-08-31 and 20 to
+  2026-03-31, and change 37 of its rows.
 - Differences from the paper's classification ([#11](https://github.com/theisij/prediction-market-skills/issues/11)):
   an event enters a file on its markets resolved by that date, the paper's rule applied at every month-end
   ([#32](https://github.com/theisij/prediction-market-skills/issues/32)). Against the earlier rule (an event

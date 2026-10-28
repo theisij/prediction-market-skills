@@ -2,6 +2,7 @@
 
 import gzip
 import json
+import os
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -9,7 +10,8 @@ from typing import Any
 import polars as pl
 import pytest
 
-from pmskills.paths import DataPaths
+from pmskills.config import BUILD_VERSIONS
+from pmskills.paths import DataPaths, start_rebuild
 from pmskills.process import markets
 
 OLD, NEW = "20261001T000000Z", "20261021T000000Z"
@@ -182,3 +184,45 @@ def test_token_coverage(table: pl.DataFrame, tmp_path: Path) -> None:
     shares = markets.token_coverage(table.lazy(), trades)
     assert shares["fills"] == pytest.approx(1 / 3)
     assert shares["volume"] == pytest.approx(10 / 50)
+
+
+@pytest.mark.unit
+def test_market_table_is_rebuilt_only_after_a_new_download(
+    table: pl.DataFrame, tmp_path: Path
+) -> None:
+    """A market table newer than its raw files is kept; a newer raw file rebuilds it."""
+    paths = DataPaths(tmp_path)
+    out = paths.interim_markets_file
+    for raw in paths.raw_markets_dir.glob("*.jsonl.gz"):
+        os.utime(raw, (1e9, 1e9))
+    os.utime(out, (1e9, 1e9))
+    markets.process_markets(paths)
+    assert out.stat().st_mtime == 1e9
+    os.utime(raw, (1e9 + 1, 1e9 + 1))
+    markets.process_markets(paths)
+    assert out.stat().st_mtime > 1e9 + 1
+
+
+@pytest.mark.unit
+def test_current_table_is_kept_unless_forced_or_outdated(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A table newer than its raw files is kept; `force` or a new code version rebuilds it once."""
+    paths = DataPaths(tmp_path)
+    write(paths.raw_markets_dir / f"markets_{OLD}.jsonl.gz", [market(1)])
+    write(paths.raw_markets_dir / f"events_{OLD}.jsonl.gz", [event(10)])
+    out = markets.process_markets(paths)
+
+    def rebuilt(force: bool = False) -> bool:
+        """Whether a run writes the table again."""
+        before = out.stat().st_mtime_ns
+        if force:
+            start_rebuild(paths, "markets", force=True)
+        return markets.process_markets(paths).stat().st_mtime_ns != before
+
+    assert not rebuilt()
+    assert rebuilt(force=True)
+    assert not rebuilt()
+    monkeypatch.setitem(BUILD_VERSIONS, "markets", 2)
+    assert rebuilt()
+    assert not rebuilt()

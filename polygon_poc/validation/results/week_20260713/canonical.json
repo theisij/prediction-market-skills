@@ -1,0 +1,51 @@
+{
+ "external_rpc": {
+  "blocks_sampled": 1000,
+  "seed": 20260713,
+  "sources": {
+   "https://polygon.drpc.org": {
+    "compared": 1000,
+    "mismatches": [],
+    "errors": 0
+   },
+   "https://polygon.gateway.tenderly.co": {
+    "compared": 1000,
+    "mismatches": [],
+    "errors": 0
+   }
+  },
+  "status": "PASS",
+  "pass": true
+ },
+ "ethereum_checkpoints": {
+  "pass": true,
+  "status": "PASS",
+  "root_chain": "0x86E4Dc95c7FBdBf52e33D563BbDB00823894C287",
+  "ethereum_rpcs": [
+   "https://eth.drpc.org",
+   "https://eth-mainnet.public.blastapi.io"
+  ],
+  "checkpoints": 561,
+  "first": {
+   "id": 106560,
+   "start": 90130342,
+   "end": 90130597,
+   "root": "0x6522f9b5dc234c597e50b665f6090615010159e835f4bb2e9df778d01a6b7a3a",
+   "python_root_match": true,
+   "bor_root_match": true
+  },
+  "last": {
+   "id": 107120,
+   "start": 90532518,
+   "end": 90534309,
+   "root": "0xc9e55051fb1e8b286a0d46cf8826785a903777a41ea431278c5a6cd935133587",
+   "python_root_match": true,
+   "bor_root_match": true
+  },
+  "blocks_committed": 403968,
+  "week_fully_covered": true,
+  "root_mismatches": [],
+  "ethereum_sources_disagree": []
+ },
+ "all_pass": true
+}
