@@ -219,9 +219,9 @@ def latest_status(out: Path) -> dict[str, str]:
     return {name: rec["status"] for name, rec in latest_records(out).items()}
 
 
-def manifest_logs(out: Path) -> int:
-    """The logs of the unit files in `out`, each counted from its latest manifest record if "ok"."""
-    files = {f.name for f in out.glob("*.parquet")}
+def manifest_logs(out: Path, files: set[str]) -> int:
+    """The logs of the unit files `files` (names) in `out`, each counted from its latest manifest
+    record if "ok"."""
     return sum(
         rec["logs"]
         for name, rec in latest_records(out).items()

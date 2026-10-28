@@ -59,7 +59,8 @@ Four stages, one module each, each reading only the previous stage's folder:
    during it count next run); the account-event table is always rebuilt. A code change that alters
    a layer's output bumps its number in `config.BUILD_VERSIONS`, which rebuilds that layer whole;
    `process --force` rebuilds everything. A rebuild first writes `interim/_versions/<layer>`, and
-   files older than it are stale, so an interrupted rebuild resumes (`paths.start_rebuild`).
+   files not newer than it are stale, so an interrupted rebuild resumes (`paths.start_rebuild`).
+   Rebuilds and month builds are dated by the file system's clock (`paths.fs_now`).
 3. **Skill test** (`skill.py`, `classify.py`): pure functions on the account-event table.
 4. **Output** → `data/processed/classification_YYYY-MM-DD.parquet`, one file per month-end from
    2023-01-31. `cli.py` (typer) exposes `pmskills connect | download | process | classify | run | status`;

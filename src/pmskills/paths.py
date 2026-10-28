@@ -2,6 +2,7 @@
 
 import math
 import os
+import time
 from dataclasses import dataclass
 from datetime import date
 from pathlib import Path
@@ -21,11 +22,24 @@ def sql_path(path: Path) -> str:
 
 
 def is_current(out: Path, inputs: list[Path], since: float = 0.0) -> bool:
-    """Whether `out` exists and is at least as new as every input and as `since` (true with no
-    inputs and `since` 0)."""
-    return out.exists() and out.stat().st_mtime >= max(
-        [since, *(f.stat().st_mtime for f in inputs)]
-    )
+    """Whether `out` exists, is at least as new as every input (true with none) and is newer than
+    `since`, the start of a rebuild (`start_rebuild`): a file dated in the clock tick of that start
+    may predate it, so it is rebuilt."""
+    if not out.exists():
+        return False
+    t = out.stat().st_mtime
+    return t > since and t >= max((f.stat().st_mtime for f in inputs), default=0.0)
+
+
+def fs_now(folder: Path) -> float:
+    """The time by the clock that dates the files in `folder`: the modification time of a file
+    created there. Rebuilds and month builds are dated by it, so they compare with file times
+    even when this machine's clock differs from the file server's."""
+    f = folder / f".now.{os.getpid()}"
+    f.touch()
+    t = f.stat().st_mtime
+    f.unlink()
+    return t
 
 
 @dataclass(frozen=True)
@@ -137,12 +151,15 @@ def rebuilt_since(paths: DataPaths, layer: str) -> float:
 
 def start_rebuild(paths: DataPaths, layer: str, force: bool = False) -> float:
     """Start rebuilding `layer` if its code version changed, or if `force`: record the current
-    version, dated now, so every output older than that is rebuilt, also by a later run after an
-    interruption. Return `rebuilt_since`."""
+    version, dated now, so every output not newer than that is rebuilt, also by a later run after
+    an interruption. Waits until the file clock has moved past that time, so files written
+    afterwards are newer. Return `rebuilt_since`."""
     if force or rebuilt_since(paths, layer) == math.inf:
         f = paths.version_file(layer)
         f.parent.mkdir(parents=True, exist_ok=True)
         tmp = f.with_name(f".{layer}.{os.getpid()}.tmp")
         tmp.write_text(str(BUILD_VERSIONS[layer]))
         tmp.rename(f)
+        while fs_now(f.parent) <= f.stat().st_mtime:
+            time.sleep(0.001)
     return rebuilt_since(paths, layer)

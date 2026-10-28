@@ -283,16 +283,15 @@ def test_latest_status_takes_each_units_latest_record(tmp_path: Path) -> None:
 @pytest.mark.unit
 def test_manifest_logs_counts_each_units_latest_ok_record(tmp_path: Path) -> None:
     """A retried unit counts once, from its latest record; a unit whose latest record failed, or
-    whose file is gone, counts nothing."""
-    assert fetch.manifest_logs(tmp_path) == 0
+    that is not among the files, counts nothing."""
+    names = {unit_name(1, 10), unit_name(11, 20)}
+    assert fetch.manifest_logs(tmp_path, names) == 0
     records = [(1, 10, "ok", 5), (1, 10, "ok", 7), (11, 20, "ok", 3), (11, 20, "failed", 0)]
     (tmp_path / "_manifest.jsonl").write_text("".join(
         json.dumps({"first": a, "last": b, "status": s, "logs": n}) + "\n" for a, b, s, n in records
     ))  # fmt: skip
-    assert fetch.manifest_logs(tmp_path) == 0
-    (tmp_path / unit_name(1, 10)).touch()
-    (tmp_path / unit_name(11, 20)).touch()
-    assert fetch.manifest_logs(tmp_path) == 7
+    assert fetch.manifest_logs(tmp_path, names) == 7
+    assert fetch.manifest_logs(tmp_path, {unit_name(11, 20)}) == 0
 
 
 def test_todo_refetches_unrecorded_and_failed_units(tmp_path: Path) -> None:

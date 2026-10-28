@@ -10,7 +10,14 @@ import duckdb
 import pytest
 
 from pmskills.config import BUILD_VERSIONS
-from pmskills.paths import DataPaths, is_current, rebuilt_since, sql_path, start_rebuild
+from pmskills.paths import (
+    DataPaths,
+    fs_now,
+    is_current,
+    rebuilt_since,
+    sql_path,
+    start_rebuild,
+)
 
 
 @pytest.mark.unit
@@ -116,6 +123,7 @@ def test_is_current(tmp_path: Path) -> None:
     assert not is_current(out, [a, b])
     assert is_current(out, [])
     assert not is_current(out, [a], since=101)
+    assert not is_current(out, [a], since=100)  # same clock tick as the rebuild's start
 
 
 @pytest.mark.unit
@@ -128,9 +136,19 @@ def test_rebuild_markers(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Non
     assert rebuilt_since(paths, "trades") == math.inf
     since = start_rebuild(paths, "trades")
     assert since == paths.version_file("trades").stat().st_mtime < math.inf
+    assert fs_now(tmp_path) > since  # files written from now on are newer than the start
     assert paths.version_file("trades").read_text() == "2"
     os.utime(paths.version_file("trades"), (since - 10, since - 10))
     assert start_rebuild(paths, "trades") == since - 10
     assert start_rebuild(paths, "trades", force=True) > since - 10
     assert rebuilt_since(paths, "markets") == 0.0
     assert [f.name for f in paths.version_file("trades").parent.iterdir()] == ["trades"]
+
+
+@pytest.mark.unit
+def test_fs_now_is_the_file_clock(tmp_path: Path) -> None:
+    """The time a file created now gets, leaving no file behind."""
+    before = fs_now(tmp_path)
+    (tmp_path / "f").touch()
+    assert before <= (tmp_path / "f").stat().st_mtime <= fs_now(tmp_path)
+    assert [f.name for f in tmp_path.iterdir()] == ["f"]

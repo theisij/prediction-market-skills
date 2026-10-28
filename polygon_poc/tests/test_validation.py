@@ -107,6 +107,8 @@ def test_manifest_coverage_retried_unit_passes(tmp_path):
     recs = [write_unit(tmp_path, 0, 9, 3), failed, write_unit(tmp_path, 10, 19, 5)]
     write_manifest(tmp_path, recs)
     assert latest_records(str(tmp_path))[(10, 19)]["status"] == "ok"
+    with pytest.raises(FileNotFoundError):
+        latest_records(str(tmp_path / "missing"))
     res = manifest_coverage(str(tmp_path), 0, 19)
     assert res["pass"] and res["events_in_manifest"] == 8 and res["units_failed"] == 0
 

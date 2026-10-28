@@ -15,7 +15,7 @@ import pytest
 from pmskills.config import BUILD_VERSIONS, CTF_EXCHANGE, NEGRISK_EXCHANGE
 from pmskills.exchange_v2.contracts import EXCHANGE_V3, FEE_REFUNDED, FEE_REFUNDED_OLD, ORDER_FILLED
 from pmskills.exchange_v2.fetch import RAW_SCHEMA, unit_name
-from pmskills.paths import DataPaths
+from pmskills.paths import DataPaths, start_rebuild
 from pmskills.process import trades
 from pmskills.process.trades import month_inputs, month_sources, process_trades, stale
 
@@ -529,7 +529,9 @@ def test_new_code_version_or_force_rebuilds(
     assert converted.stat().st_mtime_ns > stamp
     assert process_trades(paths) == []
     stamp = converted.stat().st_mtime_ns
-    assert len(process_trades(paths, force=True)) == 1
+    for layer in ("trades_exchange_v1", "trades_exchange_v2", "trades"):
+        start_rebuild(paths, layer, force=True)
+    assert len(process_trades(paths)) == 1
     assert converted.stat().st_mtime_ns > stamp
 
 

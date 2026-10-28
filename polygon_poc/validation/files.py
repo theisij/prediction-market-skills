@@ -28,7 +28,7 @@ from eth_abi import decode as abi_decode
 
 from pmskills.exchange_v2.contracts import EXCHANGES, ORDER_FILLED
 from pmskills.exchange_v2.fetch import latest_records as unit_records
-from pmskills.exchange_v2.fetch import sha256
+from pmskills.exchange_v2.fetch import sha256, unit_name
 
 KEY = ["transaction_hash", "log_index"]
 SCHEMA = {
@@ -43,8 +43,11 @@ DATA_TYPES = ["uint8", "uint256", "uint256", "uint256", "uint256", "bytes32", "b
 
 
 def latest_records(raw: str) -> dict[tuple[int, int], dict]:
-    """The last manifest record of every unit (`pmskills.exchange_v2.fetch.latest_records`), keyed by (first, last): a
-    rerun's record supersedes the earlier one (a failed unit retried and now ok)."""
+    """The last manifest record of every unit (`pmskills.exchange_v2.fetch.latest_records`), keyed
+    by (first, last): a rerun's record supersedes the earlier one (a failed unit retried and now
+    ok). Raises FileNotFoundError without a manifest."""
+    if not os.path.exists(os.path.join(raw, "_manifest.jsonl")):
+        raise FileNotFoundError(os.path.join(raw, "_manifest.jsonl"))
     return {(r["first"], r["last"]): r for r in unit_records(Path(raw)).values()}
 
 
@@ -57,7 +60,7 @@ def manifest_coverage(raw: str, a: int, b: int) -> dict:
     files = {f for f in os.listdir(raw) if f.endswith(".parquet")}
     bad_files = []
     for k in ok:
-        r, name = recs[k], f"{k[0]:010d}_{k[1]:010d}.parquet"
+        r, name = recs[k], unit_name(*k)
         path = os.path.join(raw, name)
         if (
             name not in files
@@ -65,7 +68,7 @@ def manifest_coverage(raw: str, a: int, b: int) -> dict:
             or pl.scan_parquet(path).select(pl.len()).collect().item() != r["logs"]
         ):
             bad_files.append(name)
-    unlisted = sorted(files - {f"{x:010d}_{y:010d}.parquet" for x, y in ok})
+    unlisted = sorted(files - {unit_name(*k) for k in ok})
     tiled = bool(ok) and ok[0][0] == a and ok[-1][1] == b and not gaps
     return {
         "pass": tiled and not failed and not bad_files and not unlisted,

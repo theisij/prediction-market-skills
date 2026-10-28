@@ -1,7 +1,9 @@
 """Tests for pmskills.cli."""
 
 import json
+import math
 import os
+import shutil
 import time
 from datetime import date
 from pathlib import Path
@@ -180,21 +182,26 @@ def test_process_runs_all_steps_in_order_or_one(
 
 
 @pytest.mark.unit
-def test_process_force_reaches_the_builders(
+def test_process_force_starts_rebuilds_of_its_steps(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """`--force` on `process` or one step is passed to the market and trade builders."""
-    seen: list[tuple[str, bool]] = []
-    out = tmp_path / "out.parquet"
-    monkeypatch.setattr(cli, "process_markets", lambda p, f: seen.append(("markets", f)) or out)
-    monkeypatch.setattr(cli, "process_trades", lambda p, f: seen.append(("trades", f)) or [])
-    monkeypatch.setattr(cli, "process_account_events", lambda *a, **k: out)
-    assert invoke("--data-dir", str(tmp_path), "process", "--force").exit_code == 0
-    assert invoke("--data-dir", str(tmp_path), "process").exit_code == 0
-    assert invoke("--data-dir", str(tmp_path), "process", "trades", "--force").exit_code == 0
-    assert invoke("--data-dir", str(tmp_path), "process", "--force", "markets").exit_code == 0
-    assert seen == [("markets", True), ("trades", True), ("markets", False), ("trades", False),
-                    ("trades", True), ("markets", True)]  # fmt: skip
+    """`--force`, before or after a step, writes the rebuild markers of the layers the step
+    builds before it runs; without it, none are written."""
+    fake_stages(monkeypatch, tmp_path)
+    versions = DataPaths(tmp_path).version_file("markets").parent
+
+    def forced(*args: str) -> set[str]:
+        """The layers whose rebuild `process *args` starts."""
+        shutil.rmtree(versions, ignore_errors=True)
+        assert invoke("--data-dir", str(tmp_path), "process", *args).exit_code == 0
+        return {f.name for f in versions.iterdir()} if versions.exists() else set()
+
+    trade_layers = {"trades_exchange_v1", "trades_exchange_v2", "trades"}
+    assert forced("--force") == set(BUILD_VERSIONS)
+    assert forced() == set()
+    assert forced("trades", "--force") == trade_layers
+    assert forced("--force", "trades") == trade_layers
+    assert forced("markets", "--force") == {"markets"}
 
 
 @pytest.mark.unit
@@ -500,3 +507,10 @@ def test_status_reads_unit_rows_from_manifests_and_flags_old_versions(
     )
     assert lines["interim/markets"][-1] == "stale"
     assert lines["interim/trades"][-1] == "stale"
+    paths.interim_markets_file.unlink()
+    result = runner.invoke(cli.app, ["--data-dir", str(tmp_path), "status"], env={"COLUMNS": "200"})
+    lines = {line.split()[0]: line.split() for line in result.output.splitlines() if line.strip()}
+    assert lines["interim/markets"][-1] == "missing"
+    assert lines["interim/trades"][-1] == "stale"
+    monkeypatch.setitem(BUILD_VERSIONS, "trades", 2)
+    assert "stale" in cli.trade_table_state(DataPaths(tmp_path / "empty"), [tmp_path], math.inf)

@@ -11,7 +11,7 @@ import polars as pl
 import pytest
 
 from pmskills.config import BUILD_VERSIONS
-from pmskills.paths import DataPaths
+from pmskills.paths import DataPaths, start_rebuild
 from pmskills.process import markets
 
 OLD, NEW = "20261001T000000Z", "20261021T000000Z"
@@ -216,7 +216,9 @@ def test_current_table_is_kept_unless_forced_or_outdated(
     def rebuilt(force: bool = False) -> bool:
         """Whether a run writes the table again."""
         before = out.stat().st_mtime_ns
-        return markets.process_markets(paths, force).stat().st_mtime_ns != before
+        if force:
+            start_rebuild(paths, "markets", force=True)
+        return markets.process_markets(paths).stat().st_mtime_ns != before
 
     assert not rebuilt()
     assert rebuilt(force=True)

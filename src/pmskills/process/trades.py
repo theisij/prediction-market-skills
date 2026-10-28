@@ -15,7 +15,6 @@ ids, so each month has exactly as many rows as its raw files.
 
 import logging
 import os
-import time
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -28,7 +27,7 @@ from pmskills.config import CTF_EXCHANGE, NEGRISK_EXCHANGE
 from pmskills.exchange_v2.contracts import EXCHANGE_V3, EXCHANGES, PARLAY_MODULE
 from pmskills.exchange_v2.decode import decimal_ids, decode, finish, refunds_sql
 from pmskills.exchange_v2.fetch import failed_units
-from pmskills.paths import DataPaths, is_current, sql_path, start_rebuild
+from pmskills.paths import DataPaths, fs_now, is_current, sql_path, start_rebuild
 from pmskills.process.markets import market_tokens
 
 log = logging.getLogger(__name__)
@@ -289,7 +288,7 @@ def month_sources(
     return days, refund_files, [paths.exchange_v2_unit_file(f) for f in v2_units]
 
 
-def process_trades(paths: DataPaths, force: bool = False) -> list[Path]:
+def process_trades(paths: DataPaths) -> list[Path]:
     """Build the trade table, one file per month of raw fills; return the files written.
 
     A month is rebuilt only when its file is missing or older than its raw files or the market
@@ -300,8 +299,8 @@ def process_trades(paths: DataPaths, force: bool = False) -> list[Path]:
     start while a download is extending a month, whose new units count as missing.
 
     A layer (converted exchange V1 days, converted exchange V2 units, months) whose code version
-    (`config.BUILD_VERSIONS`) changed is rebuilt whole, as is every layer with `force`: files
-    older than the start of that rebuild (`start_rebuild`) are rebuilt, so an interrupted rebuild
+    (`config.BUILD_VERSIONS`) changed, or that `--force` restarted, is rebuilt whole: files not
+    newer than the start of that rebuild (`start_rebuild`) are rebuilt, so an interrupted rebuild
     resumes.
     """
     tokens = (
@@ -332,7 +331,7 @@ def process_trades(paths: DataPaths, force: bool = False) -> list[Path]:
     # download started after the check above adds meanwhile waits for the next run.
     v2_units = {m: sorted(d.glob("*.parquet")) if d else [] for m, (_, _, d) in months.items()}
     since = {
-        layer: start_rebuild(paths, layer, force)
+        layer: start_rebuild(paths, layer)
         for layer in ("trades_exchange_v1", "trades_exchange_v2", "trades")
     }
     convert_raw(
@@ -353,7 +352,7 @@ def process_trades(paths: DataPaths, force: bool = False) -> list[Path]:
             days, refund_files, units = month_sources(paths, files, refund_dir, v2_units[month])
             inputs = [paths.interim_markets_file, *days, *refund_files, *units]
             if not is_current(out, inputs, since["trades"]):
-                t0 = time.time()
+                t0 = fs_now(paths.interim_trades_dir)
                 n = build_month(days, refund_files, units, tokens, out)
                 os.utime(out, (t0, t0))
                 log.info("%s: %d fills, %d V1 days, %d V2 units", month, n, len(days), len(units))
