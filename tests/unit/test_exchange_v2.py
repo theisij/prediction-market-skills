@@ -75,6 +75,17 @@ def test_decode_fields(tmp_path: Path) -> None:
 
 
 @pytest.mark.unit
+def test_decode_keeps_block_and_log_order_across_unit_files(tmp_path: Path) -> None:
+    """Logs of several unit files read in one scan come out sorted by block and log index."""
+    units = {(5, 8): [(6, 2), (5, 0), (6, 1)], (1, 4): [(4, 0), (2, 3)]}
+    for (first, last), keys in units.items():
+        logs = [raw_log() | {"blockNumber": hex(b), "logIndex": hex(i)} for b, i in keys]
+        pl.DataFrame(logs, schema=RAW_SCHEMA).write_parquet(tmp_path / unit_name(first, last))
+    df = finish(decode(pl.scan_parquet(tmp_path / "*.parquet")).collect())
+    assert df.select("block_number", "log_index").rows() == [(2, 3), (4, 0), (5, 0), (6, 1), (6, 2)]
+
+
+@pytest.mark.unit
 def test_decode_amount_beyond_int64_fails(tmp_path: Path) -> None:
     with pytest.raises(ValueError, match="beyond Int64"):
         decoded(tmp_path, [raw_log(maker_amount=2**64)])
@@ -271,13 +282,16 @@ def test_latest_status_takes_each_units_latest_record(tmp_path: Path) -> None:
 
 @pytest.mark.unit
 def test_manifest_logs_counts_each_units_latest_ok_record(tmp_path: Path) -> None:
-    """A retried unit counts once, from its latest record; a unit whose latest record failed
-    counts nothing."""
+    """A retried unit counts once, from its latest record; a unit whose latest record failed, or
+    whose file is gone, counts nothing."""
     assert fetch.manifest_logs(tmp_path) == 0
     records = [(1, 10, "ok", 5), (1, 10, "ok", 7), (11, 20, "ok", 3), (11, 20, "failed", 0)]
     (tmp_path / "_manifest.jsonl").write_text("".join(
         json.dumps({"first": a, "last": b, "status": s, "logs": n}) + "\n" for a, b, s, n in records
     ))  # fmt: skip
+    assert fetch.manifest_logs(tmp_path) == 0
+    (tmp_path / unit_name(1, 10)).touch()
+    (tmp_path / unit_name(11, 20)).touch()
     assert fetch.manifest_logs(tmp_path) == 7
 
 

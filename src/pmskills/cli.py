@@ -18,6 +18,7 @@ from typer.core import TyperGroup
 
 from pmskills import ui
 from pmskills.config import (
+    BUILD_VERSIONS,
     EXCHANGE_V2_FIRST_MONTH,
     EXCHANGE_V2_UNIT,
     EXCHANGE_V2_WORKERS,
@@ -30,7 +31,7 @@ from pmskills.download import trades
 from pmskills.download.markets import download_markets, make_session
 from pmskills.exchange_v2.fetch import fetch_months, manifest_logs
 from pmskills.monthly import month_end, write_classifications
-from pmskills.paths import DEFAULT_DATA_DIR, ENV_FILE, DataPaths, is_current, outdated
+from pmskills.paths import DEFAULT_DATA_DIR, ENV_FILE, DataPaths, is_current, rebuilt_since
 from pmskills.process.account_events import process_account_events
 from pmskills.process.markets import process_markets
 from pmskills.process.trades import month_inputs, month_sources, process_trades, stale
@@ -39,6 +40,7 @@ T = TypeVar("T")
 
 SETUP, PIPELINE, INSPECT = "Setup", "Pipeline", "Inspect"
 PROCESS_STEPS = ["process markets", "process trades", "process account-events"]
+FOOTERS = "footers"  # a status row counted from the Parquet footers of its files
 
 
 class PipelineOrder(TyperGroup):
@@ -546,42 +548,52 @@ def modified(files: list[Path]) -> str:
     return datetime.fromtimestamp(stamp).strftime("%Y-%m-%d %H:%M")
 
 
-def state(files: list[Path], inputs: list[Path]) -> str:
-    """`missing`, `stale` (an input changed after the oldest file), or `ok`."""
+def state(files: list[Path], inputs: list[Path], since: float = 0.0) -> str:
+    """`missing`, `stale` (an input changed after the oldest file, or the oldest file predates
+    `since`, the start of a rebuild: `paths.rebuilt_since`), or `ok`."""
     if not files:
         return "[red]missing"
-    if inputs and max(f.stat().st_mtime for f in inputs) > min(f.stat().st_mtime for f in files):
+    if max([since, *(f.stat().st_mtime for f in inputs)]) > min(f.stat().st_mtime for f in files):
         return "[yellow]stale"
     return "[green]ok"
 
 
-def versioned(paths: DataPaths, layer: str, flag: str) -> str:
-    """`flag`, or stale when the layer exists but was built by another version of its code."""
-    return "[yellow]stale" if "missing" not in flag and outdated(paths, layer) else flag
+def after(flag: str, *upstream: str) -> str:
+    """`flag`, or stale when it is ok but a layer it is built from is stale, since the next
+    `process` rebuilds both."""
+    return "[yellow]stale" if flag == "[green]ok" and "[yellow]stale" in upstream else flag
 
 
-def converted_state(pairs: list[tuple[Path, Path]]) -> str:
+def converted_state(pairs: list[tuple[Path, Path]], since: float = 0.0) -> str:
     """`state` of a folder of converted raw files, file by file as `process trades` converts them:
-    stale when a (raw, converted) pair's converted file is missing or older than its raw file."""
+    stale when a (raw, converted) pair's converted file is missing or older than its raw file or
+    `since`."""
     if not any(out.exists() for _, out in pairs):
         return "[red]missing"
-    return "[yellow]stale" if stale(pairs) else "[green]ok"
+    return "[yellow]stale" if stale(pairs, since) else "[green]ok"
 
 
 def trade_table_state(paths: DataPaths, month_files: list[Path]) -> str:
     """`state` of the trade table, month by month: each file against the files its build reads
-    (`month_sources`) and the market table, as `process trades` decides what to rebuild."""
+    (`month_sources`), the market table and the start of a rebuild, as `process trades` decides
+    what to rebuild."""
     if not month_files:
         return "[red]missing"
+    since = rebuilt_since(paths, "trades")
     market_table = [paths.interim_markets_file] if paths.interim_markets_file.exists() else []
     for month, (files, refund_dir, v2_dir) in month_inputs(paths).items():
         v2_units = sorted(v2_dir.glob("*.parquet")) if v2_dir else []
         days, refund_files, units = month_sources(paths, files, refund_dir, v2_units)
         inputs = [*market_table, *days, *refund_files, *units]
         out = paths.interim_trades_dir / f"{month}.parquet"
-        if not all(f.exists() for f in inputs) or not is_current(out, inputs):
+        if not all(f.exists() for f in inputs) or not is_current(out, inputs, since):
             return "[yellow]stale"
     return "[green]ok"
+
+
+def unit_rows(folder: Path, files: list[Path]) -> int | None:
+    """The rows of a raw unit layer, from the manifests of its month folders (`manifest_logs`)."""
+    return sum(manifest_logs(d) for d in folder.glob("*-*")) if files else None
 
 
 @app.command("status", rich_help_panel=INSPECT)
@@ -608,38 +620,39 @@ def status_command(ctx: typer.Context) -> None:
         trades_state = f"[yellow]{len(parts)} days in progress"
     elif raw_trades and len(raw_trades) < n_days:
         trades_state = f"[yellow]{len(raw_trades)}/{n_days} days"
+    since = {layer: rebuilt_since(paths, layer) for layer in BUILD_VERSIONS}
+    markets_state = state(markets, raw_markets, since["markets"])
+    v1_state = converted_state(
+        [(f, paths.exchange_v1_day_file(f)) for f in raw_trades], since["trades_exchange_v1"]
+    )
+    v2_state = converted_state(
+        [(f, paths.exchange_v2_unit_file(f)) for f in raw_v2], since["trades_exchange_v2"]
+    )
+    month_state = after(trade_table_state(paths, month_files), markets_state, v1_state, v2_state)
+    events_state = after(state(account_events, month_files + markets), markets_state, month_state)
+    # rows: FOOTERS counts them in the Parquet footers, None shows none (thousands of footers)
     layers = [
-        ("raw/markets", raw_markets, latest(raw_markets), state(raw_markets, [])),
-        ("raw/trades", raw_trades, latest(raw_trades), trades_state),
-        ("raw/trades_exchange_v2", raw_v2, modified(raw_v2), state(raw_v2, [])),
-        ("raw/fee_refunds", raw_refunds, modified(raw_refunds), state(raw_refunds, [])),
-        ("interim/markets", markets, modified(markets),
-         versioned(paths, "markets", state(markets, raw_markets))),
-        ("interim/trades_exchange_v1", v1_days, latest(v1_days),
-         versioned(paths, "trades_exchange_v1",
-                   converted_state([(f, paths.exchange_v1_day_file(f)) for f in raw_trades]))),
-        ("interim/trades_exchange_v2", v2_units, modified(v2_units),
-         versioned(paths, "trades_exchange_v2",
-                   converted_state([(f, paths.exchange_v2_unit_file(f)) for f in raw_v2]))),
-        ("interim/trades", month_files, latest(month_files),
-         versioned(paths, "trades", trade_table_state(paths, month_files))),
-        ("interim/account_events", account_events, modified(account_events),
-         state(account_events, month_files + markets)),
+        ("raw/markets", raw_markets, latest(raw_markets), state(raw_markets, []), FOOTERS),
+        ("raw/trades", raw_trades, latest(raw_trades), trades_state, FOOTERS),
+        ("raw/trades_exchange_v2", raw_v2, modified(raw_v2), state(raw_v2, []),
+         unit_rows(paths.raw_trades_exchange_v2_dir, raw_v2)),
+        ("raw/fee_refunds", raw_refunds, modified(raw_refunds), state(raw_refunds, []),
+         unit_rows(paths.raw_fee_refunds_dir, raw_refunds)),
+        ("interim/markets", markets, modified(markets), markets_state, FOOTERS),
+        ("interim/trades_exchange_v1", v1_days, latest(v1_days), v1_state, None),
+        ("interim/trades_exchange_v2", v2_units, modified(v2_units), v2_state, None),
+        ("interim/trades", month_files, latest(month_files), month_state, FOOTERS),
+        ("interim/account_events", account_events, modified(account_events), events_state, FOOTERS),
         ("processed", classifications, latest(classifications),
-         state(classifications, account_events)),
+         after(state(classifications, account_events), events_state), FOOTERS),
     ]  # fmt: skip
     table = Table(box=None, header_style="bold", pad_edge=False)
     for column in ("layer", "files", "size", "rows", "latest", "state"):
         table.add_column(column, justify="right" if column in ("files", "size", "rows") else "left")
-    unit_rows = {
-        "raw/trades_exchange_v2": paths.raw_trades_exchange_v2_dir,
-        "raw/fee_refunds": paths.raw_fee_refunds_dir,
-    }
-    no_rows = {"interim/trades_exchange_v1", "interim/trades_exchange_v2"}
-    for name, files, newest, flag in layers:
-        n, n_bytes, rows = ui.describe(files, rows=name not in unit_rows and name not in no_rows)
-        if name in unit_rows and files:
-            rows = sum(manifest_logs(d) for d in unit_rows[name].glob("*-*"))
+    for name, files, newest, flag, rows in layers:
+        n, n_bytes, footer_rows = ui.describe(files, rows=rows == FOOTERS)
+        if rows == FOOTERS:
+            rows = footer_rows
         rows_text = f"{rows:,}" if rows is not None else ""
         table.add_row(name, str(n), ui.size(n_bytes), rows_text, newest, flag)
     ui.console.print(table)

@@ -15,7 +15,7 @@ import duckdb
 import polars as pl
 
 from pmskills.config import SAMPLE_START, TAGS_MAIN
-from pmskills.paths import DataPaths, is_current, outdated, record_version, sql_path
+from pmskills.paths import DataPaths, is_current, sql_path, start_rebuild
 
 # The fields read from the raw files; the rest of each record is skipped by the parser.
 MARKET_SCHEMA: dict[str, pl.DataType] = {
@@ -217,8 +217,8 @@ def token_coverage(markets: pl.LazyFrame, trades_dir: Path) -> dict[str, float]:
 
 def process_markets(paths: DataPaths, force: bool = False) -> Path:
     """Build the market table from the raw files and write it, unless it is newer than all of
-    them and was built by the current code (`config.BUILD_VERSIONS`), or `force`; return its
-    path. Every trade-table month depends on it, so an unchanged market table keeps them all.
+    them and than the start of the rebuild its code version or `force` asks for (`start_rebuild`);
+    return its path. Every trade-table month depends on it, so an unchanged market table keeps them all.
 
     The markets and events files are read in one `collect_all`, so their gzip streams decompress
     in parallel; in a single plan the join reads one side after the other (62 s instead of 41 s
@@ -226,9 +226,9 @@ def process_markets(paths: DataPaths, force: bool = False) -> Path:
     """
     raw = paths.raw_markets_dir
     out = paths.interim_markets_file
-    if not (force or outdated(paths, "markets")) and is_current(
-        out, sorted(raw.glob("markets_*.jsonl.gz")) + sorted(raw.glob("events_*.jsonl.gz"))
-    ):
+    since = start_rebuild(paths, "markets", force)
+    inputs = sorted(raw.glob("markets_*.jsonl.gz")) + sorted(raw.glob("events_*.jsonl.gz"))
+    if is_current(out, inputs, since):
         return out
     out.parent.mkdir(parents=True, exist_ok=True)
     markets, events = pl.collect_all(
@@ -238,5 +238,4 @@ def process_markets(paths: DataPaths, force: bool = False) -> Path:
     tmp = out.with_suffix(".tmp")
     build_markets(latest(markets.lazy()), tags).sink_parquet(tmp)
     tmp.rename(out)
-    record_version(paths, "markets")
     return out

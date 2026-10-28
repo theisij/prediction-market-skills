@@ -220,8 +220,13 @@ def latest_status(out: Path) -> dict[str, str]:
 
 
 def manifest_logs(out: Path) -> int:
-    """The logs of the units of `out`, each counted from its latest manifest record if "ok"."""
-    return sum(rec["logs"] for rec in latest_records(out).values() if rec["status"] == "ok")
+    """The logs of the unit files in `out`, each counted from its latest manifest record if "ok"."""
+    files = {f.name for f in out.glob("*.parquet")}
+    return sum(
+        rec["logs"]
+        for name, rec in latest_records(out).items()
+        if rec["status"] == "ok" and name in files
+    )
 
 
 def todo(out: Path, grid: list[tuple[int, int]]) -> list[tuple[int, int]]:

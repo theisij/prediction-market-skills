@@ -20,12 +20,14 @@ import argparse
 import json
 import os
 import random
+from pathlib import Path
 
 import polars as pl
 from decode_dir import decode_dir
 from eth_abi import decode as abi_decode
 
 from pmskills.exchange_v2.contracts import EXCHANGES, ORDER_FILLED
+from pmskills.exchange_v2.fetch import latest_records as unit_records
 from pmskills.exchange_v2.fetch import sha256
 
 KEY = ["transaction_hash", "log_index"]
@@ -41,14 +43,9 @@ DATA_TYPES = ["uint8", "uint256", "uint256", "uint256", "uint256", "bytes32", "b
 
 
 def latest_records(raw: str) -> dict[tuple[int, int], dict]:
-    """The last manifest record of every unit, keyed by (first, last): a rerun's record supersedes
-    the earlier one (a failed unit retried and now ok)."""
-    recs: dict[tuple[int, int], dict] = {}
-    with open(os.path.join(raw, "_manifest.jsonl")) as f:
-        for line in f:
-            r = json.loads(line)
-            recs[(r["first"], r["last"])] = r
-    return recs
+    """The last manifest record of every unit (`pmskills.exchange_v2.fetch.latest_records`), keyed by (first, last): a
+    rerun's record supersedes the earlier one (a failed unit retried and now ok)."""
+    return {(r["first"], r["last"]): r for r in unit_records(Path(raw)).values()}
 
 
 def manifest_coverage(raw: str, a: int, b: int) -> dict:

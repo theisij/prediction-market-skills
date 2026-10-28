@@ -13,6 +13,7 @@ from typer.testing import CliRunner
 
 from pmskills import cli
 from pmskills.config import BUILD_VERSIONS
+from pmskills.exchange_v2.fetch import unit_name
 from pmskills.paths import DataPaths
 
 runner = CliRunner()
@@ -466,7 +467,7 @@ def test_status_reads_unit_rows_from_manifests_and_flags_old_versions(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Node downloads count rows from their manifests, converted folders show none, and a table
-    built by another code version is stale."""
+    built by another code version is stale, as are the tables built from it."""
     monkeypatch.delenv("GRAPH_API_KEY", raising=False)
     paths = DataPaths(tmp_path)
     for month, logs in (("2026-05", 7), ("2026-06", 5)):
@@ -475,12 +476,19 @@ def test_status_reads_unit_rows_from_manifests_and_flags_old_versions(
         (folder / "_manifest.jsonl").write_text(
             json.dumps({"first": 1, "last": 2, "status": "ok", "logs": logs}) + "\n"
         )
-        pl.DataFrame({"x": [1]}).write_parquet(folder / "unit.parquet")
-        converted = paths.interim_trades_exchange_v2_dir / month / "unit.parquet"
+        pl.DataFrame({"x": [1]}).write_parquet(folder / unit_name(1, 2))
+        converted = paths.interim_trades_exchange_v2_dir / month / unit_name(1, 2)
         converted.parent.mkdir(parents=True)
         pl.DataFrame({"x": [1, 2, 3]}).write_parquet(converted)
     paths.raw_markets_dir.mkdir(parents=True)
     pl.DataFrame({"x": [1]}).write_parquet(paths.interim_markets_file)
+    paths.interim_trades_dir.mkdir()
+    later = time.time() + 60
+    for month in ("2026-05", "2026-06"):
+        pl.DataFrame({"x": [1]}).write_parquet(paths.interim_trades_dir / f"{month}.parquet")
+        os.utime(paths.interim_trades_dir / f"{month}.parquet", (later, later))
+    status = runner.invoke(cli.app, ["--data-dir", str(tmp_path), "status"], env={"COLUMNS": "200"})
+    assert "interim/trades " in status.output and status.output.count("stale") == 0, status.output
     monkeypatch.setitem(BUILD_VERSIONS, "markets", 2)
     result = runner.invoke(cli.app, ["--data-dir", str(tmp_path), "status"], env={"COLUMNS": "200"})
     assert result.exit_code == 0, result.output
@@ -491,3 +499,4 @@ def test_status_reads_unit_rows_from_manifests_and_flags_old_versions(
         and lines["interim/trades_exchange_v2"][-1] == "ok"
     )
     assert lines["interim/markets"][-1] == "stale"
+    assert lines["interim/trades"][-1] == "stale"

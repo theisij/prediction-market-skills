@@ -5,6 +5,7 @@ import json
 import os
 import subprocess
 import sys
+from pathlib import Path
 
 import canonical
 import decode_dir
@@ -169,7 +170,9 @@ def test_stream_download_exits_on_a_dead_chunk():
     assert r.returncode == 1 and "FAILED" in r.stderr
 
 
-def test_decode_dir_in_batches_keeps_every_row_in_order(tmp_path, monkeypatch):
+def test_decode_dir_in_batches_keeps_every_row_in_order(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """Unit files decoded one batch each give the rows of all files, sorted by block and log."""
     monkeypatch.setattr(decode_dir, "BATCH_FILES", 1)
     log = {

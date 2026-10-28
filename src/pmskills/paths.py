@@ -1,6 +1,7 @@
 """The pipeline's data folders. Every path in the package is built here."""
 
-import json
+import math
+import os
 from dataclasses import dataclass
 from datetime import date
 from pathlib import Path
@@ -19,10 +20,11 @@ def sql_path(path: Path) -> str:
     return "'" + path.as_posix().replace("'", "''") + "'"
 
 
-def is_current(out: Path, inputs: list[Path]) -> bool:
-    """Whether `out` exists and is at least as new as every input (true with no inputs)."""
+def is_current(out: Path, inputs: list[Path], since: float = 0.0) -> bool:
+    """Whether `out` exists and is at least as new as every input and as `since` (true with no
+    inputs and `since` 0)."""
     return out.exists() and out.stat().st_mtime >= max(
-        (f.stat().st_mtime for f in inputs), default=0.0
+        [since, *(f.stat().st_mtime for f in inputs)]
     )
 
 
@@ -69,10 +71,10 @@ class DataPaths:
         """Analysis tables built from the raw data."""
         return self.base_dir / "interim"
 
-    @property
-    def interim_versions_file(self) -> Path:
-        """The code version (`config.BUILD_VERSIONS`) each interim layer was built with."""
-        return self.interim_dir / "_versions.json"
+    def version_file(self, layer: str) -> Path:
+        """The code version (`config.BUILD_VERSIONS`) of the interim layer `layer`, dated by the
+        start of the rebuild that version needed."""
+        return self.interim_dir / "_versions" / layer
 
     @property
     def interim_markets_file(self) -> Path:
@@ -122,22 +124,25 @@ class DataPaths:
         return self.processed_dir / f"classification_{month_end:%Y-%m-%d}.parquet"
 
 
-def built_version(paths: DataPaths, layer: str) -> int:
-    """The code version `layer` was built with; 1, the first, when none is recorded."""
-    f = paths.interim_versions_file
-    return json.loads(f.read_text()).get(layer, 1) if f.exists() else 1
+def rebuilt_since(paths: DataPaths, layer: str) -> float:
+    """Outputs of `layer` older than this time are stale: the start of its rebuild for the current
+    code version (`start_rebuild`), 0 for version 1 with none recorded, and infinity when its
+    recorded version is another."""
+    f = paths.version_file(layer)
+    version = int(f.read_text()) if f.exists() else 1
+    if version != BUILD_VERSIONS[layer]:
+        return math.inf
+    return f.stat().st_mtime if f.exists() else 0.0
 
 
-def outdated(paths: DataPaths, layer: str) -> bool:
-    """Whether `layer` was built with another version of its code than the current one."""
-    return built_version(paths, layer) != BUILD_VERSIONS[layer]
-
-
-def record_version(paths: DataPaths, layer: str) -> None:
-    """Record that `layer` is built with the current version of its code."""
-    f = paths.interim_versions_file
-    versions = json.loads(f.read_text()) if f.exists() else {}
-    f.parent.mkdir(parents=True, exist_ok=True)
-    tmp = f.with_suffix(".tmp")
-    tmp.write_text(json.dumps(versions | {layer: BUILD_VERSIONS[layer]}, indent=1))
-    tmp.rename(f)
+def start_rebuild(paths: DataPaths, layer: str, force: bool = False) -> float:
+    """Start rebuilding `layer` if its code version changed, or if `force`: record the current
+    version, dated now, so every output older than that is rebuilt, also by a later run after an
+    interruption. Return `rebuilt_since`."""
+    if force or rebuilt_since(paths, layer) == math.inf:
+        f = paths.version_file(layer)
+        f.parent.mkdir(parents=True, exist_ok=True)
+        tmp = f.with_name(f".{layer}.{os.getpid()}.tmp")
+        tmp.write_text(str(BUILD_VERSIONS[layer]))
+        tmp.rename(f)
+    return rebuilt_since(paths, layer)

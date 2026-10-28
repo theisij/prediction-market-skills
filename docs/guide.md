@@ -219,9 +219,10 @@ its raw file. Month builds read these and the raw fee refunds as Parquet, so Duc
 through its joins and sort instead of holding it, and a new markets download rebuilds the months
 without parsing the 130 GB of gzipped JSON again. A month with failed exchange V2 or fee refund units, or with exchange
 V1 fills and no fee refunds, stops the step; run the download first. The account-event table is always rebuilt. A code version that builds a
-table differently rebuilds it whole on the next run (`interim/_versions.json` records the versions
-each table was built with, and `status` shows such a table as stale); `--force` rebuilds every table
-regardless, as in `uv run pmskills process --force`. `process markets`, `process trades` and
+table differently rebuilds it whole on the next run, and `status` shows it, and the tables built
+from it, as stale; `--force` (`uv run pmskills process --force`) rebuilds every table regardless.
+Such a rebuild is dated in `interim/_versions/` before it starts, so after an interruption the next
+run resumes it instead of starting over. `process markets`, `process trades` and
 `process account-events` run one step, for example after a new markets download only:
 
 ```bash

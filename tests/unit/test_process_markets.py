@@ -3,7 +3,6 @@
 import gzip
 import json
 import os
-import time
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -208,17 +207,20 @@ def test_market_table_is_rebuilt_only_after_a_new_download(
 def test_current_table_is_kept_unless_forced_or_outdated(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """A table newer than its raw files is kept; `force` or a new code version rebuilds it."""
+    """A table newer than its raw files is kept; `force` or a new code version rebuilds it once."""
     paths = DataPaths(tmp_path)
     write(paths.raw_markets_dir / f"markets_{OLD}.jsonl.gz", [market(1)])
     write(paths.raw_markets_dir / f"events_{OLD}.jsonl.gz", [event(10)])
     out = markets.process_markets(paths)
-    later = time.time() + 1000
-    os.utime(out, (later, later))
-    assert markets.process_markets(paths).stat().st_mtime == later
-    assert markets.process_markets(paths, force=True).stat().st_mtime < later
-    os.utime(out, (later, later))
+
+    def rebuilt(force: bool = False) -> bool:
+        """Whether a run writes the table again."""
+        before = out.stat().st_mtime_ns
+        return markets.process_markets(paths, force).stat().st_mtime_ns != before
+
+    assert not rebuilt()
+    assert rebuilt(force=True)
+    assert not rebuilt()
     monkeypatch.setitem(BUILD_VERSIONS, "markets", 2)
-    assert markets.process_markets(paths).stat().st_mtime < later
-    os.utime(out, (later, later))
-    assert markets.process_markets(paths).stat().st_mtime == later
+    assert rebuilt()
+    assert not rebuilt()

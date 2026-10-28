@@ -534,6 +534,33 @@ def test_new_code_version_or_force_rebuilds(
 
 
 @pytest.mark.unit
+def test_interrupted_rebuild_resumes(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A rebuild for a new code version that stops at a month rebuilds, on the next run, only
+    the months it had not reached."""
+    paths = market_table(tmp_path)
+    for day in ("2024-01-31", "2024-02-01"):
+        write(paths.raw_trades_dir / day[:7] / f"trades_{day}.jsonl.gz",
+              [fill(1706659200, ALICE, BOB, "0", "11", 1, 1)])  # fmt: skip
+    no_refunds(paths, "2024-01", "2024-02")
+    assert len(process_trades(paths)) == 2
+    monkeypatch.setitem(BUILD_VERSIONS, "trades", 2)
+    build = trades.build_month
+
+    def stop_at_february(days: list[Path], *args: Any) -> int:
+        """build_month, failing at the February month."""
+        if "2024-02" in str(days[0]):
+            raise RuntimeError("killed")
+        return build(days, *args)
+
+    monkeypatch.setattr(trades, "build_month", stop_at_february)
+    with pytest.raises(RuntimeError):
+        process_trades(paths)
+    monkeypatch.setattr(trades, "build_month", build)
+    assert [f.name for f in process_trades(paths)] == ["2024-02.parquet"]
+    assert process_trades(paths) == []
+
+
+@pytest.mark.unit
 def test_month_with_an_order_refunded_twice_is_not_written(tmp_path: Path) -> None:
     """Two refunds of one order in a transaction would duplicate its fill: the build fails and
     leaves no month file."""

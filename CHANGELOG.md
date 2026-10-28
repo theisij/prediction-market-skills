@@ -23,7 +23,8 @@ and each release is tagged `vX.Y.Z`.
 - A `fee` column in the trade table (exchange V1 fees net of refunds, exchange V2 fees as charged), `fee_nano` in
   the account-event table and `fees` in the classification files (#40).
 - `process --force` (also on `process markets` and `process trades`) rebuilds every output; a code change to a
-  table bumps its number in `config.BUILD_VERSIONS`, and `process` rebuilds that table whole.
+  table bumps its number in `config.BUILD_VERSIONS`, and `process` rebuilds that table whole. An interrupted
+  rebuild resumes; `status` shows the rebuilt table and those built from it as stale.
 
 ### Changed
 - The account-event table has one row per account, event and month in which some of the event's markets

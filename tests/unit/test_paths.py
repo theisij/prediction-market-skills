@@ -1,6 +1,7 @@
 """Tests for pmskills.paths."""
 
 import dataclasses
+import math
 import os
 from datetime import date
 from pathlib import Path
@@ -9,7 +10,7 @@ import duckdb
 import pytest
 
 from pmskills.config import BUILD_VERSIONS
-from pmskills.paths import DataPaths, built_version, is_current, outdated, record_version, sql_path
+from pmskills.paths import DataPaths, is_current, rebuilt_since, sql_path, start_rebuild
 
 
 @pytest.mark.unit
@@ -114,18 +115,22 @@ def test_is_current(tmp_path: Path) -> None:
     os.utime(b, (101, 101))
     assert not is_current(out, [a, b])
     assert is_current(out, [])
+    assert not is_current(out, [a], since=101)
 
 
 @pytest.mark.unit
-def test_build_versions_default_to_one_and_round_trip(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """Without a record a layer counts as version 1; a recorded version is read back per layer."""
+def test_rebuild_markers(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Version 1 without a marker needs no rebuild; a bumped version needs one from the moment it
+    starts, which stays the cutoff for later runs, until `force` starts another."""
     paths = DataPaths(tmp_path)
-    assert built_version(paths, "trades") == 1 and not outdated(paths, "trades")
+    assert rebuilt_since(paths, "trades") == 0.0 == start_rebuild(paths, "trades")
     monkeypatch.setitem(BUILD_VERSIONS, "trades", 2)
-    assert outdated(paths, "trades")
-    record_version(paths, "trades")
-    record_version(paths, "markets")
-    assert built_version(paths, "trades") == 2 and not outdated(paths, "trades")
-    assert built_version(paths, "markets") == 1
+    assert rebuilt_since(paths, "trades") == math.inf
+    since = start_rebuild(paths, "trades")
+    assert since == paths.version_file("trades").stat().st_mtime < math.inf
+    assert paths.version_file("trades").read_text() == "2"
+    os.utime(paths.version_file("trades"), (since - 10, since - 10))
+    assert start_rebuild(paths, "trades") == since - 10
+    assert start_rebuild(paths, "trades", force=True) > since - 10
+    assert rebuilt_since(paths, "markets") == 0.0
+    assert [f.name for f in paths.version_file("trades").parent.iterdir()] == ["trades"]
