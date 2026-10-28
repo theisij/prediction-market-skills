@@ -71,7 +71,9 @@ def convert_v1_day(raw: Path, out: Path) -> None:
     out.parent.mkdir(parents=True, exist_ok=True)
     tmp = out.with_suffix(".tmp")
     with duckdb.connect(config={"threads": 1}) as con:
-        con.execute(f"copy ({v1_day_sql(raw)}) to {sql_path(tmp)} (format parquet)")
+        con.execute(
+            f"copy ({v1_day_sql(raw)}) to {sql_path(tmp)} (format parquet, compression zstd)"
+        )
     tmp.rename(out)
 
 
