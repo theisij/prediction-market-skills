@@ -1,4 +1,4 @@
-"""Fetch every exchange OrderFilled log in a block range from the node, stored as received.
+"""Fetch every log of a source (`LOG_SOURCES`) in a block range from the node, stored as received.
 
     python -m pmskills.exchange_v2.fetch --rpc http://127.0.0.1:8545 --start 95900000 --end 96200000 --out RAW --workers 8
 
@@ -8,8 +8,9 @@ finished units; files from another --start or --unit stop the run, so units neve
 The run also stops if the node lacks part of the range (past its head, or no receipts at --start).
 A unit's eth_getLogs call is split in half on any error until it succeeds, which
 adapts the batch size to dense blocks. Every JSON field is kept as the node returned it (hex
-strings); decode.py parses them. `pmskills download trades-exchange-v2` runs `fetch_range` once per
-month folder (`month_range`).
+strings); decode.py parses them. `pmskills download trades-exchange-v2` (exchange OrderFilled logs)
+and `pmskills download fee-refunds` (FeeRefunded logs) run `fetch_range` once per month folder
+(`month_range`).
 
 RAW/_manifest.jsonl gets one record per unit: block range, status, event count, eth_getLogs calls,
 extraction time, RPC endpoint, output path, output SHA-256 and timings. A unit whose calls keep
@@ -30,7 +31,7 @@ from pathlib import Path
 
 import polars as pl
 
-from pmskills.exchange_v2.contracts import EXCHANGES, ORDER_FILLED
+from pmskills.exchange_v2.contracts import LOG_SOURCES
 from pmskills.exchange_v2.rpc import RPC, block_ts, first_block_at
 from pmskills.monthly import month_end
 
@@ -43,14 +44,11 @@ RAW_SCHEMA = {
 _rpc: RPC | None = None
 
 
-def get_logs(rpc: RPC, a: int, b: int, calls: list[int]) -> list[dict]:
-    """All OrderFilled logs of the exchanges in blocks [a, b], halving the range on errors."""
-    flt = {
-        "fromBlock": hex(a),
-        "toBlock": hex(b),
-        "address": list(EXCHANGES),
-        "topics": [[ORDER_FILLED]],
-    }
+def get_logs(
+    rpc: RPC, a: int, b: int, calls: list[int], source: str = "order_filled"
+) -> list[dict]:
+    """All logs of `source` (`LOG_SOURCES`) in blocks [a, b], halving the range on errors."""
+    flt = {"fromBlock": hex(a), "toBlock": hex(b), **LOG_SOURCES[source]}
     for attempt in range(8):
         try:
             calls[0] += 1
@@ -58,7 +56,7 @@ def get_logs(rpc: RPC, a: int, b: int, calls: list[int]) -> list[dict]:
         except Exception:  # noqa: BLE001 - response too large, timeout or transport error
             if b > a:
                 m = (a + b) // 2
-                return get_logs(rpc, a, m, calls) + get_logs(rpc, m + 1, b, calls)
+                return get_logs(rpc, a, m, calls, source) + get_logs(rpc, m + 1, b, calls, source)
             time.sleep(min(2**attempt, 30))
     raise RuntimeError(f"block {a}: eth_getLogs failed 8 times")
 
@@ -89,16 +87,17 @@ def sha256(path: str) -> str:
     return h.hexdigest()
 
 
-def fetch_unit(job: tuple[int, int, str]) -> dict:
-    """Fetch one unit, write its raw file, and return its manifest record."""
-    a, b, out = job
+def fetch_unit(job: tuple[int, int, str, str]) -> dict:
+    """Fetch one unit (first, last, folder, source), write its raw file, and return its manifest
+    record."""
+    a, b, out, source = job
     rpc = _rpc
     assert rpc is not None
     rpc.latencies.clear()
     t0, calls, b0 = time.perf_counter(), [0], rpc.bytes_in
     rec = {"first": a, "last": b, "rpc": rpc.url, "pid": os.getpid()}
     try:
-        logs = get_logs(rpc, a, b, calls)
+        logs = get_logs(rpc, a, b, calls, source)
         add_timestamps(rpc, logs)
     except Exception as e:  # noqa: BLE001 - recorded as a failed unit, never as an empty one
         now = datetime.datetime.now(datetime.UTC).isoformat()
@@ -163,9 +162,11 @@ def fetch_range(
     workers: int,
     out: str,
     on_unit: Callable[[dict], None] = lambda rec: None,
+    source: str = "order_filled",
 ) -> dict:
-    """Fetch every missing unit of [start, end] into `out` with a pool of `workers` processes and
-    return the run's summary; `on_unit` gets each unit's manifest record once it is written.
+    """Fetch every missing unit of [start, end] of the logs of `source` into `out` with a pool of
+    `workers` processes and return the run's summary; `on_unit` gets each unit's manifest record
+    once it is written.
 
     Raises ValueError, before fetching anything, if the node cannot serve the range or `out` holds
     units of another grid.
@@ -180,7 +181,7 @@ def fetch_range(
             f"{len(stray)} files in {out} (e.g. {stray[0]}) are not on this run's grid: "
             "rerun with the same start and unit, or use a new folder"
         )
-    jobs = [(x, y, out) for x, y in grid if unit_name(x, y) not in done]
+    jobs = [(x, y, out, source) for x, y in grid if unit_name(x, y) not in done]
     t0, n, failed = time.time(), 0, 0
     with (
         Pool(workers, init, (url,)) as pool,
@@ -241,16 +242,21 @@ def fetch_months(
     unit: int,
     workers: int,
     on_unit: Callable[[dict], None] = lambda rec: None,
+    source: str = "order_filled",
+    last_month: datetime.date | None = None,
 ) -> list[Path]:
-    """Fetch every month from `first_month` to the node's finalized block into raw_dir/YYYY-MM/, one folder
-    per month as `fetch_range` writes it, and return the folders. Finished units are skipped.
+    """Fetch the logs of `source` of every month from `first_month` to `last_month` (default: the
+    node's finalized block) into raw_dir/YYYY-MM/, one folder per month as `fetch_range` writes
+    it, and return the folders. Finished units are skipped.
 
     Raises RuntimeError after a month with failed units; a rerun retries them.
     """
     rpc, lo, month, folders = RPC(url), 0, first_month, []
-    while rng := month_range(rpc, month, unit, lo):
+    while (last_month is None or month <= last_month) and (
+        rng := month_range(rpc, month, unit, lo)
+    ):
         out = raw_dir / f"{month:%Y-%m}"
-        summary = fetch_range(url, *rng, unit, workers, str(out), on_unit)
+        summary = fetch_range(url, *rng, unit, workers, str(out), on_unit, source)
         if summary["failed_units"]:
             raise RuntimeError(f"{out}: {summary['failed_units']} units failed; rerun to retry")
         folders.append(out)

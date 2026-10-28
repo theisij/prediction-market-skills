@@ -15,6 +15,13 @@ and each release is tagged `vX.Y.Z`.
 - `pmskills download trades-exchange-v2`: exchange V2 fills (from 2026-04-28) from a Polygon node's
   `eth_getLogs`, one folder per month in `raw/trades_exchange_v2/`, with the collector and checks of the
   Polygon POC (`pmskills.exchange_v2`, `polygon_poc/`) (#13).
+- `pmskills download fee-refunds`: the fee modules' `FeeRefunded` logs, 2023-01 to 2026-04, from the same node,
+  in `raw/fee_refunds/` (#40).
+- `process trades` parses each raw exchange V1 day and exchange V2 unit once, into `interim/trades_exchange_v1/`
+  and `interim/trades_exchange_v2/`; month builds read those Parquet files, so a new market table no longer
+  re-parses the gzipped JSON and DuckDB streams a month instead of holding it. `status` lists both folders.
+- A `fee` column in the trade table (exchange V1 fees net of refunds, exchange V2 fees as charged), `fee_nano` in
+  the account-event table and `fees` in the classification files (#40).
 
 ### Changed
 - The account-event table has one row per account, event and month in which some of the event's markets
@@ -27,6 +34,8 @@ and each release is tagged `vX.Y.Z`.
   the trade table month by month (#13).
 - `classify` without `--last` writes up to the month-end before the latest month of the trade table, no longer
   up to 2026-03-31 (#13).
+- ExchangeV3 parlay fills (token module 03) are left out of the trade table; `process trades` stops at a month of
+  exchange V1 fills without fee refunds (#40).
 
 ### Fixed
 - A fill of no shares no longer stops `process account-events`: its price is null and its PnL 0.

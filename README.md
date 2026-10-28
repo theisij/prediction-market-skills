@@ -30,7 +30,8 @@ data up to that date, and has one row per account with the columns
 | `n` | number of trades |
 | `n_events` | number of distinct events traded |
 | `taker_share` | share of the account's orders that are taker orders |
-| `pnl` | profit and loss |
+| `pnl` | profit and loss, gross of fees |
+| `fees` | trading fees the account paid, in USD: 0 before 2026 but for $23k in 2023-05 to 2023-09 and $121 in 2024; exchange V1 fees net of the fee modules' refunds, so negative ($2.90 in all) for 18 exchange V1 taker sells in 2026-02 to 2026-04 whose refund exceeds the fee charged (#40) |
 | `p` | p-value of the skill test |
 | `class` | `skilled`, `lucky`, `unlucky` or `anti-skilled` |
 
@@ -115,7 +116,8 @@ number in parentheses links to it. Items are in dependency order.
 
 Decisions taken: an event enters a file's PnL and skill test on its markets resolved by the file's
 date, as in the paper's sample, and markets still open are left out (#32); the account id is the `maker` address of the fill records, the user's proxy wallet;
-market makers are classified by the test like every other account, so there is no market-maker class.
+market makers are classified by the test like every other account, so there is no market-maker class;
+the PnL and the test are gross of fees, which form a column of their own, and parlay fills are left out (#40).
 
 Foundations
 
@@ -149,6 +151,8 @@ Validation
 Exchange V2, once the V1 pipeline is done and tested
 
 12. [x] **Exchange V2 trades.** (#13) `OrderFilled` logs of the two exchange V2 contracts from our own Polygon node (`exchange_v2/`, `polygon_poc/`), one folder per month of 1000-block units in `data/raw/trades_exchange_v2/`, mapped to the same trade-table columns and joined with the V1 fills in 2026-04. Through 2026-10-24: 903M fills, 70 GB, in 65 min with 16 workers; the trade table of the seven new months in 10 min. Every unit passes the POC file checks, and the fills match the Hugging Face dataset `wzsg/polymarket-orderfilled-v2` to its last block (2026-08-03), except 354 blocks of 2026-05-03 that it lacks (two public RPCs confirm our counts). Classification files now run to 2026-09-30; the old files gain a few accounts (6 in 2023-08-31, 20 in 2026-03-31) from later fills on events already resolved.
+13. [x] **Fees column.** (#40) The fee of every fill in the trade table, its sum per account-event (`fee_nano`) and the `fees` column of the classification files. Exchange V1 fees are net of the refunds of Polymarket's fee modules, whose `FeeRefunded` logs come from our node (`pmskills download fee-refunds`, `data/raw/fee_refunds/`); exchange V2 fees are set at match time.
+14. [ ] **Parlays.** (#41) ExchangeV3 fills of combinatorial positions (token module 03), $463M from June to October 2026, are left out of the trade table: they belong to no Gamma market. Decide whether and how they enter the test.
 
 ## Legacy code
 

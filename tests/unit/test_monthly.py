@@ -28,7 +28,7 @@ def account_events(
     rows: list[tuple[str, int, float, int, int, datetime | None]],
 ) -> pl.LazyFrame:
     """An account-event table of (account, event id, PnL in dollars, trades, taker trades,
-    resolution time) rows."""
+    resolution time) rows; each trade paid a 0.01 fee."""
     account, event, pnl, n_trades, n_taker, resolved_at = zip(*rows, strict=True)
     pnl_nano = [
         None if t is None else round(x * PNL_SCALE) for x, t in zip(pnl, resolved_at, strict=True)
@@ -40,6 +40,7 @@ def account_events(
             "pnl_nano": pnl_nano,
             "n_trades": n_trades,
             "n_taker": n_taker,
+            "fee_nano": [n * PNL_SCALE // 100 for n in n_trades],
             "resolved_at": resolved_at,
         },
         schema={
@@ -48,6 +49,7 @@ def account_events(
             "pnl_nano": pl.Int64,
             "n_trades": pl.Int64,
             "n_taker": pl.Int64,
+            "fee_nano": pl.Int64,
             "resolved_at": pl.Datetime("us", "UTC"),
         },
     )
@@ -76,10 +78,11 @@ def rows(end: date, table: pl.LazyFrame | None = None) -> dict[str, dict]:
 @pytest.mark.unit
 def test_event_enters_the_file_of_its_resolution_month() -> None:
     """Event 3 resolves on 2023-02-15: out of the January file, in the February file. Event 2,
-    resolved at 23:59 on January 31, is in January; event 4 is open and in neither."""
+    resolved at 23:59 on January 31, is in January; event 4 is open and in neither. Fees cumulate
+    over the same events."""
     jan, feb = rows(JAN)[ALICE], rows(FEB)[ALICE]
-    assert (jan["n_events"], jan["n"], jan["pnl"]) == (2, 4, 1.5)
-    assert (feb["n_events"], feb["n"], feb["pnl"]) == (3, 8, 5.5)
+    assert (jan["n_events"], jan["n"], jan["pnl"], jan["fees"]) == (2, 4, 1.5, 0.04)
+    assert (feb["n_events"], feb["n"], feb["pnl"], feb["fees"]) == (3, 8, 5.5, 0.08)
 
 
 @pytest.mark.unit
@@ -96,7 +99,9 @@ def test_columns() -> None:
     upper = "0x" + "A1" * 20
     table = account_events([(upper, *row[1:]) for row in ROWS if row[0] == ALICE])
     out = file(table, FEB)
-    assert out.columns == ["account_id", "n", "n_events", "taker_share", "pnl", "p", "class"]
+    assert out.columns == [
+        "account_id", "n", "n_events", "taker_share", "pnl", "fees", "p", "class"
+    ]  # fmt: skip
     assert out["account_id"].to_list() == [ALICE]
     assert out["taker_share"].to_list() == [2 / 8]
     assert out["class"].to_list() == ["lucky"]

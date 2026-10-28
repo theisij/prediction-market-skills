@@ -4,12 +4,13 @@ units valid, and the month grid."""
 import json
 from datetime import UTC, date, datetime
 
+import duckdb
 import polars as pl
 import pytest
 
 from pmskills.exchange_v2 import decode, fetch
-from pmskills.exchange_v2.contracts import ORDER_FILLED
-from pmskills.exchange_v2.decode import decode_dir
+from pmskills.exchange_v2.contracts import EXCHANGES, FEE_REFUNDED, FEE_REFUNDED_OLD, ORDER_FILLED
+from pmskills.exchange_v2.decode import decimal_ids, decode_dir, refunds_sql
 from pmskills.exchange_v2.fetch import (
     RAW_SCHEMA,
     check_range,
@@ -95,6 +96,39 @@ def test_decode_amount_beyond_int64_fails(tmp_path):
         decode_dir(write_raw(tmp_path, [raw_log(maker_amount=2**64)]))
 
 
+@pytest.mark.unit
+def test_refunds_sql(tmp_path):
+    """A refund of the new module gives its order hash (topic 1) and refund (data word 2); one of
+    the old module its recipient, asset and refund (data words 2-4). Other logs are skipped and a
+    refund beyond Int64 fails."""
+    refund = raw_log() | {
+        "topics": [FEE_REFUNDED, "0x" + "11" * 32, "0x" + "0" * 24 + "aa" * 20, "0x" + word(9)],
+        "data": "0x" + word(TOKEN) + word(250_000),
+    }
+    old = raw_log() | {
+        "topics": [FEE_REFUNDED_OLD],
+        "data": "0x" + "0" * 24 + "4d" * 20 + "0" * 24 + "aa" * 20 + word(TOKEN) + word(7),
+    }
+    raw = tmp_path / "raw.parquet"
+    pl.DataFrame([refund, old, raw_log()], schema=RAW_SCHEMA).write_parquet(raw)
+    tx = "0x" + "ff" * 32
+    assert duckdb.sql(refunds_sql([raw]) + " order by order_hash").fetchall() == [
+        (tx, "0x" + "11" * 32, None, None, 250_000),
+        (tx, None, "0x" + "aa" * 20, word(TOKEN), 7),
+    ]
+    pl.DataFrame(
+        [refund | {"data": "0x" + word(0) + word(2**64)}], schema=RAW_SCHEMA
+    ).write_parquet(raw)
+    with pytest.raises(duckdb.InvalidInputException, match="beyond Int64"):
+        duckdb.sql(refunds_sql([raw])).fetchall()
+
+
+def test_decimal_ids():
+    """Hex token ids become decimal strings, all 256 bits kept."""
+    hexes = pl.Series([word(TOKEN), word(0), word(TOKEN)])
+    assert decimal_ids(hexes).to_list() == [str(TOKEN), "0", str(TOKEN)]
+
+
 class FakeNode:
     """eth_getLogs that fails on ranges wider than `limit` blocks, one log per block."""
 
@@ -120,6 +154,27 @@ def test_get_logs_splits_until_ranges_fit():
     logs = get_logs(FakeNode(limit=3), 100, 119, calls)  # type: ignore[arg-type]
     assert [int(lg["blockNumber"], 16) for lg in logs] == list(range(100, 120))
     assert calls[0] > 1
+
+
+@pytest.mark.unit
+def test_get_logs_filter_per_source():
+    """OrderFilled logs are asked of the exchanges only; FeeRefunded logs of any contract."""
+
+    class Recorder:
+        filters: list[dict] = []
+
+        def call(self, method: str, params: list) -> list:
+            self.filters.append(params[0])
+            return []
+
+    node = Recorder()
+    get_logs(node, 1, 2, [0])  # type: ignore[arg-type]
+    get_logs(node, 1, 2, [0], "fee_refunded")  # type: ignore[arg-type]
+    assert node.filters[0] | {"fromBlock": 0} == {
+        "fromBlock": 0, "toBlock": "0x2", "address": list(EXCHANGES), "topics": [[ORDER_FILLED]]
+    }  # fmt: skip
+    assert "address" not in node.filters[1]
+    assert node.filters[1]["topics"] == [[FEE_REFUNDED, FEE_REFUNDED_OLD]]
 
 
 @pytest.mark.unit
@@ -174,19 +229,24 @@ def test_month_range_whole_and_running_months():
 
 @pytest.mark.unit
 def test_fetch_months_one_folder_per_month(tmp_path, monkeypatch):
-    """Months are fetched in order into raw/YYYY-MM/ up to the head; a failed unit stops the run."""
+    """Months are fetched in order into raw/YYYY-MM/ up to the head or `last_month`; a failed unit
+    stops the run."""
     chain = FakeChain(head=60)
     calls = []
 
-    def fake_range(url, start, end, unit, workers, out, on_unit):
-        calls.append((start, end, out.rsplit("/", 1)[-1]))
+    def fake_range(url, start, end, unit, workers, out, on_unit, source):
+        calls.append((start, end, out.rsplit("/", 1)[-1], source))
         return {"failed_units": 0}
 
     monkeypatch.setattr(fetch, "RPC", lambda url: chain)
     monkeypatch.setattr(fetch, "fetch_range", fake_range)
     folders = fetch_months("x", tmp_path, date(2026, 4, 1), 10, 2)
-    assert calls == [(0, 23, "2026-04"), (24, 53, "2026-05")]
+    assert calls == [(0, 23, "2026-04", "order_filled"), (24, 53, "2026-05", "order_filled")]
     assert folders == [tmp_path / "2026-04", tmp_path / "2026-05"]
+    calls.clear()
+    fetch_months("x", tmp_path, date(2026, 4, 1), 10, 2, source="fee_refunded",
+                 last_month=date(2026, 4, 28))  # fmt: skip
+    assert calls == [(0, 23, "2026-04", "fee_refunded")]
     monkeypatch.setattr(fetch, "fetch_range", lambda *a: {"failed_units": 1})
     with pytest.raises(RuntimeError, match="1 units failed"):
         fetch_months("x", tmp_path, date(2026, 4, 1), 10, 2)

@@ -258,6 +258,24 @@ def run_download_trades_exchange_v2(paths: DataPaths, rpc: str, workers: int) ->
         )
 
 
+def run_download_fee_refunds(paths: DataPaths, rpc: str, workers: int) -> None:
+    """Download the exchange V1 fee refunds of every block unit not yet finished."""
+    with (
+        ui.stage("download fee-refunds", paths.base_dir) as run,
+        ui.progress(None, "units") as advance,
+    ):
+        run.outputs = fetch_months(
+            rpc,
+            paths.raw_fee_refunds_dir,
+            SAMPLE_START,
+            EXCHANGE_V2_UNIT,
+            workers,
+            lambda rec: advance(info=f"block {rec['last']:,}"),
+            source="fee_refunded",
+            last_month=TRADES_LAST_DAY,
+        )
+
+
 def run_process_markets(paths: DataPaths) -> None:
     """Build the market table."""
     with ui.stage("process markets", paths.base_dir, [paths.raw_markets_dir], spinner=True) as run:
@@ -266,7 +284,12 @@ def run_process_markets(paths: DataPaths) -> None:
 
 def run_process_trades(paths: DataPaths) -> None:
     """Build the trade table."""
-    inputs = [paths.raw_trades_dir, paths.raw_trades_exchange_v2_dir, paths.interim_markets_file]
+    inputs = [
+        paths.raw_trades_dir,
+        paths.raw_fee_refunds_dir,
+        paths.raw_trades_exchange_v2_dir,
+        paths.interim_markets_file,
+    ]
     with ui.stage("process trades", paths.base_dir, inputs) as run:
         run.outputs = process_trades(paths)
 
@@ -415,6 +438,24 @@ def download_trades_exchange_v2_command(
     run_download_trades_exchange_v2(ctx.obj, rpc, workers)
 
 
+@download_app.command("fee-refunds")
+def download_fee_refunds_command(
+    ctx: typer.Context,
+    rpc: Annotated[str, typer.Option(help="JSON-RPC URL of a Polygon node.")] = POLYGON_RPC_URL,
+    workers: Annotated[int, typer.Option(help="Block units fetched in parallel.")] = (
+        EXCHANGE_V2_WORKERS
+    ),
+) -> None:
+    """Exchange V1 fee refunds (FeeRefunded logs) from a Polygon node into **raw/fee_refunds/**,
+    one folder per month of exchange V1 fills, one file per unit of blocks. `process trades` nets
+    them out of the exchange V1 fees.
+
+    Needs a node that serves eth_getLogs back to 2023 (see polygon_poc/). Finished units are never
+    requested again.
+    """
+    run_download_fee_refunds(ctx.obj, rpc, workers)
+
+
 @process_app.callback(invoke_without_command=True)
 def process_command(ctx: typer.Context) -> None:
     """Without a step, build all three interim tables in order."""
@@ -502,10 +543,11 @@ def trade_table_state(paths: DataPaths, month_files: list[Path]) -> str:
     if not month_files:
         return "[red]missing"
     market_table = [paths.interim_markets_file] if paths.interim_markets_file.exists() else []
-    for month, (files, v2_dir) in month_inputs(paths).items():
+    for month, (files, refund_dir, v2_dir) in month_inputs(paths).items():
+        refund_files = sorted(refund_dir.glob("*.parquet")) if files and refund_dir else []
         v2_files = sorted(v2_dir.glob("*.parquet")) if v2_dir else []
         out = paths.interim_trades_dir / f"{month}.parquet"
-        if not is_current(out, [*market_table, *files, *v2_files]):
+        if not is_current(out, [*market_table, *files, *refund_files, *v2_files]):
             return "[yellow]stale"
     return "[green]ok"
 
@@ -519,7 +561,10 @@ def status_command(ctx: typer.Context) -> None:
     raw_trades = sorted(paths.raw_trades_dir.glob("*/trades_*.jsonl.gz"))
     parts = list(paths.raw_trades_dir.glob("*/trades_*.jsonl.part"))
     raw_v2 = sorted(paths.raw_trades_exchange_v2_dir.glob("*/*.parquet"))
+    raw_refunds = sorted(paths.raw_fee_refunds_dir.glob("*/*.parquet"))
     markets = [f for f in [paths.interim_markets_file] if f.exists()]
+    v1_days = sorted(paths.interim_trades_exchange_v1_dir.glob("*/trades_*.parquet"))
+    v2_units = sorted(paths.interim_trades_exchange_v2_dir.glob("*/*.parquet"))
     month_files = sorted(paths.interim_trades_dir.glob("*.parquet"))
     account_events = [f for f in [paths.interim_account_events_file] if f.exists()]
     classifications = sorted(paths.processed_dir.glob("classification_*.parquet"))
@@ -533,7 +578,10 @@ def status_command(ctx: typer.Context) -> None:
         ("raw/markets", raw_markets, latest(raw_markets), state(raw_markets, [])),
         ("raw/trades", raw_trades, latest(raw_trades), trades_state),
         ("raw/trades_exchange_v2", raw_v2, modified(raw_v2), state(raw_v2, [])),
+        ("raw/fee_refunds", raw_refunds, modified(raw_refunds), state(raw_refunds, [])),
         ("interim/markets", markets, modified(markets), state(markets, raw_markets)),
+        ("interim/trades_exchange_v1", v1_days, latest(v1_days), state(v1_days, raw_trades)),
+        ("interim/trades_exchange_v2", v2_units, modified(v2_units), state(v2_units, raw_v2)),
         ("interim/trades", month_files, latest(month_files), trade_table_state(paths, month_files)),
         ("interim/account_events", account_events, modified(account_events),
          state(account_events, month_files + markets)),

@@ -57,6 +57,20 @@ def test_interim_trades_dir_is_under_interim(tmp_path: Path) -> None:
 
 
 @pytest.mark.unit
+def test_converted_raw_files_mirror_their_raw_folders(tmp_path: Path) -> None:
+    """A raw exchange V1 day and exchange V2 unit convert to files of the same month in interim."""
+    paths = DataPaths(tmp_path)
+    day = paths.raw_trades_dir / "2024-01" / "trades_2024-01-31.jsonl.gz"
+    unit = paths.raw_trades_exchange_v2_dir / "2026-05" / "0000000001_0000001000.parquet"
+    assert paths.exchange_v1_day_file(day) == (
+        tmp_path / "interim" / "trades_exchange_v1" / "2024-01" / "trades_2024-01-31.parquet"
+    )
+    assert paths.exchange_v2_unit_file(unit) == (
+        tmp_path / "interim" / "trades_exchange_v2" / "2026-05" / "0000000001_0000001000.parquet"
+    )
+
+
+@pytest.mark.unit
 def test_interim_account_events_file_is_under_interim(tmp_path: Path) -> None:
     """The account-event table is written inside the interim folder."""
     paths = DataPaths(tmp_path)

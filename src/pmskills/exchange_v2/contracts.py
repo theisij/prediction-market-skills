@@ -15,14 +15,37 @@ OrderFilled per maker order plus one for the taker order, so a log is a fill, no
 EXCHANGES: dict[str, str] = {
     "0xe111180000d2663c0091e4f400237545b87b996b": "ctf_v2",
     "0xe2222d279d744050d28e00520010520000310f59": "negrisk_v2",
-    # "Polymarket Protocol V2" exchange proxy, canary markets (fills in June 2026); emits the same
-    # OrderFilled topic. Fetched and labelled separately, not part of the exchange-V2 target.
-    "0xe3333700ca9d93003f00f0f71f8515005f6c00aa": "protocol_v2_proxy",
+    # ExchangeV3, the exchange of Polymarket "Protocol V2" (proxy; github.com/Polymarket/
+    # polymarket-v2-external), same OrderFilled layout. Parlays since June 2026, ordinary markets
+    # since its October 2026 test; new markets move to it from 2026-11-02.
+    "0xe3333700ca9d93003f00f0f71f8515005f6c00aa": "exchange_v3",
 }
+EXCHANGE_V3 = "0xe3333700ca9d93003f00f0f71f8515005f6c00aa"
+# Top byte of an ExchangeV3 token id: the Protocol V2 module (1 binary, 2 neg-risk, 3 parlays;
+# docs/position-ids.md there). Parlay positions are in no market, so their fills are left out (#40).
+PARLAY_MODULE = "03"
 ORDER_FILLED = "0xd543adfd945773f1a62f74f0ee55a5e3b9b1a28262980ba90b1a89f2ea84d8ee"
 ORDER_FILLED_SIG = (
     "OrderFilled(bytes32,address,address,uint8,uint256,uint256,uint256,uint256,bytes32,bytes32)"
 )
+# Refunds of Polymarket's fee modules, which wrap exchange V1 matchOrders and refund the fee above
+# the operator's in the asset it was charged in (github.com/Polymarket/exchange-fee-module). Emitted
+# only for a refund > 0; checked on chain (2026-10-27):
+#   - FEE_REFUNDED, module 0xe3f18acc… (2026):
+#       FeeRefunded(bytes32 indexed orderHash, address indexed to, uint256 id, uint256 refund,
+#                   uint256 indexed feeCharged)
+#   - FEE_REFUNDED_OLD, module 0x56c79347… (2023-2025), no order hash:
+#       FeeRefunded(address token, address to, uint256 id, uint256 amount)
+# `id` is the token id of a fee in tokens (a buy), 0 for USDC. Fetched with no address filter; the
+# trade table joins refunds to fills within their transaction, so a log of another contract
+# cannot match.
+FEE_REFUNDED = "0xb608d2bf25d8b4b744ba23ce2ea9802ea955e216c064a62f42152fbf98958d24"
+FEE_REFUNDED_OLD = "0x18fe0464eb77016dc4e227eb0d690e4002756d82b442143bbfb874548952b5f2"
+# eth_getLogs filters of the fetched log sources (fetch.py).
+LOG_SOURCES: dict[str, dict] = {
+    "order_filled": {"address": list(EXCHANGES), "topics": [[ORDER_FILLED]]},
+    "fee_refunded": {"topics": [[FEE_REFUNDED, FEE_REFUNDED_OLD]]},
+}
 # The seven non-indexed words of the data section, in order.
 DATA_WORDS = [
     "side",

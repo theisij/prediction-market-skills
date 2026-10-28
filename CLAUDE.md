@@ -20,7 +20,7 @@ uv run pytest                              # tests with coverage
 uv run pytest tests/unit/test_skill.py::test_name --no-cov   # one test
 uv run pytest -m unit                      # by marker: unit, integration, regression
 PMSKILLS_REFERENCE_DIR=~/ReferenceFilesForFernando uv run pytest -m regression --no-cov   # #11, Yale: paper's reference files, full data
-uv run pmskills --help                     # the pipeline: download markets|trades|trades-exchange-v2, process, classify, run, status
+uv run pmskills --help                     # the pipeline: download markets|trades|trades-exchange-v2|fee-refunds, process, classify, run, status
 uv run pmskills connect [--reset]          # enter, check or remove GRAPH_API_KEY (repo .env, read by pmskills)
 ```
 
@@ -47,10 +47,12 @@ Four stages, one module each, each reading only the previous stage's folder:
 
 1. **Download** → `data/raw/`: markets and events from the Gamma API, exchange V1 trades
    (`orderFilledEvents`) from the Polymarket subgraph, exchange V2 trades (`OrderFilled` logs) from
-   a Polygon node (`exchange_v2/`, `raw/trades_exchange_v2/YYYY-MM/`, one file per 1000-block unit). Raw data is stored as it arrives and never modified; runs resume
+   a Polygon node (`exchange_v2/`, `raw/trades_exchange_v2/YYYY-MM/`, one file per 1000-block unit), and
+   exchange V1 fee refunds from the same node (`raw/fee_refunds/YYYY-MM/`). Raw data is stored as it arrives and never modified; runs resume
    from a checkpoint and extend from the last stored timestamp.
 2. **Process** → `data/interim/`: market table, trade table (one row per fill, one file per month,
-   DuckDB for the scan and the join to the markets) and the account-event table (one row per
+   DuckDB for the scan and the join to the markets; each raw exchange V1 day and exchange V2 unit is
+   parsed once into `interim/trades_exchange_v1|v2/`, which the month builds read) and the account-event table (one row per
    account and event). The account-event table is the input to the test and the source of every
    output column. The market table and each trade-table month are rebuilt only when an input is
    newer (`paths.is_current`; a month file is dated by the start of its build, so raw files landing
@@ -85,6 +87,14 @@ These are settled (README, "Decisions taken"); do not reintroduce the legacy beh
   counts between Polars engines), and exact sums count ties that cancel in exact arithmetic
   (e.g. 0.1 + 0.2 − 0.3). This replaces the legacy `|PnL| < 1e-9` zero rule.
 - No train/test event split; that was for the paper's persistence analysis.
+- PnL and the test are gross of fees, as in the paper (no fees in its sample); `fees` is a column
+  of its own (#40). Exchange V1 fees are the subgraph's charged fee (in tokens on a buy, valued at
+  the fill price) less the fee modules' `FeeRefunded` refunds, fetched from our node: the 2026
+  module's by (transaction, order hash); the 2023-2025 module's, which has no order hash, by
+  (transaction, account, fee asset), split over those fills by fee. Exchange V2 fees are pUSD set
+  at match time.
+- ExchangeV3 parlay fills (token module 03) are left out of the trade table until a decision on
+  parlays (#41).
 
 ## Legacy details worth porting
 
@@ -136,8 +146,13 @@ OOM-killed Bor and Heimdall. `decode_dir` finishes each batch of 100 unit files 
 fills from 2026-04-03, before the cutover (7,769 fills, ~$102k); they are kept. The Hugging Face
 dataset `wzsg/polymarket-orderfilled-v2` (blocks 86,127,122 to 91,397,218) matches every fill but
 lacks 354 whole blocks of 2026-05-03 (45,883 fills; dRPC and 1RPC return our counts), and its
-`builder` and `metadata` fields are zero to early May. The Protocol V2 proxy's fills match no
-market in the market table (0.4-0.6% of fills from June 2026).
+`builder` and `metadata` fields are zero to early May. `0xe333…` is ExchangeV3, the exchange of
+Polymarket's "Protocol V2" (proxy; github.com/Polymarket/polymarket-v2-external), same
+`OrderFilled`. The top byte of its token ids is the module: 01 binary, 02 neg-risk, 03
+combinatorial (parlays, from June 2026, in no Gamma market; dropped in `exchange_v2_fills`). Its
+binary markets (Gamma `version: v2`, test from October 2026) link by `clobTokenIds`; new markets
+move to it from 2026-11-02. `download fee-refunds` uses the same fetcher with the `fee_refunded`
+log source (`LOG_SOURCES`; topic only, no address filter), 2023-01 to 2026-04.
 
 "V2" means three things at Polymarket; never write a bare "V2":
 - **Exchange V1 / exchange V2** (Polymarket: "CLOB V2"): the exchange contracts trades settle on.

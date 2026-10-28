@@ -106,6 +106,27 @@ def test_download_trades_exchange_v2_passes_rpc_and_workers(
 
 
 @pytest.mark.unit
+def test_download_fee_refunds_covers_the_exchange_v1_months(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`download fee-refunds` fetches FeeRefunded logs into raw/fee_refunds/ from the sample start
+    to the month of the last exchange V1 fill."""
+    seen: list[Any] = []
+
+    def fake(url: str, raw: Path, first: date, unit: int, workers: int, on_unit: Any,
+             source: str, last_month: date) -> list[Path]:  # fmt: skip
+        """Record the arguments; fetch nothing."""
+        seen.extend([url, raw, first, source, last_month])
+        return []
+
+    monkeypatch.setattr(cli, "fetch_months", fake)
+    result = invoke("--data-dir", str(tmp_path), "download", "fee-refunds", "--rpc", "http://n")
+    assert result.exit_code == 0, result.output
+    assert seen == ["http://n", DataPaths(tmp_path).raw_fee_refunds_dir, date(2023, 1, 1),
+                    "fee_refunded", date(2026, 4, 28)]  # fmt: skip
+
+
+@pytest.mark.unit
 def test_missing_key_stops_before_any_download(monkeypatch: pytest.MonkeyPatch) -> None:
     """Without a key, `download trades` and `run` exit with a usage error and request nothing."""
     monkeypatch.delenv("GRAPH_API_KEY", raising=False)
@@ -387,7 +408,7 @@ def test_status_judges_the_trade_table_month_by_month(tmp_path: Path) -> None:
             cli.app, ["--data-dir", str(tmp_path), "status"], env={"COLUMNS": "120"}
         )
         return next(
-            line for line in result.output.splitlines() if line.startswith("interim/trades")
+            line for line in result.output.splitlines() if line.startswith("interim/trades ")
         )
 
     assert "ok" in trades_row()

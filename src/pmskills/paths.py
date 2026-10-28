@@ -54,6 +54,12 @@ class DataPaths:
         return self.raw_dir / "trades_exchange_v2"
 
     @property
+    def raw_fee_refunds_dir(self) -> Path:
+        """Exchange V1 fee refunds from a Polygon node, one folder per month, one file per block
+        unit."""
+        return self.raw_dir / "fee_refunds"
+
+    @property
     def interim_dir(self) -> Path:
         """Analysis tables built from the raw data."""
         return self.base_dir / "interim"
@@ -62,6 +68,25 @@ class DataPaths:
     def interim_markets_file(self) -> Path:
         """The market table, one row per binary market."""
         return self.interim_dir / "markets.parquet"
+
+    @property
+    def interim_trades_exchange_v1_dir(self) -> Path:
+        """The fields of the raw exchange V1 days that the trade table reads, one file per day."""
+        return self.interim_dir / "trades_exchange_v1"
+
+    def exchange_v1_day_file(self, raw: Path) -> Path:
+        """The typed copy of the raw exchange V1 day `raw` (raw/trades/YYYY-MM/X.jsonl.gz)."""
+        name = raw.name.replace(".jsonl.gz", ".parquet")
+        return self.interim_trades_exchange_v1_dir / raw.parent.name / name
+
+    @property
+    def interim_trades_exchange_v2_dir(self) -> Path:
+        """The exchange V2 fills of the raw log units, one file per unit."""
+        return self.interim_dir / "trades_exchange_v2"
+
+    def exchange_v2_unit_file(self, raw: Path) -> Path:
+        """The fills of the raw exchange V2 log unit `raw` (raw/trades_exchange_v2/YYYY-MM/X)."""
+        return self.interim_trades_exchange_v2_dir / raw.parent.name / raw.name
 
     @property
     def interim_trades_dir(self) -> Path:
