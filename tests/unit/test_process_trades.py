@@ -17,7 +17,7 @@ from pmskills.exchange_v2.contracts import EXCHANGE_V3, FEE_REFUNDED, FEE_REFUND
 from pmskills.exchange_v2.fetch import RAW_SCHEMA, unit_name
 from pmskills.paths import DataPaths
 from pmskills.process import trades
-from pmskills.process.trades import month_inputs, process_trades
+from pmskills.process.trades import month_inputs, month_sources, process_trades, stale
 
 ALICE, BOB = "0xa11ce", "0xb0b"
 CTF_V2 = "0xe111180000d2663c0091e4f400237545b87b996b"
@@ -296,8 +296,9 @@ def test_file_written_during_a_build_rebuilds_its_month(
 
 @pytest.mark.unit
 def test_month_inputs_leave_out_unfinished_downloads(tmp_path: Path) -> None:
-    """Months with only a day still downloading, or an exchange V2 folder without units, have no
-    inputs yet; a month's fee refund folder comes with it."""
+    """A month with only a day still downloading has no inputs yet; an exchange V2 folder counts
+    even if all its units failed, so `failed_units` can stop it; a month's fee refund folder comes
+    with it."""
     paths = DataPaths(tmp_path)
     write(paths.raw_trades_dir / "2024-01" / "trades_2024-01-31.jsonl.gz", [])
     write(paths.raw_trades_dir / "2024-02" / "trades_2024-02-01.jsonl.part", [], gz=False)
@@ -312,7 +313,47 @@ def test_month_inputs_leave_out_unfinished_downloads(tmp_path: Path) -> None:
             None,
         ),
         "2026-04": ([], None, v2 / "2026-04"),
+        "2026-05": ([], None, v2 / "2026-05"),
     }
+
+
+@pytest.mark.unit
+def test_month_sources_are_the_converted_files(tmp_path: Path) -> None:
+    """A month's build reads its converted days and units, and its refund units only with days."""
+    paths = DataPaths(tmp_path)
+    day = paths.raw_trades_dir / "2024-01" / "trades_2024-01-31.jsonl.gz"
+    unit = paths.raw_trades_exchange_v2_dir / "2026-04" / unit_name(1, 2)
+    refunds = paths.raw_fee_refunds_dir / "2024-01"
+    write_unit(refunds, 1, 2, [])
+    assert month_sources(paths, [day], refunds, [unit]) == (
+        [paths.exchange_v1_day_file(day)],
+        [refunds / unit_name(1, 2)],
+        [paths.exchange_v2_unit_file(unit)],
+    )
+    assert month_sources(paths, [], refunds, [])[1] == []
+
+
+@pytest.mark.unit
+def test_stale_pairs(tmp_path: Path) -> None:
+    """A converted file is stale when missing or older than its raw file."""
+    raw, out = tmp_path / "raw", tmp_path / "out"
+    raw.touch()
+    assert stale([(raw, out)]) == [(raw, out)]
+    out.touch()
+    os.utime(raw, (100, 100))
+    assert stale([(raw, out)]) == []
+
+
+@pytest.mark.unit
+def test_v2_month_whose_download_fetched_no_unit_is_not_built(tmp_path: Path) -> None:
+    """A download stopped before its first unit leaves only _range.json; the month is not built
+    without its exchange V2 fills."""
+    paths = market_table(tmp_path)
+    april = paths.raw_trades_exchange_v2_dir / "2026-04"
+    april.mkdir(parents=True)
+    (april / "_range.json").write_text(json.dumps({"first": 1, "last": 4, "unit": 2}))
+    with pytest.raises(ValueError, match="2026-04: 2 exchange V2 units failed or missing"):
+        process_trades(paths)
 
 
 @pytest.mark.unit
@@ -366,6 +407,25 @@ def test_exchange_v1_fees_net_of_refunds(tmp_path: Path) -> None:
     process_trades(paths)
     fees = pl.read_parquet(out).sort("timestamp", "account", "fee")["fee"]
     assert fees.to_list() == pytest.approx([0.06, 0.1, 0.0, 0.05, 0.15])
+
+
+@pytest.mark.unit
+def test_old_refund_on_fills_without_fee_leaves_the_fee_zero(tmp_path: Path) -> None:
+    """An old-module refund whose fills show no fee has nothing to split by: the fee is 0, not
+    NaN (0 / 0), which would stop the account-event table."""
+    paths = market_table(tmp_path)
+    write(
+        paths.raw_trades_dir / "2024-01" / "trades_2024-01-31.jsonl.gz",
+        [fill(1706659202, CAROL, ALICE, "0", "12", 2_500_000, 5_000_000)],
+    )
+    write_unit(
+        paths.raw_fee_refunds_dir / "2024-01",
+        1,
+        2,
+        [old_refund_log("0xt1706659202", CAROL, 12, 100_000)],
+    )
+    [out] = process_trades(paths)
+    assert pl.read_parquet(out)["fee"].to_list() == [0.0]
 
 
 @pytest.mark.unit

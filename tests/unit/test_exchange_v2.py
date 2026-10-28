@@ -20,6 +20,7 @@ from pmskills.exchange_v2.fetch import (
     get_logs,
     latest_status,
     month_range,
+    next_month,
     off_grid,
     todo,
     unit_name,
@@ -49,14 +50,14 @@ def raw_log(maker_amount: int = 1_000_000) -> dict:
     }  # fmt: skip
 
 
-def write_raw(tmp_path, logs: list[dict]) -> str:
+def write_raw(tmp_path: Path, logs: list[dict]) -> str:
     """Write logs as one raw unit file and return the raw folder."""
     pl.DataFrame(logs, schema=RAW_SCHEMA).write_parquet(tmp_path / unit_name(1, 2))
     return str(tmp_path)
 
 
 @pytest.mark.unit
-def test_decode_fields(tmp_path):
+def test_decode_fields(tmp_path: Path) -> None:
     row = decode_dir(write_raw(tmp_path, [raw_log()])).row(0, named=True)
     assert row["block_number"] == 90130537
     assert row["block_timestamp"].timestamp() == 1783900801
@@ -74,7 +75,9 @@ def test_decode_fields(tmp_path):
 
 
 @pytest.mark.unit
-def test_decode_in_batches_keeps_every_row_in_order(tmp_path, monkeypatch):
+def test_decode_in_batches_keeps_every_row_in_order(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """Unit files decoded one batch each give the rows of all files, sorted by block and log."""
     monkeypatch.setattr(decode, "BATCH_FILES", 1)
     units = {(5, 8): [(6, 2), (5, 0), (6, 1)], (1, 4): [(4, 0), (2, 3)], (9, 12): [(9, 0)]}
@@ -94,13 +97,13 @@ def test_decode_in_batches_keeps_every_row_in_order(tmp_path, monkeypatch):
 
 
 @pytest.mark.unit
-def test_decode_amount_beyond_int64_fails(tmp_path):
+def test_decode_amount_beyond_int64_fails(tmp_path: Path) -> None:
     with pytest.raises(ValueError, match="beyond Int64"):
         decode_dir(write_raw(tmp_path, [raw_log(maker_amount=2**64)]))
 
 
 @pytest.mark.unit
-def test_refunds_sql(tmp_path):
+def test_refunds_sql(tmp_path: Path) -> None:
     """A refund of the new module gives its order hash (topic 1) and refund (data word 2); one of
     the old module its recipient, asset and refund (data words 2-4). Other logs are skipped and a
     refund beyond Int64 fails."""
@@ -126,7 +129,7 @@ def test_refunds_sql(tmp_path):
         duckdb.sql(refunds_sql([raw])).fetchall()
 
 
-def test_decimal_ids():
+def test_decimal_ids() -> None:
     """Hex token ids become decimal strings, all 256 bits kept."""
     hexes = pl.Series([word(TOKEN), word(0), word(TOKEN)])
     assert decimal_ids(hexes).to_list() == [str(TOKEN), "0", str(TOKEN)]
@@ -152,7 +155,7 @@ class FakeNode:
 
 
 @pytest.mark.unit
-def test_get_logs_splits_until_ranges_fit():
+def test_get_logs_splits_until_ranges_fit() -> None:
     calls = [0]
     logs = get_logs(FakeNode(limit=3), 100, 119, calls)  # type: ignore[arg-type]
     assert [int(lg["blockNumber"], 16) for lg in logs] == list(range(100, 120))
@@ -160,7 +163,7 @@ def test_get_logs_splits_until_ranges_fit():
 
 
 @pytest.mark.unit
-def test_get_logs_filter_per_source():
+def test_get_logs_filter_per_source() -> None:
     """OrderFilled logs are asked of the exchanges only; FeeRefunded logs of any contract."""
 
     class Recorder:
@@ -181,7 +184,7 @@ def test_get_logs_filter_per_source():
 
 
 @pytest.mark.unit
-def test_check_range():
+def test_check_range() -> None:
     assert check_range(FakeNode(1, head=500), 100, 500) is None  # type: ignore[arg-type]
     assert "past the node's head" in check_range(FakeNode(1, head=499), 100, 500)  # type: ignore[arg-type]
     assert "no receipts" in check_range(FakeNode(1, receipts=None), 100, 500)  # type: ignore[arg-type]
@@ -190,7 +193,7 @@ def test_check_range():
 
 
 @pytest.mark.unit
-def test_units_and_off_grid():
+def test_units_and_off_grid() -> None:
     grid = units(10, 25, 5)
     assert grid == [(10, 14), (15, 19), (20, 24), (25, 25)]
     same = {unit_name(10, 14), unit_name(25, 25)}
@@ -218,7 +221,7 @@ class FakeChain:
 
 
 @pytest.mark.unit
-def test_month_range_whole_and_running_months():
+def test_month_range_whole_and_running_months() -> None:
     """A month the node has finished ends at its last block; the running month ends at the last
     whole unit below the finalized block, on the same grid; a month not yet started has no range."""
     chain = FakeChain(head=60)  # blocks 24-47 are May 1, 48-60 May 2
@@ -231,13 +234,23 @@ def test_month_range_whole_and_running_months():
 
 
 @pytest.mark.unit
-def test_fetch_months_one_folder_per_month(tmp_path, monkeypatch):
+def test_fetch_months_one_folder_per_month(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """Months are fetched in order into raw/YYYY-MM/ up to the head or `last_month`; a failed unit
     stops the run."""
     chain = FakeChain(head=60)
-    calls = []
+    calls: list[tuple[int, int, str, str]] = []
 
-    def fake_range(url, start, end, unit, workers, out, on_unit, source):
+    def fake_range(
+        url: str,
+        start: int,
+        end: int,
+        unit: int,
+        workers: int,
+        out: str,
+        on_unit: object,
+        source: str,
+    ) -> dict:
+        """Record the range and folder; fetch nothing."""
         calls.append((start, end, out.rsplit("/", 1)[-1], source))
         return {"failed_units": 0}
 
@@ -255,6 +268,12 @@ def test_fetch_months_one_folder_per_month(tmp_path, monkeypatch):
         fetch_months("x", tmp_path, date(2026, 4, 1), 10, 2)
 
 
+def test_next_month() -> None:
+    """The first day of the next month, across a year end and from a month's last day."""
+    assert next_month(date(2026, 1, 31)) == date(2026, 2, 1)
+    assert next_month(date(2026, 12, 1)) == date(2027, 1, 1)
+
+
 def manifest(folder: Path, records: list[tuple[int, int, str]]) -> None:
     """_manifest.jsonl of `records` (first, last, status), with a file for each "ok" unit."""
     for a, b, s in records:
@@ -265,14 +284,14 @@ def manifest(folder: Path, records: list[tuple[int, int, str]]) -> None:
     )
 
 
-def test_latest_status_takes_each_units_latest_record(tmp_path):
+def test_latest_status_takes_each_units_latest_record(tmp_path: Path) -> None:
     """A unit that failed and then succeeded is ok; one whose latest record failed is not."""
     assert latest_status(tmp_path) == {}
     manifest(tmp_path, [(1, 10, "failed"), (1, 10, "ok"), (21, 30, "ok"), (21, 30, "failed")])
     assert latest_status(tmp_path) == {unit_name(1, 10): "ok", unit_name(21, 30): "failed"}
 
 
-def test_todo_refetches_unrecorded_and_failed_units(tmp_path):
+def test_todo_refetches_unrecorded_and_failed_units(tmp_path: Path) -> None:
     """A file whose latest record failed (a run that stopped before recording its retry), an ok
     record without its file, and a unit never reached are fetched again."""
     manifest(tmp_path, [(1, 10, "ok"), (11, 20, "failed"), (21, 30, "ok")])
@@ -282,7 +301,7 @@ def test_todo_refetches_unrecorded_and_failed_units(tmp_path):
     assert todo(tmp_path, grid) == [(11, 20), (21, 30), (31, 40)]
 
 
-def test_failed_units_counts_the_units_an_interrupted_run_never_reached(tmp_path):
+def test_failed_units_counts_the_units_an_interrupted_run_never_reached(tmp_path: Path) -> None:
     """Units of _range.json with no ok record are failed; a folder without it raises."""
     manifest(tmp_path, [(1, 10, "ok"), (21, 30, "failed")])
     with pytest.raises(ValueError, match="no _range.json"):
@@ -291,7 +310,7 @@ def test_failed_units_counts_the_units_an_interrupted_run_never_reached(tmp_path
     assert failed_units(tmp_path) == [unit_name(a, b) for a, b in [(11, 20), (21, 30), (31, 40)]]
 
 
-def test_batch_error_for_the_whole_batch(monkeypatch):
+def test_batch_error_for_the_whole_batch(monkeypatch: pytest.MonkeyPatch) -> None:
     """A node that answers a batch with one error object raises RPCError, not a TypeError."""
 
     class Answer:

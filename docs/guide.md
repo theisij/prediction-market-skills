@@ -196,7 +196,8 @@ are left out of the trade table.
 Exchange V1 fee refunds: the `FeeRefunded` logs of Polymarket's fee modules (one to 2025, one
 from 2026), which charge an order's fee at its signed rate and refund the part above the
 operator's fee in the same transaction. The subgraph's fills hold the charged fee only, so `process trades` needs the refunds
-of every month of exchange V1 fills, 2023-01 to 2026-04, and stops at a month without them. Same
+of every month of exchange V1 fills and stops at a month without them. It fetches the months of
+the downloaded exchange V1 days (2023-01 to 2026-04 for the full sample, about 30 minutes). Same
 node, same layout (units of 1000 blocks) and same retry rules as `download trades-exchange-v2`;
 run it inside the node's allocation:
 
@@ -293,7 +294,7 @@ what to rebuild. Its last line says whether
 January 2023, the first and quietest month, with the markets ending in it, in a scratch folder:
 about a minute and a few dozen queries, plus the fee refunds, which `process` needs for every
 month of exchange V1 fills and which come from the Polygon node (`download fee-refunds` fetches
-2023-01 to 2026-04, about 30 minutes on Yale).
+the months of the downloaded days, here January 2023).
 
 ```bash
 D=/tmp/pmskills-trial

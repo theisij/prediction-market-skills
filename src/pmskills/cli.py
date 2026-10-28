@@ -33,7 +33,7 @@ from pmskills.monthly import month_end, write_classifications
 from pmskills.paths import DEFAULT_DATA_DIR, ENV_FILE, DataPaths, is_current
 from pmskills.process.account_events import process_account_events
 from pmskills.process.markets import process_markets
-from pmskills.process.trades import month_inputs, process_trades
+from pmskills.process.trades import month_inputs, month_sources, process_trades, stale
 
 T = TypeVar("T")
 
@@ -258,8 +258,19 @@ def run_download_trades_exchange_v2(paths: DataPaths, rpc: str, workers: int) ->
         )
 
 
+def refund_months(paths: DataPaths) -> tuple[date, date]:
+    """The first and last month (their first days) of the downloaded exchange V1 days, whose fee
+    refunds `process trades` needs; the sample's months when no day is downloaded."""
+    months = [m for m, (files, _, _) in month_inputs(paths).items() if files]
+    if not months:
+        return SAMPLE_START, TRADES_LAST_DAY.replace(day=1)
+    return date.fromisoformat(f"{months[0]}-01"), date.fromisoformat(f"{months[-1]}-01")
+
+
 def run_download_fee_refunds(paths: DataPaths, rpc: str, workers: int) -> None:
-    """Download the exchange V1 fee refunds of every block unit not yet finished."""
+    """Download the exchange V1 fee refunds of every block unit not yet finished, for the months
+    of the downloaded exchange V1 days."""
+    first, last = refund_months(paths)
     with (
         ui.stage("download fee-refunds", paths.base_dir) as run,
         ui.progress(None, "units") as advance,
@@ -267,12 +278,12 @@ def run_download_fee_refunds(paths: DataPaths, rpc: str, workers: int) -> None:
         run.outputs = fetch_months(
             rpc,
             paths.raw_fee_refunds_dir,
-            SAMPLE_START,
+            first,
             EXCHANGE_V2_UNIT,
             workers,
             lambda rec: advance(info=f"block {rec['last']:,}"),
             source="fee_refunded",
-            last_month=TRADES_LAST_DAY,
+            last_month=last,
         )
 
 
@@ -538,17 +549,26 @@ def state(files: list[Path], inputs: list[Path]) -> str:
     return "[green]ok"
 
 
+def converted_state(pairs: list[tuple[Path, Path]]) -> str:
+    """`state` of a folder of converted raw files, file by file as `process trades` converts them:
+    stale when a (raw, converted) pair's converted file is missing or older than its raw file."""
+    if not any(out.exists() for _, out in pairs):
+        return "[red]missing"
+    return "[yellow]stale" if stale(pairs) else "[green]ok"
+
+
 def trade_table_state(paths: DataPaths, month_files: list[Path]) -> str:
-    """`state` of the trade table, month by month: each file against its own raw files and the
-    market table, as `process trades` decides what to rebuild."""
+    """`state` of the trade table, month by month: each file against the files its build reads
+    (`month_sources`) and the market table, as `process trades` decides what to rebuild."""
     if not month_files:
         return "[red]missing"
     market_table = [paths.interim_markets_file] if paths.interim_markets_file.exists() else []
     for month, (files, refund_dir, v2_dir) in month_inputs(paths).items():
-        refund_files = sorted(refund_dir.glob("*.parquet")) if files and refund_dir else []
-        v2_files = sorted(v2_dir.glob("*.parquet")) if v2_dir else []
+        v2_units = sorted(v2_dir.glob("*.parquet")) if v2_dir else []
+        days, refund_files, units = month_sources(paths, files, refund_dir, v2_units)
+        inputs = [*market_table, *days, *refund_files, *units]
         out = paths.interim_trades_dir / f"{month}.parquet"
-        if not is_current(out, [*market_table, *files, *refund_files, *v2_files]):
+        if not all(f.exists() for f in inputs) or not is_current(out, inputs):
             return "[yellow]stale"
     return "[green]ok"
 
@@ -581,8 +601,10 @@ def status_command(ctx: typer.Context) -> None:
         ("raw/trades_exchange_v2", raw_v2, modified(raw_v2), state(raw_v2, [])),
         ("raw/fee_refunds", raw_refunds, modified(raw_refunds), state(raw_refunds, [])),
         ("interim/markets", markets, modified(markets), state(markets, raw_markets)),
-        ("interim/trades_exchange_v1", v1_days, latest(v1_days), state(v1_days, raw_trades)),
-        ("interim/trades_exchange_v2", v2_units, modified(v2_units), state(v2_units, raw_v2)),
+        ("interim/trades_exchange_v1", v1_days, latest(v1_days),
+         converted_state([(f, paths.exchange_v1_day_file(f)) for f in raw_trades])),
+        ("interim/trades_exchange_v2", v2_units, modified(v2_units),
+         converted_state([(f, paths.exchange_v2_unit_file(f)) for f in raw_v2])),
         ("interim/trades", month_files, latest(month_files), trade_table_state(paths, month_files)),
         ("interim/account_events", account_events, modified(account_events),
          state(account_events, month_files + markets)),

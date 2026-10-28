@@ -152,7 +152,8 @@ Polymarket's "Protocol V2" (proxy; github.com/Polymarket/polymarket-v2-external)
 combinatorial (parlays, from June 2026, in no Gamma market; dropped in `exchange_v2_fills`). Its
 binary markets (Gamma `version: v2`, test from October 2026) link by `clobTokenIds`; new markets
 move to it from 2026-11-02. `download fee-refunds` uses the same fetcher with the `fee_refunded`
-log source (`LOG_SOURCES`; topic only, no address filter), 2023-01 to 2026-04.
+log source (`LOG_SOURCES`; topic only, no address filter), for the months of the downloaded
+exchange V1 days (2023-01 to 2026-04).
 
 "V2" means three things at Polymarket; never write a bare "V2":
 - **Exchange V1 / exchange V2** (Polymarket: "CLOB V2"): the exchange contracts trades settle on.

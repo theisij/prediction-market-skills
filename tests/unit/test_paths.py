@@ -112,3 +112,4 @@ def test_is_current(tmp_path: Path) -> None:
     assert is_current(out, [a, b])
     os.utime(b, (101, 101))
     assert not is_current(out, [a, b])
+    assert is_current(out, [])

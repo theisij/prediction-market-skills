@@ -109,8 +109,8 @@ def test_download_trades_exchange_v2_passes_rpc_and_workers(
 def test_download_fee_refunds_covers_the_exchange_v1_months(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """`download fee-refunds` fetches FeeRefunded logs into raw/fee_refunds/ from the sample start
-    to the month of the last exchange V1 fill."""
+    """`download fee-refunds` fetches FeeRefunded logs into raw/fee_refunds/ for the months of the
+    downloaded exchange V1 days, or the sample's months when none is downloaded."""
     seen: list[Any] = []
 
     def fake(url: str, raw: Path, first: date, unit: int, workers: int, on_unit: Any,
@@ -123,7 +123,12 @@ def test_download_fee_refunds_covers_the_exchange_v1_months(
     result = invoke("--data-dir", str(tmp_path), "download", "fee-refunds", "--rpc", "http://n")
     assert result.exit_code == 0, result.output
     assert seen == ["http://n", DataPaths(tmp_path).raw_fee_refunds_dir, date(2023, 1, 1),
-                    "fee_refunded", date(2026, 4, 28)]  # fmt: skip
+                    "fee_refunded", date(2026, 4, 1)]  # fmt: skip
+    for day in ("2022-12-31", "2026-05-01"):
+        raw = DataPaths(tmp_path).raw_trades_dir / day[:7] / f"trades_{day}.jsonl.gz"
+        raw.parent.mkdir(parents=True)
+        raw.write_bytes(b"")
+    assert cli.refund_months(DataPaths(tmp_path)) == (date(2022, 12, 1), date(2026, 5, 1))
 
 
 @pytest.mark.unit
@@ -387,8 +392,8 @@ def test_connect_reset_removes_only_the_key(
 
 @pytest.mark.unit
 def test_status_judges_the_trade_table_month_by_month(tmp_path: Path) -> None:
-    """A trade-table month is stale only against its own raw files and the market table, not
-    against another month's newer raw files."""
+    """A trade-table month is stale only against the files its build reads (its converted days)
+    and the market table, not against another month's newer files."""
     paths = DataPaths(tmp_path)
     paths.interim_trades_dir.mkdir(parents=True)
     pl.DataFrame({"x": [1]}).write_parquet(paths.interim_markets_file)
@@ -397,9 +402,12 @@ def test_status_judges_the_trade_table_month_by_month(tmp_path: Path) -> None:
         raw = paths.raw_trades_dir / month / f"trades_{month}-01.jsonl.gz"
         raw.parent.mkdir(parents=True)
         raw.write_bytes(b"x")
+        day = paths.exchange_v1_day_file(raw)
+        day.parent.mkdir(parents=True)
+        pl.DataFrame({"x": [1]}).write_parquet(day)
         out = paths.interim_trades_dir / f"{month}.parquet"
         pl.DataFrame({"x": [1]}).write_parquet(out)
-        stamps |= {raw: raw_t, out: out_t}
+        stamps |= {raw: raw_t, day: raw_t, out: out_t}
     for f, t in stamps.items():
         os.utime(f, (t, t))
 
@@ -412,5 +420,22 @@ def test_status_judges_the_trade_table_month_by_month(tmp_path: Path) -> None:
         )
 
     assert "ok" in trades_row()
-    os.utime(paths.raw_trades_dir / "2024-02" / "trades_2024-02-01.jsonl.gz", (500, 500))
+    os.utime(
+        paths.exchange_v1_day_file(paths.raw_trades_dir / "2024-02" / "trades_2024-02-01.jsonl.gz"),
+        (500, 500),
+    )
     assert "stale" in trades_row()
+
+
+@pytest.mark.unit
+def test_converted_state_judges_each_file_against_its_raw_file(tmp_path: Path) -> None:
+    """A converted folder is ok while every converted file is newer than its own raw file, even
+    when an older converted file predates a newer raw file of another pair."""
+    old_raw, old_out, new_raw, new_out = (tmp_path / n for n in ("r1", "c1", "r2", "c2"))
+    for f, t in ((old_raw, 100), (old_out, 200), (new_raw, 300), (new_out, 400)):
+        f.touch()
+        os.utime(f, (t, t))
+    assert "ok" in cli.converted_state([(old_raw, old_out), (new_raw, new_out)])
+    os.utime(new_raw, (500, 500))
+    assert "stale" in cli.converted_state([(old_raw, old_out), (new_raw, new_out)])
+    assert "missing" in cli.converted_state([(tmp_path / "r3", tmp_path / "c3")])

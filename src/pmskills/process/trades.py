@@ -86,12 +86,17 @@ def convert_v2_unit(raw: Path, out: Path) -> None:
     tmp.rename(out)
 
 
+def stale(pairs: list[tuple[Path, Path]]) -> list[tuple[Path, Path]]:
+    """The (raw, converted) pairs whose converted file is missing or older than its raw file."""
+    return [(raw, out) for raw, out in pairs if not is_current(out, [raw])]
+
+
 def convert_raw(
     pairs: list[tuple[Path, Path]], convert: Callable[[Path, Path], None], description: str
 ) -> None:
     """Run `convert(raw, out)` on each pair whose `out` is missing or older than `raw`, one file
     per thread. Raw files are parsed once here; month builds read the converted files."""
-    todo = [(raw, out) for raw, out in pairs if not is_current(out, [raw])]
+    todo = stale(pairs)
     with duckdb.connect() as con:
         threads = con.execute("select current_setting('threads')").fetchone()
     assert threads is not None
@@ -116,13 +121,14 @@ def v1_fills_sql(files: list[Path], old: bool) -> str:
     fill price, USDC on a sell. A fee module refunds the part above the operator's fee in the same
     asset and transaction, so the fee paid is the charged fee less the refund: the new module's
     refund of the order, or the old module's refund of the account and asset, which has no order
-    hash and is split over the account's fills in that asset in proportion to their fees. That
-    split reads the fills twice, which makes DuckDB keep a copy of the month in memory, so it is
-    left out of months with no old refunds. A refund can exceed the charged fee (18 taker sells in
-    2026-02 to 2026-04, $2.90 in all): the fee is then negative, the cash the account received."""
+    hash and is split over the account's fills in that asset in proportion to their fees (left out
+    when those fees are all 0, which no month has: there is nothing to split by). That split reads
+    the fills twice, which makes DuckDB keep a copy of the month in memory, so it is left out of
+    months with no old refunds. A refund can exceed the charged fee (18 taker sells in 2026-02 to
+    2026-04, $2.90 in all): the fee is then negative, the cash the account received."""
     paths = ", ".join(sql_path(f) for f in files)
     old_cte = """, old as (
-            select r.transaction_hash, r.account, r.asset_id, any_value(r.refund) / sum(charged)
+            select r.transaction_hash, r.account, r.asset_id, any_value(r.refund) / nullif(sum(charged), 0)
                 as share
             from (
                 select transaction_hash, account, asset_id, sum(refund) as refund
@@ -259,14 +265,24 @@ def build_month(
 def month_inputs(paths: DataPaths) -> dict[str, tuple[list[Path], Path | None, Path | None]]:
     """Each month with raw fills: its finished exchange V1 days (`.jsonl.gz`; days still
     downloading are left out until the next run), its fee refund folder and its exchange V2 folder
-    (None if none)."""
+    (None if none). A folder counts even without units, so a month whose download fetched none
+    is stopped by `failed_units` rather than built without them."""
     v1 = {d.name: sorted(d.glob("trades_*.jsonl.gz")) for d in paths.raw_trades_dir.glob("*-*")}
-    refunds = {d.name: d for d in paths.raw_fee_refunds_dir.glob("*-*") if any(d.glob("*.parquet"))}
-    v2 = {
-        d.name: d for d in paths.raw_trades_exchange_v2_dir.glob("*-*") if any(d.glob("*.parquet"))
-    }
+    refunds = {d.name: d for d in paths.raw_fee_refunds_dir.glob("*-*") if d.is_dir()}
+    v2 = {d.name: d for d in paths.raw_trades_exchange_v2_dir.glob("*-*") if d.is_dir()}
     months = sorted({m for m, files in v1.items() if files} | set(v2))
     return {m: (v1.get(m, []), refunds.get(m), v2.get(m)) for m in months}
+
+
+def month_sources(
+    paths: DataPaths, files: list[Path], refund_dir: Path | None, v2_units: list[Path]
+) -> tuple[list[Path], list[Path], list[Path]]:
+    """The files a month's build reads, from its raw exchange V1 days `files`, fee refund folder
+    and raw exchange V2 units: the converted days, the refund units (only with exchange V1 days)
+    and the converted units."""
+    days = [paths.exchange_v1_day_file(f) for f in files]
+    refund_files = sorted(refund_dir.glob("*.parquet")) if files and refund_dir else []
+    return days, refund_files, [paths.exchange_v2_unit_file(f) for f in v2_units]
 
 
 def process_trades(paths: DataPaths) -> list[Path]:
@@ -276,7 +292,8 @@ def process_trades(paths: DataPaths) -> list[Path]:
     table: new exchange V2 units rebuild their month only, a new market table every month. A month
     file is dated by the start of its build, so raw files written during the build count as new on
     the next run. Raises ValueError, before building, for a month with exchange V1 fills and no
-    fee refunds, or with failed or missing exchange V2 or refund units.
+    fee refunds, or with failed or missing exchange V2 or refund units; so `process` refuses to
+    start while a download is extending a month, whose new units count as missing.
     """
     tokens = (
         market_tokens(pl.scan_parquet(paths.interim_markets_file))
@@ -302,8 +319,8 @@ def process_trades(paths: DataPaths) -> list[Path]:
                     f"rerun pmskills download {command}"
                 )
     v1_days = [f for files, _, _ in months.values() for f in files]
-    # One listing of the exchange V2 units for conversion and months alike, so a unit a running
-    # download adds meanwhile waits for the next run.
+    # One listing of the exchange V2 units for conversion and months alike, so a unit that a
+    # download started after the check above adds meanwhile waits for the next run.
     v2_units = {m: sorted(d.glob("*.parquet")) if d else [] for m, (_, _, d) in months.items()}
     convert_raw([(f, paths.exchange_v1_day_file(f)) for f in v1_days], convert_v1_day, "V1 days")
     convert_raw(
@@ -314,9 +331,7 @@ def process_trades(paths: DataPaths) -> list[Path]:
     with ui.progress(len(months), "months") as advance:
         for month, (files, refund_dir, _) in months.items():
             out = paths.interim_trades_dir / f"{month}.parquet"
-            days = [paths.exchange_v1_day_file(f) for f in files]
-            refund_files = sorted(refund_dir.glob("*.parquet")) if files and refund_dir else []
-            units = [paths.exchange_v2_unit_file(f) for f in v2_units[month]]
+            days, refund_files, units = month_sources(paths, files, refund_dir, v2_units[month])
             inputs = [paths.interim_markets_file, *days, *refund_files, *units]
             if not is_current(out, inputs):
                 t0 = time.time()

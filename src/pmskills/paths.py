@@ -17,8 +17,10 @@ def sql_path(path: Path) -> str:
 
 
 def is_current(out: Path, inputs: list[Path]) -> bool:
-    """Whether `out` exists and is at least as new as every input."""
-    return out.exists() and out.stat().st_mtime >= max(f.stat().st_mtime for f in inputs)
+    """Whether `out` exists and is at least as new as every input (true with no inputs)."""
+    return out.exists() and out.stat().st_mtime >= max(
+        (f.stat().st_mtime for f in inputs), default=0.0
+    )
 
 
 @dataclass(frozen=True)
