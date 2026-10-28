@@ -8,8 +8,9 @@
 # temporary Parquet (deleted afterwards); results go to OUT_DIR/<month>_<first block>_{files,wzsg}.json.
 # wzsg (~/polygon_poc_data/wzsg) starts at its first event, block 86,127,122, and ends at the last
 # block it has scanned, so its comparison covers the overlap; our events before its first block
-# are counted separately.
+# are counted separately. Exits non-zero, after cleaning up, if a command or a check failed.
 set -u
+FAIL=0
 RAW=$1; OUT=$2; shift 2
 CHUNK=${CHUNK:-250}
 HERE=$(cd "$(dirname "$0")" && pwd); cd "$HERE"
@@ -38,16 +39,16 @@ for i in range(0, len(units), size):
         f.writelines(json.dumps(r) + "\n" for r in recs if (r["first"], r["last"]) in part)
     print(d, min(part)[0], max(part)[1])
 PYEOF
-)
+) || FAIL=1
   while read -r c A B <&3; do  # fd 3: the commands below must not eat the list
     tag="${m}_$A"; echo "$tag blocks $A-$B $(date -u +%T)"
-    $PY -m pmskills.exchange_v2.decode "$c" "$c.parquet" > "$OUT/${tag}_decode.json"
-    $PY files.py --raw "$c" --decoded "$c.parquet" --start-block "$A" --end-block "$B" > "$OUT/${tag}_files.json"
-    $PY -c "import json; r=json.load(open('$OUT/${tag}_files.json')); print('  files', r['all_pass'], [k for k, v in r.items() if k != 'all_pass' and not v['pass']])"
+    $PY -m pmskills.exchange_v2.decode "$c" "$c.parquet" > "$OUT/${tag}_decode.json" || FAIL=1
+    $PY files.py --raw "$c" --decoded "$c.parquet" --start-block "$A" --end-block "$B" > "$OUT/${tag}_files.json" || FAIL=1
+    $PY -c "import json, sys; r=json.load(open('$OUT/${tag}_files.json')); print('  files', r['all_pass'], [k for k, v in r.items() if k != 'all_pass' and not v['pass']]); sys.exit(not r['all_pass'])" || FAIL=1
     a=$(( A > WZ_FIRST ? A : WZ_FIRST )); b=$(( B < WZ_LAST ? B : WZ_LAST ))
     if [ "$a" -le "$b" ]; then
-      $PY compare_wzsg.py "$c.parquet" "$WZ" "$a" "$b" > "$OUT/${tag}_wzsg.json"
-      $PY -c "import json; r=json.load(open('$OUT/${tag}_wzsg.json')); print('  wzsg', $a, $b, r['status'], {k: r.get(k) for k in ['rows_ours', 'rows_wzsg', 'only_ours', 'only_wzsg']}, {k: v for k, v in r.get('field_mismatches', {}).items() if v})"
+      $PY compare_wzsg.py "$c.parquet" "$WZ" "$a" "$b" > "$OUT/${tag}_wzsg.json" || FAIL=1
+      $PY -c "import json, sys; r=json.load(open('$OUT/${tag}_wzsg.json')); print('  wzsg', $a, $b, r['status'], {k: r.get(k) for k in ['rows_ours', 'rows_wzsg', 'only_ours', 'only_wzsg']}, {k: v for k, v in r.get('field_mismatches', {}).items() if v}); sys.exit(r['status'] != 'PASS')" || FAIL=1
     fi
     if [ "$A" -lt "$WZ_FIRST" ]; then
       $PY -c "import polars as pl; print('  events before wzsg first block:', pl.scan_parquet('$c.parquet').filter(pl.col('block_number') < $WZ_FIRST).select(pl.len()).collect().item())"
@@ -56,3 +57,4 @@ PYEOF
   done 3<<< "$chunks"
 done
 rm -rf "$TMP"
+exit $FAIL

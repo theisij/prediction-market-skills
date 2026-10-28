@@ -26,6 +26,7 @@ from pmskills.exchange_v2.contracts import EXCHANGES, ORDER_FILLED, ORDER_FILLED
 from pmskills.exchange_v2.rpc import RPC
 
 HERE = os.path.dirname(os.path.abspath(__file__))
+REPORTS = ("chain", "files_A", "files_B", "compare_extractions", "canonical", "compare_wzsg")
 SNAPSHOTS = {  # name -> Slurm job that streamed it into lz4 | tar
     "polygon-bor-base-0-75817088": 3822121,
     "polygon-bor-part-75817089-96120696": 3822120,
@@ -148,7 +149,8 @@ def main() -> None:
             os.path.basename(d): extraction(d)
             for d in sorted(glob.glob(os.path.join(a.week, "extract_*")))
         },
-        "validation": {},
+        # every report run_validation.sh writes; one that is missing stays NOT RUN
+        "validation": dict.fromkeys(REPORTS, "NOT RUN"),
     }
     for f in sorted(glob.glob(os.path.join(a.week, "validation", "*.json"))):
         name = os.path.basename(f)[:-5]

@@ -117,9 +117,13 @@ def no_refunds(paths: DataPaths, *months: str) -> None:
 
 
 def write_unit(folder: Path, first: int, last: int, logs: list[dict], status: str = "ok") -> None:
-    """One unit of raw logs as `fetch_range` leaves it: its raw file when ok, and its manifest
-    record."""
+    """One unit of raw logs as `fetch_range` leaves it: its raw file when ok, its manifest
+    record, and the folder's range (_range.json) widened to cover it."""
     folder.mkdir(parents=True, exist_ok=True)
+    rng = folder / "_range.json"
+    r = json.loads(rng.read_text()) if rng.exists() else {"first": first, "last": last}
+    r = {"first": min(r["first"], first), "last": max(r["last"], last), "unit": last - first + 1}
+    rng.write_text(json.dumps(r))
     if status == "ok":
         pl.DataFrame(logs, schema=RAW_SCHEMA).write_parquet(folder / unit_name(first, last))
     with open(folder / "_manifest.jsonl", "a") as f:

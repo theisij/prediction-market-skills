@@ -121,7 +121,13 @@ def main() -> None:
             }
             for side, df in [("only_ours", only_ours), ("only_wzsg", only_ref)]
         }
-    out["pass"] = out["only_ours"] == 0 and out["only_wzsg"] == 0 and not any(mismatch.values())
+    out["pass"] = (
+        out["rows_ours"] == out["rows_wzsg"]
+        and out["duplicate_keys_wzsg"] == 0
+        and out["only_ours"] == 0
+        and out["only_wzsg"] == 0
+        and not any(mismatch.values())
+    )
     out["status"] = "PASS" if out["pass"] else "FAIL"
     print(json.dumps(out, indent=1))
 

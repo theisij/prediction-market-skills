@@ -3,8 +3,8 @@
     python -m pmskills.exchange_v2.fetch --rpc http://127.0.0.1:8545 --start 95900000 --end 96200000 --out RAW --workers 8
 
 The range is cut into units of `--unit` blocks. Each unit is one file, RAW/{first}_{last}.parquet
-(written to a temp name, then renamed), so a file's presence is the checkpoint and a restart skips
-finished units; files from another --start or --unit stop the run, so units never overlap.
+(written to a temp name, then renamed); a restart skips units with a file and an "ok" manifest
+record; files from another --start or --unit stop the run, so units never overlap.
 The run also stops if the node lacks part of the range (past its head, or no receipts at --start).
 A unit's eth_getLogs call is split in half on any error until it succeeds, which
 adapts the batch size to dense blocks. Every JSON field is kept as the node returned it (hex
@@ -15,7 +15,8 @@ and `pmskills download fee-refunds` (FeeRefunded logs) run `fetch_range` once pe
 RAW/_manifest.jsonl gets one record per unit: block range, status, event count, eth_getLogs calls,
 extraction time, RPC endpoint, output path, output SHA-256 and timings. A unit whose calls keep
 failing is recorded as "failed" with no output file, never as an empty result, and the run exits
-non-zero.
+non-zero. RAW/_range.json holds the run's range and unit, written before any unit, so an
+interrupted run leaves its missing units visible (`failed_units`).
 """
 
 import argparse
@@ -181,7 +182,9 @@ def fetch_range(
             f"{len(stray)} files in {out} (e.g. {stray[0]}) are not on this run's grid: "
             "rerun with the same start and unit, or use a new folder"
         )
-    jobs = [(x, y, out, source) for x, y in grid if unit_name(x, y) not in done]
+    with open(os.path.join(out, "_range.json"), "w") as f:
+        json.dump({"first": start, "last": end, "unit": unit}, f)
+    jobs = [(x, y, out, source) for x, y in todo(Path(out), grid)]
     t0, n, failed = time.time(), 0, 0
     with (
         Pool(workers, init, (url,)) as pool,
@@ -205,14 +208,35 @@ def fetch_range(
     }
 
 
-def failed_units(out: Path) -> list[str]:
-    """The units of `out` whose latest manifest record is not "ok", as file names."""
+def latest_status(out: Path) -> dict[str, str]:
+    """The status of each unit's latest manifest record in `out`, by file name."""
     latest = {}
-    with open(out / "_manifest.jsonl") as f:
-        for line in f:
-            rec = json.loads(line)
-            latest[unit_name(rec["first"], rec["last"])] = rec["status"]
-    return sorted(name for name, status in latest.items() if status != "ok")
+    if (out / "_manifest.jsonl").exists():
+        with open(out / "_manifest.jsonl") as f:
+            for line in f:
+                rec = json.loads(line)
+                latest[unit_name(rec["first"], rec["last"])] = rec["status"]
+    return latest
+
+
+def todo(out: Path, grid: list[tuple[int, int]]) -> list[tuple[int, int]]:
+    """The units of `grid` still to fetch into `out`: those without a file or whose latest manifest
+    record is not "ok" (a file written by a run that stopped before recording it)."""
+    latest = latest_status(out)
+    return [
+        (a, b)
+        for a, b in grid
+        if latest.get(unit_name(a, b)) != "ok" or not (out / unit_name(a, b)).exists()
+    ]
+
+
+def failed_units(out: Path) -> list[str]:
+    """The units of the range in out/_range.json not fetched yet (missing, or a latest manifest
+    record that is not "ok"), as file names. Raises ValueError when `out` has no _range.json."""
+    if not (out / "_range.json").exists():
+        raise ValueError(f"{out}: no _range.json; rerun its download")
+    r = json.loads((out / "_range.json").read_text())
+    return [unit_name(a, b) for a, b in todo(out, units(r["first"], r["last"], r["unit"]))]
 
 
 def epoch(day: datetime.date) -> int:

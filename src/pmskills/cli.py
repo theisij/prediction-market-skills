@@ -503,8 +503,9 @@ def run_command(
     last_day: LastDay = TRADES_LAST_DAY,
     last: LastMonth = None,
 ) -> None:
-    """The whole pipeline: download markets and trades, process, classify, with a task list of
-    every stage and its time."""
+    """The whole pipeline but the node downloads: download markets and trades, process, classify,
+    with a task list of every stage and its time. Run `download fee-refunds` and
+    `download trades-exchange-v2` in a node job first; `process` stops without the refunds."""
     paths: DataPaths = ctx.obj
     key = require_key(api_key)  # before any download, so a missing key stops nothing midway
     names = ["download markets", "download trades", *PROCESS_STEPS, "classify"]

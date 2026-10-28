@@ -276,7 +276,7 @@ def process_trades(paths: DataPaths) -> list[Path]:
     table: new exchange V2 units rebuild their month only, a new market table every month. A month
     file is dated by the start of its build, so raw files written during the build count as new on
     the next run. Raises ValueError, before building, for a month with exchange V1 fills and no
-    fee refunds, or with failed exchange V2 or refund units.
+    fee refunds, or with failed or missing exchange V2 or refund units.
     """
     tokens = (
         market_tokens(pl.scan_parquet(paths.interim_markets_file))
@@ -298,25 +298,25 @@ def process_trades(paths: DataPaths) -> list[Path]:
         for folder, name, command in sources:
             if folder and (failed := failed_units(folder)):
                 raise ValueError(
-                    f"{month}: {len(failed)} {name} units failed (e.g. {failed[0]}); "
+                    f"{month}: {len(failed)} {name} units failed or missing (e.g. {failed[0]}); "
                     f"rerun pmskills download {command}"
                 )
     v1_days = [f for files, _, _ in months.values() for f in files]
-    v2_units = [f for _, _, d in months.values() if d for f in sorted(d.glob("*.parquet"))]
+    # One listing of the exchange V2 units for conversion and months alike, so a unit a running
+    # download adds meanwhile waits for the next run.
+    v2_units = {m: sorted(d.glob("*.parquet")) if d else [] for m, (_, _, d) in months.items()}
     convert_raw([(f, paths.exchange_v1_day_file(f)) for f in v1_days], convert_v1_day, "V1 days")
     convert_raw(
-        [(f, paths.exchange_v2_unit_file(f)) for f in v2_units], convert_v2_unit, "V2 units"
+        [(f, paths.exchange_v2_unit_file(f)) for fs in v2_units.values() for f in fs],
+        convert_v2_unit,
+        "V2 units",
     )
     with ui.progress(len(months), "months") as advance:
-        for month, (files, refund_dir, v2_dir) in months.items():
+        for month, (files, refund_dir, _) in months.items():
             out = paths.interim_trades_dir / f"{month}.parquet"
             days = [paths.exchange_v1_day_file(f) for f in files]
             refund_files = sorted(refund_dir.glob("*.parquet")) if files and refund_dir else []
-            units = (
-                [paths.exchange_v2_unit_file(f) for f in sorted(v2_dir.glob("*.parquet"))]
-                if v2_dir
-                else []
-            )
+            units = [paths.exchange_v2_unit_file(f) for f in v2_units[month]]
             inputs = [paths.interim_markets_file, *days, *refund_files, *units]
             if not is_current(out, inputs):
                 t0 = time.time()

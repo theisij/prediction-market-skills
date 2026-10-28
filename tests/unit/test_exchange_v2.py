@@ -3,6 +3,7 @@ units valid, and the month grid."""
 
 import json
 from datetime import UTC, date, datetime
+from pathlib import Path
 
 import duckdb
 import polars as pl
@@ -17,8 +18,10 @@ from pmskills.exchange_v2.fetch import (
     failed_units,
     fetch_months,
     get_logs,
+    latest_status,
     month_range,
     off_grid,
+    todo,
     unit_name,
     units,
 )
@@ -252,13 +255,40 @@ def test_fetch_months_one_folder_per_month(tmp_path, monkeypatch):
         fetch_months("x", tmp_path, date(2026, 4, 1), 10, 2)
 
 
-def test_failed_units_takes_each_units_latest_record(tmp_path):
-    """A unit that failed and then succeeded is done; one whose latest record failed is not."""
-    records = [(1, 10, "failed"), (11, 20, "ok"), (1, 10, "ok"), (21, 30, "ok"), (21, 30, "failed")]
-    (tmp_path / "_manifest.jsonl").write_text(
+def manifest(folder: Path, records: list[tuple[int, int, str]]) -> None:
+    """_manifest.jsonl of `records` (first, last, status), with a file for each "ok" unit."""
+    for a, b, s in records:
+        if s == "ok":
+            (folder / unit_name(a, b)).touch()
+    (folder / "_manifest.jsonl").write_text(
         "".join(json.dumps({"first": a, "last": b, "status": s}) + "\n" for a, b, s in records)
     )
-    assert failed_units(tmp_path) == [unit_name(21, 30)]
+
+
+def test_latest_status_takes_each_units_latest_record(tmp_path):
+    """A unit that failed and then succeeded is ok; one whose latest record failed is not."""
+    assert latest_status(tmp_path) == {}
+    manifest(tmp_path, [(1, 10, "failed"), (1, 10, "ok"), (21, 30, "ok"), (21, 30, "failed")])
+    assert latest_status(tmp_path) == {unit_name(1, 10): "ok", unit_name(21, 30): "failed"}
+
+
+def test_todo_refetches_unrecorded_and_failed_units(tmp_path):
+    """A file whose latest record failed (a run that stopped before recording its retry), an ok
+    record without its file, and a unit never reached are fetched again."""
+    manifest(tmp_path, [(1, 10, "ok"), (11, 20, "failed"), (21, 30, "ok")])
+    (tmp_path / unit_name(11, 20)).touch()
+    (tmp_path / unit_name(21, 30)).unlink()
+    grid = units(1, 40, 10)
+    assert todo(tmp_path, grid) == [(11, 20), (21, 30), (31, 40)]
+
+
+def test_failed_units_counts_the_units_an_interrupted_run_never_reached(tmp_path):
+    """Units of _range.json with no ok record are failed; a folder without it raises."""
+    manifest(tmp_path, [(1, 10, "ok"), (21, 30, "failed")])
+    with pytest.raises(ValueError, match="no _range.json"):
+        failed_units(tmp_path)
+    (tmp_path / "_range.json").write_text(json.dumps({"first": 1, "last": 40, "unit": 10}))
+    assert failed_units(tmp_path) == [unit_name(a, b) for a, b in [(11, 20), (21, 30), (31, 40)]]
 
 
 def test_batch_error_for_the_whole_batch(monkeypatch):

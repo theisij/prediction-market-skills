@@ -235,5 +235,7 @@ def process_markets(paths: DataPaths) -> Path:
         [scan_raw(raw, "markets", MARKET_SCHEMA), scan_raw(raw, "events", EVENT_SCHEMA)]
     )
     tags = event_tags(latest(events.lazy()))
-    build_markets(latest(markets.lazy()), tags).sink_parquet(out)
+    tmp = out.with_suffix(".tmp")
+    build_markets(latest(markets.lazy()), tags).sink_parquet(tmp)
+    tmp.rename(out)
     return out

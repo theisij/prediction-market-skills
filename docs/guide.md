@@ -129,7 +129,7 @@ set. `-h` on any command shows its options.
 | `pmskills process account-events --last YYYY-MM-DD` | trade and market tables | `interim/account_events_YYYY-MM-DD.parquet` |
 | `pmskills process` | | the three above, in order |
 | `pmskills classify` | `interim/account_events.parquet` | `processed/classification_YYYY-MM-DD.parquet` |
-| `pmskills run` | | every stage above, then a summary |
+| `pmskills run` | | the API downloads, `process` and `classify`, then a summary; not the node downloads |
 | `pmskills status` | file listings only | nothing |
 
 What each prints, on a terminal:
@@ -173,7 +173,9 @@ unit of 1000 blocks counted from the month's first block, with a `_manifest.json
 (event count, SHA-256, retries). `--workers` units are fetched in parallel (default 16). The
 current month stops at the last whole unit below the node's finalized block, so later runs only add units.
 A unit whose calls keep failing is recorded as failed, never as empty, and the run exits
-non-zero; rerun it. Until then `process trades` refuses that month.
+non-zero; rerun it. Until then `process trades` refuses that month. The folder's `_range.json`,
+written before any unit, holds the range the run set out to fetch, so the units an interrupted
+run never reached count as failed too.
 
 Public RPC endpoints cap `eth_getLogs`, so this needs our own node, which runs on Yale
 (`polygon_poc/node/`, 6.8 TB). Run the command inside the node's allocation:
@@ -289,12 +291,15 @@ what to rebuild. Its last line says whether
 ## 4. A small trial run
 
 January 2023, the first and quietest month, with the markets ending in it, in a scratch folder:
-about a minute and a few dozen queries.
+about a minute and a few dozen queries, plus the fee refunds, which `process` needs for every
+month of exchange V1 fills and which come from the Polygon node (`download fee-refunds` fetches
+2023-01 to 2026-04, about 30 minutes on Yale).
 
 ```bash
 D=/tmp/pmskills-trial
 uv run pmskills --data-dir $D download markets --end-date-min 2023-01-01 --end-date-max 2023-02-01
 uv run pmskills --data-dir $D download trades --first-day 2023-01-01 --last-day 2023-01-31
+srun --jobid=<node job> --overlap -n1 -c32 ~/.local/bin/uv run pmskills --data-dir $D download fee-refunds
 uv run pmskills --data-dir $D process
 uv run pmskills --data-dir $D classify --last 2023-01-31
 uv run pmskills --data-dir $D status
@@ -324,7 +329,8 @@ export PYTHONUNBUFFERED=1
 ```
 
 `sbatch trades.sbatch`, then follow it with `tail -f pmskills-trades_<jobid>.log`. If the job
-hits its time limit, submit it again: it resumes. For the monthly update, once the trades are downloaded, one job runs
+hits its time limit, submit it again: it resumes. For the monthly update, first run `download trades-exchange-v2` in a node job for the new
+exchange V2 fills; then one job runs
 `pmskills download markets && pmskills process && pmskills classify`; give it 32 CPUs and
 memory to spare (building the market table peaked at 25 GB).
 

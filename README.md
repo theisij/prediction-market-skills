@@ -85,13 +85,15 @@ uv sync
 uv run pmskills connect           # enter and check the Graph API key (--reset to remove it)
 uv run pmskills download markets
 uv run pmskills download trades
+uv run pmskills download fee-refunds         # these two read our Polygon node, inside its
+uv run pmskills download trades-exchange-v2  # Slurm job (docs/guide.md)
 uv run pmskills process
 uv run pmskills classify      # data/processed/classification_YYYY-MM-DD.parquet
 uv run pmskills status        # what is built, what is stale
 ```
 
 Each stage shows its inputs, a progress bar, its outputs and its time, and resumes where the last
-run stopped; `pmskills run` runs them all. [`docs/guide.md`](docs/guide.md) covers the API key,
+run stopped; `pmskills run` runs them all but the two node downloads. [`docs/guide.md`](docs/guide.md) covers the API key,
 every command, a small trial run and the full run on Yale HPC.
 
 ## To do
