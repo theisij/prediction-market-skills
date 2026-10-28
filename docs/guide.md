@@ -218,10 +218,10 @@ exchange V2 unit into `interim/trades_exchange_v2/YYYY-MM/` (its fills), each ke
 its raw file. Month builds read these and the raw fee refunds as Parquet, so DuckDB streams a month
 through its joins and sort instead of holding it, and a new markets download rebuilds the months
 without parsing the 130 GB of gzipped JSON again. A month with failed exchange V2 or fee refund units, or with exchange
-V1 fills and no fee refunds, stops the step; run the download first. The account-event table is always rebuilt. The dates do not see code changes: after
-changing how the market or trade table is built, delete `interim/markets.parquet` and
-`interim/trades/` to rebuild them (and `interim/trades_exchange_v1/` or `interim/trades_exchange_v2/`
-after changing what they hold). `process markets`, `process trades` and
+V1 fills and no fee refunds, stops the step; run the download first. The account-event table is always rebuilt. A code version that builds a
+table differently rebuilds it whole on the next run (`interim/_versions.json` records the versions
+each table was built with, and `status` shows such a table as stale); `--force` rebuilds every table
+regardless, as in `uv run pmskills process --force`. `process markets`, `process trades` and
 `process account-events` run one step, for example after a new markets download only:
 
 ```bash

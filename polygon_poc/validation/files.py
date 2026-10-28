@@ -22,10 +22,10 @@ import os
 import random
 
 import polars as pl
+from decode_dir import decode_dir
 from eth_abi import decode as abi_decode
 
 from pmskills.exchange_v2.contracts import EXCHANGES, ORDER_FILLED
-from pmskills.exchange_v2.decode import decode_dir
 from pmskills.exchange_v2.fetch import sha256
 
 KEY = ["transaction_hash", "log_index"]

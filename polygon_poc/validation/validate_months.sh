@@ -42,7 +42,7 @@ PYEOF
 ) || FAIL=1
   while read -r c A B <&3; do  # fd 3: the commands below must not eat the list
     tag="${m}_$A"; echo "$tag blocks $A-$B $(date -u +%T)"
-    $PY -m pmskills.exchange_v2.decode "$c" "$c.parquet" > "$OUT/${tag}_decode.json" || FAIL=1
+    $PY decode_dir.py "$c" "$c.parquet" > "$OUT/${tag}_decode.json" || FAIL=1
     $PY files.py --raw "$c" --decoded "$c.parquet" --start-block "$A" --end-block "$B" > "$OUT/${tag}_files.json" || FAIL=1
     $PY -c "import json, sys; r=json.load(open('$OUT/${tag}_files.json')); print('  files', r['all_pass'], [k for k, v in r.items() if k != 'all_pass' and not v['pass']]); sys.exit(not r['all_pass'])" || FAIL=1
     a=$(( A > WZ_FIRST ? A : WZ_FIRST )); b=$(( B < WZ_LAST ? B : WZ_LAST ))

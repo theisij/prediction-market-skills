@@ -9,7 +9,7 @@ cd "$HERE/../collector"
 s=$FIRST
 for w in 1 4 8 16 32; do
   rm -rf "$OUT/w$w"
-  ~/.local/bin/uv run --no-sync --project "$HERE/../.." python -m pmskills.exchange_v2.fetch --start $s --end $((s+LEN-1)) \
+  ~/.local/bin/uv run --no-sync --project "$HERE/../.." python fetch_range.py --start $s --end $((s+LEN-1)) \
       --unit $UNIT --workers $w --out "$OUT/w$w" | tail -1 | tee -a "$HERE/scale_results.jsonl"
   s=$((s+LEN))
 done

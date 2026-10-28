@@ -28,7 +28,7 @@ from pmskills.config import CTF_EXCHANGE, NEGRISK_EXCHANGE
 from pmskills.exchange_v2.contracts import EXCHANGE_V3, EXCHANGES, PARLAY_MODULE
 from pmskills.exchange_v2.decode import decimal_ids, decode, finish, refunds_sql
 from pmskills.exchange_v2.fetch import failed_units
-from pmskills.paths import DataPaths, is_current, sql_path
+from pmskills.paths import DataPaths, is_current, outdated, record_version, sql_path
 from pmskills.process.markets import market_tokens
 
 log = logging.getLogger(__name__)
@@ -92,11 +92,15 @@ def stale(pairs: list[tuple[Path, Path]]) -> list[tuple[Path, Path]]:
 
 
 def convert_raw(
-    pairs: list[tuple[Path, Path]], convert: Callable[[Path, Path], None], description: str
+    pairs: list[tuple[Path, Path]],
+    convert: Callable[[Path, Path], None],
+    description: str,
+    force: bool = False,
 ) -> None:
-    """Run `convert(raw, out)` on each pair whose `out` is missing or older than `raw`, one file
-    per thread. Raw files are parsed once here; month builds read the converted files."""
-    todo = stale(pairs)
+    """Run `convert(raw, out)` on each pair whose `out` is missing or older than `raw`, or on
+    every pair if `force`, one file per thread. Raw files are parsed once here; month builds read
+    the converted files."""
+    todo = pairs if force else stale(pairs)
     with duckdb.connect() as con:
         threads = con.execute("select current_setting('threads')").fetchone()
     assert threads is not None
@@ -285,7 +289,7 @@ def month_sources(
     return days, refund_files, [paths.exchange_v2_unit_file(f) for f in v2_units]
 
 
-def process_trades(paths: DataPaths) -> list[Path]:
+def process_trades(paths: DataPaths, force: bool = False) -> list[Path]:
     """Build the trade table, one file per month of raw fills; return the files written.
 
     A month is rebuilt only when its file is missing or older than its raw files or the market
@@ -294,6 +298,10 @@ def process_trades(paths: DataPaths) -> list[Path]:
     the next run. Raises ValueError, before building, for a month with exchange V1 fills and no
     fee refunds, or with failed or missing exchange V2 or refund units; so `process` refuses to
     start while a download is extending a month, whose new units count as missing.
+
+    A layer (converted exchange V1 days, converted exchange V2 units, months) built by another
+    version of its code (`config.BUILD_VERSIONS`) is rebuilt whole, as is every layer with
+    `force`; its version is recorded once it is complete.
     """
     tokens = (
         market_tokens(pl.scan_parquet(paths.interim_markets_file))
@@ -322,22 +330,35 @@ def process_trades(paths: DataPaths) -> list[Path]:
     # One listing of the exchange V2 units for conversion and months alike, so a unit that a
     # download started after the check above adds meanwhile waits for the next run.
     v2_units = {m: sorted(d.glob("*.parquet")) if d else [] for m, (_, _, d) in months.items()}
-    convert_raw([(f, paths.exchange_v1_day_file(f)) for f in v1_days], convert_v1_day, "V1 days")
+    redo = {
+        layer: force or outdated(paths, layer)
+        for layer in ("trades_exchange_v1", "trades_exchange_v2", "trades")
+    }
+    convert_raw(
+        [(f, paths.exchange_v1_day_file(f)) for f in v1_days],
+        convert_v1_day,
+        "V1 days",
+        redo["trades_exchange_v1"],
+    )
+    record_version(paths, "trades_exchange_v1")
     convert_raw(
         [(f, paths.exchange_v2_unit_file(f)) for fs in v2_units.values() for f in fs],
         convert_v2_unit,
         "V2 units",
+        redo["trades_exchange_v2"],
     )
+    record_version(paths, "trades_exchange_v2")
     with ui.progress(len(months), "months") as advance:
         for month, (files, refund_dir, _) in months.items():
             out = paths.interim_trades_dir / f"{month}.parquet"
             days, refund_files, units = month_sources(paths, files, refund_dir, v2_units[month])
             inputs = [paths.interim_markets_file, *days, *refund_files, *units]
-            if not is_current(out, inputs):
+            if redo["trades"] or not is_current(out, inputs):
                 t0 = time.time()
                 n = build_month(days, refund_files, units, tokens, out)
                 os.utime(out, (t0, t0))
                 log.info("%s: %d fills, %d V1 days, %d V2 units", month, n, len(days), len(units))
                 written.append(out)
             advance(info=month)
+    record_version(paths, "trades")
     return written

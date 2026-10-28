@@ -22,6 +22,8 @@ and each release is tagged `vX.Y.Z`.
   re-parses the gzipped JSON and DuckDB streams a month instead of holding it. `status` lists both folders.
 - A `fee` column in the trade table (exchange V1 fees net of refunds, exchange V2 fees as charged), `fee_nano` in
   the account-event table and `fees` in the classification files (#40).
+- `process --force` (also on `process markets` and `process trades`) rebuilds every output; a code change to a
+  table bumps its number in `config.BUILD_VERSIONS`, and `process` rebuilds that table whole.
 
 ### Changed
 - The account-event table has one row per account, event and month in which some of the event's markets
@@ -36,6 +38,8 @@ and each release is tagged `vX.Y.Z`.
   up to 2026-03-31 (#13).
 - ExchangeV3 parlay fills (token module 03) are left out of the trade table; `process trades` stops at a month of
   exchange V1 fills without fee refunds (#40).
+- `status` reads the row counts of the node downloads from their manifests and shows none for the converted
+  folders, instead of opening ~70k Parquet footers.
 
 ### Fixed
 - A fill of no shares no longer stops `process account-events`: its price is null and its PnL 0.

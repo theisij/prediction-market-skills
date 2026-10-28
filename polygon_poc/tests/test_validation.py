@@ -7,6 +7,7 @@ import subprocess
 import sys
 
 import canonical
+import decode_dir
 import polars as pl
 import pytest
 from chain import bloom_bits, in_bloom, keccak256, receipts_root
@@ -17,7 +18,7 @@ from manifest import extraction
 from sync_check import block_hash
 
 from pmskills.exchange_v2.contracts import EXCHANGES, ORDER_FILLED
-from pmskills.exchange_v2.fetch import sha256
+from pmskills.exchange_v2.fetch import RAW_SCHEMA, sha256, unit_name
 
 # Root that RootChain on Ethereum stores for checkpoint 106,560 (blocks 90,130,342 to 90,130,597).
 CHECKPOINT_ROOT = "0x6522f9b5dc234c597e50b665f6090615010159e835f4bb2e9df778d01a6b7a3a"
@@ -166,3 +167,24 @@ def test_stream_download_exits_on_a_dead_chunk():
         [sys.executable, "-c", code, tests], capture_output=True, text=True, timeout=60
     )
     assert r.returncode == 1 and "FAILED" in r.stderr
+
+
+def test_decode_dir_in_batches_keeps_every_row_in_order(tmp_path, monkeypatch):
+    """Unit files decoded one batch each give the rows of all files, sorted by block and log."""
+    monkeypatch.setattr(decode_dir, "BATCH_FILES", 1)
+    log = {
+        "address": next(iter(EXCHANGES)),
+        "topics": [ORDER_FILLED, "0x" + "11" * 32, "0x" + "0" * 24 + "aa" * 20, "0x" + "0" * 24 + "bb" * 20],
+        "data": "0x" + "".join(f"{x:064x}" for x in (1, 5, 1_000_000, 2_000_000, 3, 0, 0)),
+        "blockHash": "0x" + "ee" * 32, "blockTimestamp": hex(1783900801),
+        "transactionHash": "0x" + "ff" * 32, "transactionIndex": "0x4", "removed": False,
+    }  # fmt: skip
+    units = {(5, 8): [(6, 2), (5, 0), (6, 1)], (1, 4): [(4, 0), (2, 3)], (9, 12): [(9, 0)]}
+    for (first, last), keys in units.items():
+        logs = [log | {"blockNumber": hex(b), "logIndex": hex(i)} for b, i in keys]
+        pl.DataFrame(logs, schema=RAW_SCHEMA).write_parquet(tmp_path / unit_name(first, last))
+    df = decode_dir.decode_dir(str(tmp_path), ["block_number", "log_index", "maker"])
+    assert df.columns == ["block_number", "log_index", "maker", "token_id"]
+    assert df.select("block_number", "log_index").rows() == [
+        (2, 3), (4, 0), (5, 0), (6, 1), (6, 2), (9, 0)
+    ]  # fmt: skip

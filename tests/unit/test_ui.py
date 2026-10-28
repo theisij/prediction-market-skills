@@ -58,6 +58,7 @@ def test_describe_counts_files_bytes_and_parquet_rows(tmp_path: Path) -> None:
     assert ui.describe([tmp_path])[2] is None
     assert ui.counts_text([tmp_path / "x.jsonl.gz"]) == "1 B"
     assert ui.counts_text([]) == "nothing new"
+    assert ui.describe([tmp_path], rows=False) == (3, n_bytes + 1, None)
 
 
 @pytest.mark.unit

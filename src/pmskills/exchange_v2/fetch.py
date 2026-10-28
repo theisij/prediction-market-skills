@@ -1,11 +1,9 @@
 """Fetch every log of a source (`LOG_SOURCES`) in a block range from the node, stored as received.
 
-    python -m pmskills.exchange_v2.fetch --rpc http://127.0.0.1:8545 --start 95900000 --end 96200000 --out RAW --workers 8
-
-The range is cut into units of `--unit` blocks. Each unit is one file, RAW/{first}_{last}.parquet
+The range is cut into units of `unit` blocks. Each unit is one file, RAW/{first}_{last}.parquet
 (written to a temp name, then renamed); a restart skips units with a file and an "ok" manifest
-record; files from another --start or --unit stop the run, so units never overlap.
-The run also stops if the node lacks part of the range (past its head, or no receipts at --start).
+record; files from another start or unit stop the run, so units never overlap.
+The run also stops if the node lacks part of the range (past its head, or no receipts at the start).
 A unit's eth_getLogs call is split in half on any error until it succeeds, which
 adapts the batch size to dense blocks. Every JSON field is kept as the node returned it (hex
 strings); decode.py parses them. `pmskills download trades-exchange-v2` (exchange OrderFilled logs)
@@ -19,12 +17,10 @@ non-zero. RAW/_range.json holds the run's range and unit, written before any uni
 interrupted run leaves its missing units visible (`failed_units`).
 """
 
-import argparse
 import datetime
 import hashlib
 import json
 import os
-import sys
 import time
 from collections.abc import Callable
 from multiprocessing import Pool
@@ -139,18 +135,18 @@ def check_range(rpc: RPC, start: int, end: int) -> str | None:
     receipts, eth_getLogs may return [] instead of an error, which would be stored as empty units."""
     head = int(rpc.call("eth_blockNumber", []), 16)
     if end > head:
-        return f"--end {end} is past the node's head {head}"
+        return f"end block {end} is past the node's head {head}"
     try:
         receipts = rpc.call("eth_getBlockReceipts", [hex(start)])
     except Exception as e:  # noqa: BLE001 - any error means the node lacks the block's receipts
         receipts = e
     if not isinstance(receipts, list):
-        return f"the node has no receipts for --start {start}: {receipts!r}"
+        return f"the node has no receipts for start block {start}: {receipts!r}"
     return None
 
 
 def off_grid(existing: set[str], grid: list[tuple[int, int]]) -> list[str]:
-    """Existing unit files that are not units of the current grid (another --start or --unit)."""
+    """Existing unit files that are not units of the current grid (another start block or unit size)."""
     return sorted(existing - {unit_name(a, b) for a, b in grid})
 
 
@@ -207,15 +203,25 @@ def fetch_range(
     }
 
 
-def latest_status(out: Path) -> dict[str, str]:
-    """The status of each unit's latest manifest record in `out`, by file name."""
+def latest_records(out: Path) -> dict[str, dict]:
+    """Each unit's latest manifest record in `out`, by file name."""
     latest = {}
     if (out / "_manifest.jsonl").exists():
         with open(out / "_manifest.jsonl") as f:
             for line in f:
                 rec = json.loads(line)
-                latest[unit_name(rec["first"], rec["last"])] = rec["status"]
+                latest[unit_name(rec["first"], rec["last"])] = rec
     return latest
+
+
+def latest_status(out: Path) -> dict[str, str]:
+    """The status of each unit's latest manifest record in `out`, by file name."""
+    return {name: rec["status"] for name, rec in latest_records(out).items()}
+
+
+def manifest_logs(out: Path) -> int:
+    """The logs of the units of `out`, each counted from its latest manifest record if "ok"."""
+    return sum(rec["logs"] for rec in latest_records(out).values() if rec["status"] == "ok")
 
 
 def todo(out: Path, grid: list[tuple[int, int]]) -> list[tuple[int, int]]:
@@ -290,40 +296,3 @@ def fetch_months(
         folders.append(out)
         lo, month = rng[1] + 1, next_month(month)
     return folders
-
-
-def main() -> None:
-    """Fetch all missing units of the range given on the command line; print progress and the
-    run's summary."""
-    p = argparse.ArgumentParser()
-    p.add_argument("--rpc", default="http://127.0.0.1:8545")
-    p.add_argument("--start", type=int, required=True)
-    p.add_argument("--end", type=int, required=True, help="last block, inclusive")
-    p.add_argument("--unit", type=int, default=200)
-    p.add_argument("--workers", type=int, default=8)
-    p.add_argument("--out", required=True)
-    a = p.parse_args()
-
-    t0, seen = time.time(), {"units": 0, "logs": 0}
-
-    def show(rec: dict) -> None:
-        """Print a progress line every 100 units."""
-        seen["units"] += 1
-        seen["logs"] += rec.get("logs", 0)
-        if seen["units"] % 100 == 0:
-            dt, n = time.time() - t0, seen["logs"]
-            print(
-                f"{seen['units']} units  {n:,} logs  {dt:.0f} s  {n / dt:,.0f} logs/s", flush=True
-            )
-
-    try:
-        summary = fetch_range(a.rpc, a.start, a.end, a.unit, a.workers, a.out, show)
-    except ValueError as e:
-        sys.exit(str(e))
-    print(json.dumps(summary))
-    if summary["failed_units"]:
-        sys.exit(f"{summary['failed_units']} units failed; rerun to retry them")
-
-
-if __name__ == "__main__":
-    main()

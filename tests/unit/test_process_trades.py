@@ -12,7 +12,7 @@ import duckdb
 import polars as pl
 import pytest
 
-from pmskills.config import CTF_EXCHANGE, NEGRISK_EXCHANGE
+from pmskills.config import BUILD_VERSIONS, CTF_EXCHANGE, NEGRISK_EXCHANGE
 from pmskills.exchange_v2.contracts import EXCHANGE_V3, FEE_REFUNDED, FEE_REFUNDED_OLD, ORDER_FILLED
 from pmskills.exchange_v2.fetch import RAW_SCHEMA, unit_name
 from pmskills.paths import DataPaths
@@ -504,6 +504,33 @@ def test_raw_files_are_converted_once(tmp_path: Path) -> None:
     assert len(process_trades(paths)) == 1
     assert converted[0].stat().st_mtime_ns > stamps[0]
     assert converted[1].stat().st_mtime_ns == stamps[1]
+
+
+@pytest.mark.unit
+def test_new_code_version_or_force_rebuilds(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A bumped converter version converts every raw file again and rebuilds the months; a bumped
+    trade-table version rebuilds the months only; `force` redoes both."""
+    paths = market_table(tmp_path)
+    day = paths.raw_trades_dir / "2024-01" / "trades_2024-01-31.jsonl.gz"
+    write(day, [fill(1706659200, ALICE, BOB, "0", "11", 1, 1)])
+    no_refunds(paths, "2024-01")
+    converted = paths.exchange_v1_day_file(day)
+    assert len(process_trades(paths)) == 1
+    assert process_trades(paths) == []
+    stamp = converted.stat().st_mtime_ns
+    monkeypatch.setitem(BUILD_VERSIONS, "trades", 2)
+    assert len(process_trades(paths)) == 1
+    assert converted.stat().st_mtime_ns == stamp
+    assert process_trades(paths) == []
+    monkeypatch.setitem(BUILD_VERSIONS, "trades_exchange_v1", 2)
+    assert len(process_trades(paths)) == 1
+    assert converted.stat().st_mtime_ns > stamp
+    assert process_trades(paths) == []
+    stamp = converted.stat().st_mtime_ns
+    assert len(process_trades(paths, force=True)) == 1
+    assert converted.stat().st_mtime_ns > stamp
 
 
 @pytest.mark.unit

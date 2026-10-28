@@ -92,3 +92,13 @@ POLYGON_RPC_URL: str = "http://127.0.0.1:8545"
 EXCHANGE_V2_FIRST_MONTH: date = date(2026, 4, 1)
 EXCHANGE_V2_UNIT: int = 1000
 EXCHANGE_V2_WORKERS: int = 16
+
+# Version of the code that builds each interim layer, recorded in interim/_versions.json when the
+# layer is built. A code change that alters a layer's output bumps its number here, and `process`
+# rebuilds that layer whole; later layers follow because their inputs are then newer.
+BUILD_VERSIONS: dict[str, int] = {
+    "markets": 1,
+    "trades_exchange_v1": 1,
+    "trades_exchange_v2": 1,
+    "trades": 1,
+}

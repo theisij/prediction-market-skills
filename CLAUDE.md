@@ -56,8 +56,9 @@ Four stages, one module each, each reading only the previous stage's folder:
    account and event). The account-event table is the input to the test and the source of every
    output column. The market table and each trade-table month are rebuilt only when an input is
    newer (`paths.is_current`; a month file is dated by the start of its build, so raw files landing
-   during it count next run); the account-event table is always rebuilt. Code changes need the
-   outputs deleted by hand.
+   during it count next run); the account-event table is always rebuilt. A code change that alters
+   a layer's output bumps its number in `config.BUILD_VERSIONS`, which rebuilds that layer whole
+   (`interim/_versions.json` records the built versions); `process --force` rebuilds everything.
 3. **Skill test** (`skill.py`, `classify.py`): pure functions on the account-event table.
 4. **Output** → `data/processed/classification_YYYY-MM-DD.parquet`, one file per month-end from
    2023-01-31. `cli.py` (typer) exposes `pmskills connect | download | process | classify | run | status`;
@@ -141,7 +142,7 @@ trades-exchange-v2` runs inside the node's Slurm allocation (`srun --jobid --ove
 is a grid of 1000-block units anchored at its first block (16 workers fetched 38M logs in 228 s in
 the POC); the current month stops at the node's `finalized` block, so the grid never moves and
 later runs only add units. Only RPC clients belong in the node job: a 144 GB check there
-OOM-killed Bor and Heimdall. `decode_dir` finishes each batch of 100 unit files on its own
+OOM-killed Bor and Heimdall. `decode_dir` (`polygon_poc/validation/decode_dir.py`) finishes each batch of 100 unit files on its own
 (token ids, sort), since a month-wide pass needs 221 GB (May 2026, 191M logs). Exchange V2 took
 fills from 2026-04-03, before the cutover (7,769 fills, ~$102k); they are kept. The Hugging Face
 dataset `wzsg/polymarket-orderfilled-v2` (blocks 86,127,122 to 91,397,218) matches every fill but

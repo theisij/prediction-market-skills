@@ -14,8 +14,8 @@ HERE=$HOME/pm-polygon-poc/polygon_poc/collector; cd "$HERE"
 PY="$HOME/.local/bin/uv run --no-sync --project $HOME/pm-polygon-poc python"
 mkdir -p "$OUT"
 echo "host $(hostname) start $(date -u +%FT%TZ) blocks $START-$END workers $W unit $UNIT"
-/usr/bin/time -v $PY -m pmskills.exchange_v2.fetch --start "$START" --end "$END" --out "$OUT/raw" --workers "$W" --unit "$UNIT" \
+/usr/bin/time -v $PY fetch_range.py --start "$START" --end "$END" --out "$OUT/raw" --workers "$W" --unit "$UNIT" \
   2> "$OUT/fetch_time.txt" | tee -a "$OUT/fetch.log"   # -a: a resumed run keeps every run's summary
-/usr/bin/time -v $PY -m pmskills.exchange_v2.decode "$OUT/raw" "$OUT/order_filled.parquet" 2> "$OUT/decode_time.txt" | tee "$OUT/decode.log"
+/usr/bin/time -v $PY ../validation/decode_dir.py "$OUT/raw" "$OUT/order_filled.parquet" 2> "$OUT/decode_time.txt" | tee "$OUT/decode.log"
 du -s --block-size=1M "$OUT/raw" "$OUT/order_filled.parquet"
 echo "done $(date -u +%FT%TZ)"

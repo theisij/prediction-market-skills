@@ -9,9 +9,9 @@ import duckdb
 import polars as pl
 import pytest
 
-from pmskills.exchange_v2 import decode, fetch
+from pmskills.exchange_v2 import fetch
 from pmskills.exchange_v2.contracts import EXCHANGES, FEE_REFUNDED, FEE_REFUNDED_OLD, ORDER_FILLED
-from pmskills.exchange_v2.decode import decimal_ids, decode_dir, refunds_sql
+from pmskills.exchange_v2.decode import decimal_ids, decode, finish, refunds_sql
 from pmskills.exchange_v2.fetch import (
     RAW_SCHEMA,
     check_range,
@@ -50,15 +50,15 @@ def raw_log(maker_amount: int = 1_000_000) -> dict:
     }  # fmt: skip
 
 
-def write_raw(tmp_path: Path, logs: list[dict]) -> str:
-    """Write logs as one raw unit file and return the raw folder."""
+def decoded(tmp_path: Path, logs: list[dict]) -> pl.DataFrame:
+    """Write logs as one raw unit file and decode it (`decode`, `finish`)."""
     pl.DataFrame(logs, schema=RAW_SCHEMA).write_parquet(tmp_path / unit_name(1, 2))
-    return str(tmp_path)
+    return finish(decode(pl.scan_parquet(tmp_path / unit_name(1, 2))).collect())
 
 
 @pytest.mark.unit
 def test_decode_fields(tmp_path: Path) -> None:
-    row = decode_dir(write_raw(tmp_path, [raw_log()])).row(0, named=True)
+    row = decoded(tmp_path, [raw_log()]).row(0, named=True)
     assert row["block_number"] == 90130537
     assert row["block_timestamp"].timestamp() == 1783900801
     assert (row["transaction_index"], row["log_index"]) == (4, 7)
@@ -75,31 +75,9 @@ def test_decode_fields(tmp_path: Path) -> None:
 
 
 @pytest.mark.unit
-def test_decode_in_batches_keeps_every_row_in_order(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """Unit files decoded one batch each give the rows of all files, sorted by block and log."""
-    monkeypatch.setattr(decode, "BATCH_FILES", 1)
-    units = {(5, 8): [(6, 2), (5, 0), (6, 1)], (1, 4): [(4, 0), (2, 3)], (9, 12): [(9, 0)]}
-    for (first, last), keys in units.items():
-        logs = [raw_log() | {"blockNumber": hex(b), "logIndex": hex(i)} for b, i in keys]
-        pl.DataFrame(logs, schema=RAW_SCHEMA).write_parquet(tmp_path / unit_name(first, last))
-    df = decode_dir(str(tmp_path), ["block_number", "log_index", "maker"])
-    assert df.columns == ["block_number", "log_index", "maker", "token_id"]
-    assert df.select("block_number", "log_index").rows() == [
-        (2, 3),
-        (4, 0),
-        (5, 0),
-        (6, 1),
-        (6, 2),
-        (9, 0),
-    ]
-
-
-@pytest.mark.unit
 def test_decode_amount_beyond_int64_fails(tmp_path: Path) -> None:
     with pytest.raises(ValueError, match="beyond Int64"):
-        decode_dir(write_raw(tmp_path, [raw_log(maker_amount=2**64)]))
+        decoded(tmp_path, [raw_log(maker_amount=2**64)])
 
 
 @pytest.mark.unit
@@ -289,6 +267,18 @@ def test_latest_status_takes_each_units_latest_record(tmp_path: Path) -> None:
     assert latest_status(tmp_path) == {}
     manifest(tmp_path, [(1, 10, "failed"), (1, 10, "ok"), (21, 30, "ok"), (21, 30, "failed")])
     assert latest_status(tmp_path) == {unit_name(1, 10): "ok", unit_name(21, 30): "failed"}
+
+
+@pytest.mark.unit
+def test_manifest_logs_counts_each_units_latest_ok_record(tmp_path: Path) -> None:
+    """A retried unit counts once, from its latest record; a unit whose latest record failed
+    counts nothing."""
+    assert fetch.manifest_logs(tmp_path) == 0
+    records = [(1, 10, "ok", 5), (1, 10, "ok", 7), (11, 20, "ok", 3), (11, 20, "failed", 0)]
+    (tmp_path / "_manifest.jsonl").write_text("".join(
+        json.dumps({"first": a, "last": b, "status": s, "logs": n}) + "\n" for a, b, s, n in records
+    ))  # fmt: skip
+    assert fetch.manifest_logs(tmp_path) == 7
 
 
 def test_todo_refetches_unrecorded_and_failed_units(tmp_path: Path) -> None:

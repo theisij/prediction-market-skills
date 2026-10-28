@@ -1,8 +1,11 @@
 """The pipeline's data folders. Every path in the package is built here."""
 
+import json
 from dataclasses import dataclass
 from datetime import date
 from pathlib import Path
+
+from pmskills.config import BUILD_VERSIONS
 
 # The repo's data/ folder, the default base directory of the command line.
 DEFAULT_DATA_DIR: Path = Path(__file__).resolve().parents[2] / "data"
@@ -67,6 +70,11 @@ class DataPaths:
         return self.base_dir / "interim"
 
     @property
+    def interim_versions_file(self) -> Path:
+        """The code version (`config.BUILD_VERSIONS`) each interim layer was built with."""
+        return self.interim_dir / "_versions.json"
+
+    @property
     def interim_markets_file(self) -> Path:
         """The market table, one row per binary market."""
         return self.interim_dir / "markets.parquet"
@@ -112,3 +120,24 @@ class DataPaths:
     def classification_file(self, month_end: date) -> Path:
         """The classification file of a month-end."""
         return self.processed_dir / f"classification_{month_end:%Y-%m-%d}.parquet"
+
+
+def built_version(paths: DataPaths, layer: str) -> int:
+    """The code version `layer` was built with; 1, the first, when none is recorded."""
+    f = paths.interim_versions_file
+    return json.loads(f.read_text()).get(layer, 1) if f.exists() else 1
+
+
+def outdated(paths: DataPaths, layer: str) -> bool:
+    """Whether `layer` was built with another version of its code than the current one."""
+    return built_version(paths, layer) != BUILD_VERSIONS[layer]
+
+
+def record_version(paths: DataPaths, layer: str) -> None:
+    """Record that `layer` is built with the current version of its code."""
+    f = paths.interim_versions_file
+    versions = json.loads(f.read_text()) if f.exists() else {}
+    f.parent.mkdir(parents=True, exist_ok=True)
+    tmp = f.with_suffix(".tmp")
+    tmp.write_text(json.dumps(versions | {layer: BUILD_VERSIONS[layer]}, indent=1))
+    tmp.rename(f)

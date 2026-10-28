@@ -1,5 +1,6 @@
 """Tests for pmskills.cli."""
 
+import json
 import os
 import time
 from datetime import date
@@ -11,6 +12,7 @@ import pytest
 from typer.testing import CliRunner
 
 from pmskills import cli
+from pmskills.config import BUILD_VERSIONS
 from pmskills.paths import DataPaths
 
 runner = CliRunner()
@@ -174,6 +176,24 @@ def test_process_runs_all_steps_in_order_or_one(
     calls.clear()
     assert invoke("--data-dir", str(tmp_path), "process", "markets").exit_code == 0
     assert calls == ["process markets"]
+
+
+@pytest.mark.unit
+def test_process_force_reaches_the_builders(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`--force` on `process` or one step is passed to the market and trade builders."""
+    seen: list[tuple[str, bool]] = []
+    out = tmp_path / "out.parquet"
+    monkeypatch.setattr(cli, "process_markets", lambda p, f: seen.append(("markets", f)) or out)
+    monkeypatch.setattr(cli, "process_trades", lambda p, f: seen.append(("trades", f)) or [])
+    monkeypatch.setattr(cli, "process_account_events", lambda *a, **k: out)
+    assert invoke("--data-dir", str(tmp_path), "process", "--force").exit_code == 0
+    assert invoke("--data-dir", str(tmp_path), "process").exit_code == 0
+    assert invoke("--data-dir", str(tmp_path), "process", "trades", "--force").exit_code == 0
+    assert invoke("--data-dir", str(tmp_path), "process", "--force", "markets").exit_code == 0
+    assert seen == [("markets", True), ("trades", True), ("markets", False), ("trades", False),
+                    ("trades", True), ("markets", True)]  # fmt: skip
 
 
 @pytest.mark.unit
@@ -439,3 +459,35 @@ def test_converted_state_judges_each_file_against_its_raw_file(tmp_path: Path) -
     os.utime(new_raw, (500, 500))
     assert "stale" in cli.converted_state([(old_raw, old_out), (new_raw, new_out)])
     assert "missing" in cli.converted_state([(tmp_path / "r3", tmp_path / "c3")])
+
+
+@pytest.mark.unit
+def test_status_reads_unit_rows_from_manifests_and_flags_old_versions(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Node downloads count rows from their manifests, converted folders show none, and a table
+    built by another code version is stale."""
+    monkeypatch.delenv("GRAPH_API_KEY", raising=False)
+    paths = DataPaths(tmp_path)
+    for month, logs in (("2026-05", 7), ("2026-06", 5)):
+        folder = paths.raw_trades_exchange_v2_dir / month
+        folder.mkdir(parents=True)
+        (folder / "_manifest.jsonl").write_text(
+            json.dumps({"first": 1, "last": 2, "status": "ok", "logs": logs}) + "\n"
+        )
+        pl.DataFrame({"x": [1]}).write_parquet(folder / "unit.parquet")
+        converted = paths.interim_trades_exchange_v2_dir / month / "unit.parquet"
+        converted.parent.mkdir(parents=True)
+        pl.DataFrame({"x": [1, 2, 3]}).write_parquet(converted)
+    paths.raw_markets_dir.mkdir(parents=True)
+    pl.DataFrame({"x": [1]}).write_parquet(paths.interim_markets_file)
+    monkeypatch.setitem(BUILD_VERSIONS, "markets", 2)
+    result = runner.invoke(cli.app, ["--data-dir", str(tmp_path), "status"], env={"COLUMNS": "200"})
+    assert result.exit_code == 0, result.output
+    lines = {line.split()[0]: line.split() for line in result.output.splitlines() if line.strip()}
+    assert "12" in lines["raw/trades_exchange_v2"]
+    assert (
+        "3" not in lines["interim/trades_exchange_v2"]
+        and lines["interim/trades_exchange_v2"][-1] == "ok"
+    )
+    assert lines["interim/markets"][-1] == "stale"

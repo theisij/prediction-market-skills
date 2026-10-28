@@ -8,7 +8,8 @@ from pathlib import Path
 import duckdb
 import pytest
 
-from pmskills.paths import DataPaths, is_current, sql_path
+from pmskills.config import BUILD_VERSIONS
+from pmskills.paths import DataPaths, built_version, is_current, outdated, record_version, sql_path
 
 
 @pytest.mark.unit
@@ -113,3 +114,18 @@ def test_is_current(tmp_path: Path) -> None:
     os.utime(b, (101, 101))
     assert not is_current(out, [a, b])
     assert is_current(out, [])
+
+
+@pytest.mark.unit
+def test_build_versions_default_to_one_and_round_trip(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Without a record a layer counts as version 1; a recorded version is read back per layer."""
+    paths = DataPaths(tmp_path)
+    assert built_version(paths, "trades") == 1 and not outdated(paths, "trades")
+    monkeypatch.setitem(BUILD_VERSIONS, "trades", 2)
+    assert outdated(paths, "trades")
+    record_version(paths, "trades")
+    record_version(paths, "markets")
+    assert built_version(paths, "trades") == 2 and not outdated(paths, "trades")
+    assert built_version(paths, "markets") == 1

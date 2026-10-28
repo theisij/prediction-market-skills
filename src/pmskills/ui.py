@@ -280,9 +280,10 @@ def size(n_bytes: int) -> str:
     return f"{x:.1f} GB"
 
 
-def describe(paths: Sequence[Path]) -> tuple[int, int, int | None]:
-    """Files, bytes and parquet rows (None if any file is not parquet) under these files and
-    folders; missing paths count as nothing."""
+def describe(paths: Sequence[Path], rows: bool = True) -> tuple[int, int, int | None]:
+    """Files, bytes and parquet rows (None if any file is not parquet, or without `rows`, which
+    skips opening every file's footer) under these files and folders; missing paths count as
+    nothing."""
     files = [
         f
         for p in paths
@@ -290,7 +291,7 @@ def describe(paths: Sequence[Path]) -> tuple[int, int, int | None]:
         if f.is_file() and not f.name.startswith(".")
     ]
     n_bytes = sum(f.stat().st_size for f in files)
-    if files and all(f.suffix == ".parquet" for f in files):
+    if rows and files and all(f.suffix == ".parquet" for f in files):
         return len(files), n_bytes, sum(pq.ParquetFile(f).metadata.num_rows for f in files)
     return len(files), n_bytes, None
 
