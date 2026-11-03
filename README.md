@@ -109,7 +109,7 @@ HPC.
 
 ### Setup (later, when the code is ready to go public)
 
-- [ ] **Release files.** `LICENSE` (MIT for the code, #26), `DATA_LICENSE` (#27) and `CITATION.cff` (#29), as in jkp-data. `CHANGELOG_DATA.md` (data) and `CHANGELOG.md` (code, semantic versions) are in place.
+- [x] **Release files.** `LICENSE` (MIT for the code, #26), `DATA_LICENSE` (#27) and `CITATION.cff` (#29), as in jkp-data. `CHANGELOG_DATA.md` (data) and `CHANGELOG.md` (code, semantic versions) are in place.
 - [ ] **Publishing and scheduling.** Decide where the monthly classification files are published and which machine runs the monthly job.
 
 ### Code
@@ -196,5 +196,11 @@ environment (see `.env.example`), and all notebook outputs were cleared.
 
 ## License
 
-The code is released under the MIT license ([LICENSE](LICENSE)). The license of the classification files
-is to be decided (#27).
+The code is released under the MIT license ([LICENSE](LICENSE)). The classification files
+(`classification_YYYY-MM-DD.parquet` in `data/processed/` and any published copies) are released under
+CC BY-NC 4.0 ([DATA_LICENSE](DATA_LICENSE)); cite the paper as at the top of this file.
+
+The `class` column is the outcome of a statistical test on trading records, not an assessment of a person,
+and the data come with no warranty. The license covers only the rights we hold: Polymarket's
+[Terms of Use](https://polymarket.com/tos) separately restrict the use of derived data by Capital Market
+Clients and market data distributors.

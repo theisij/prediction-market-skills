@@ -12,6 +12,8 @@ __First data set__ (not yet published):
   `pnl` and the test are gross of fees; `fees` is what the account paid on the same fills, 0 before 2026 but for $23k in 2023-05 to 2023-09 and $121 in 2024,
   exchange V1 fees net of the fee modules' refunds, so negative ($2.90 in all) for 18 exchange V1 taker sells in 2026-02 to 2026-04 whose refund exceeds the fee charged
   ([#40](https://github.com/theisij/prediction-market-skills/issues/40)).
+- Licensed under CC BY-NC 4.0 ([DATA_LICENSE](DATA_LICENSE),
+  [#27](https://github.com/theisij/prediction-market-skills/issues/27)).
 - Fills from the exchange V1 contracts to the 2026-04-28 cutover and from the two exchange V2 contracts after it
   ([#13](https://github.com/theisij/prediction-market-skills/issues/13)), including 7,769 exchange V2 fills from
   2026-04-03 on, before the cutover, and the ExchangeV3 contract of Polymarket's "Protocol V2". Its parlay fills
