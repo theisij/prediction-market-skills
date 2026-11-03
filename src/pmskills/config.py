@@ -1,15 +1,11 @@
-"""Constants of the pipeline. No other module hard-codes a number or an address."""
+"""Constants of the pipeline. No other module hard-codes a number; contract addresses and event
+layouts are in contracts.py."""
 
 from datetime import date, timedelta
 from fractions import Fraction
 
 # First day of trades in the sample; the first classification file is for 2023-01-31.
 SAMPLE_START: date = date(2023, 1, 1)
-
-# Exchange contracts. A fill whose taker is one of them is a taker order. Lowercase, as the subgraph
-# returns addresses.
-CTF_EXCHANGE: str = "0x4bfb41d5b3570defd03c39a9a4d8de6bd8b8982e"
-NEGRISK_EXCHANGE: str = "0xc5d563a36ae78145c45a50134d48a1215220f80a"
 
 # Number of random sign draws in the skill test.
 N_DRAWS: int = 1000
@@ -63,42 +59,25 @@ GAMMA_BACKOFF: float = 1.0  # retry waits: 0, then GAMMA_BACKOFF * 2, 4, 8, 16 s
 # difference with the server cannot drop records.
 GAMMA_REFRESH_OVERLAP: timedelta = timedelta(hours=1)
 
-# Exchange V1 fills from the Polymarket subgraph on The Graph, one file per UTC day from
-# SAMPLE_START to TRADES_LAST_DAY, the day of the cutover to exchange V2 (last V1 fill
-# 2026-04-28 11:00:40 UTC). Billing is per query, whatever its size.
-GRAPH_GATEWAY_URL: str = "https://gateway.thegraph.com/api/subgraphs/id"
-V1_SUBGRAPH_ID: str = "81Dm16JjuFSrqz813HysXoUPvzTwE7fsfPk2RTf66nyC"
-TRADES_LAST_DAY: date = date(2026, 4, 28)
-GRAPH_PAGE_SIZE: int = 1000  # the subgraph's maximum `first`
-# Billing is per request, so each request asks for this many pages as aliased fields. Measured
-# 2026-10-21 at 32 connections: 10 pages take 11 s (max 12 s), as fast per page as single pages;
-# 15 failed 6 of 64 requests (the gateway gives an indexer 20 s).
-GRAPH_PAGES_PER_QUERY: int = 10
-# Parallel days. Measured 2026-10-21 from Yale with single pages: 24.6 pages/s at 32 with flat
-# latency (1.1 s); 36 at 64 and 41 at 128 with latency up to 2.5 s, as the V1 indexers saturate.
-GRAPH_CONNECTIONS: int = 32
-GRAPH_TIMEOUT: float = 120.0  # seconds; the gateway itself tries indexers for up to 60 s
-GRAPH_RETRIES: int = 8  # attempts per request on transient errors before the run stops
-GRAPH_BACKOFF: float = 2.0  # retry waits: 2, 4, 8, ... s, capped at GRAPH_BACKOFF_MAX
-GRAPH_BACKOFF_MAX: float = 60.0
-TRADES_GZIP_LEVEL: int = 6
-
-# Exchange V2 fills (pmskills.exchange_v2) from the JSON-RPC of a Polygon node, which serves
-# eth_getLogs over any range for free; one folder per month from EXCHANGE_V2_FIRST_MONTH, the
-# month of the cutover. Each month's raw files are units of EXCHANGE_V2_UNIT blocks from its first
-# block, the unit and worker count of the Polygon POC's validated week (polygon_poc/, extraction A:
-# 38.1M events in 228 s).
+# Fills, fee refunds and their logs from the JSON-RPC of a Polygon node, which serves eth_getLogs
+# over any range for free (download/logs.py). Each source has one folder per month; a month's raw
+# files are units of NODE_UNIT blocks from its first block, the unit and worker count of the
+# Polygon POC's validated week (polygon_poc/, extraction A: 38.1M events in 228 s). Exchange V1
+# fills and their fee refunds run from SAMPLE_START to TRADES_V1_LAST_DAY, the day of the cutover
+# to exchange V2 (last V1 fill 2026-04-28 11:00:40 UTC); exchange V2 fills from
+# TRADES_V2_FIRST_MONTH, the month of the cutover (its first fills are of 2026-04-03).
 POLYGON_RPC_URL: str = "http://127.0.0.1:8545"
-EXCHANGE_V2_FIRST_MONTH: date = date(2026, 4, 1)
-EXCHANGE_V2_UNIT: int = 1000
-EXCHANGE_V2_WORKERS: int = 16
+TRADES_V1_LAST_DAY: date = date(2026, 4, 28)
+TRADES_V2_FIRST_MONTH: date = date(2026, 4, 1)
+NODE_UNIT: int = 1000
+NODE_WORKERS: int = 16
 
 # Version of the code that builds each interim layer, recorded in interim/_versions/<layer> when
 # a rebuild of the layer starts (`paths.start_rebuild`). A code change that alters a layer's output bumps its number here, and `process`
 # rebuilds that layer whole; later layers follow because their inputs are then newer.
 BUILD_VERSIONS: dict[str, int] = {
     "markets": 1,
-    "trades_exchange_v1": 1,
-    "trades_exchange_v2": 1,
+    "trades_v1": 1,
+    "trades_v2": 1,
     "trades": 1,
 }

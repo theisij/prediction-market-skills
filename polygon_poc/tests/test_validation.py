@@ -9,17 +9,19 @@ from pathlib import Path
 
 import canonical
 import decode_dir
+import duckdb
 import polars as pl
 import pytest
 from chain import bloom_bits, in_bloom, keccak256, receipts_root
+from compare_subgraph_v1 import compare_month
 from compare_wzsg import FIELDS, field_mismatches
 from conftest import FIXTURES, POC
 from files import latest_records, manifest_coverage
 from manifest import extraction
 from sync_check import block_hash
 
-from pmskills.exchange_v2.contracts import EXCHANGES, ORDER_FILLED
-from pmskills.exchange_v2.fetch import RAW_SCHEMA, sha256, unit_name
+from pmskills.contracts import EXCHANGES_V2, ORDER_FILLED_V2
+from pmskills.download.logs import RAW_SCHEMA, sha256, unit_name
 
 # Root that RootChain on Ethereum stores for checkpoint 106,560 (blocks 90,130,342 to 90,130,597).
 CHECKPOINT_ROOT = "0x6522f9b5dc234c597e50b665f6090615010159e835f4bb2e9df778d01a6b7a3a"
@@ -39,19 +41,19 @@ def test_receipts_root_matches_header(block):
 
 def test_receipts_root_detects_a_changed_log(block):
     rc = json.loads(json.dumps(block["receipts"]))
-    lg = next(lg for r in rc for lg in r["logs"] if lg["address"] in EXCHANGES)
+    lg = next(lg for r in rc for lg in r["logs"] if lg["address"] in EXCHANGES_V2)
     lg["data"] = lg["data"][:-1] + ("0" if lg["data"][-1] != "0" else "1")
     assert receipts_root(rc) != block["receiptsRoot"]
 
 
 def test_bloom_has_the_block_exchange_logs(block):
     bloom = bytes.fromhex(block["logsBloom"][2:])
-    present = {lg["address"] for r in block["receipts"] for lg in r["logs"]} & set(EXCHANGES)
+    present = {lg["address"] for r in block["receipts"] for lg in r["logs"]} & set(EXCHANGES_V2)
     assert present
-    assert in_bloom(bloom, bloom_bits(bytes.fromhex(ORDER_FILLED[2:])))
+    assert in_bloom(bloom, bloom_bits(bytes.fromhex(ORDER_FILLED_V2[2:])))
     for c in present:
         assert in_bloom(bloom, bloom_bits(bytes.fromhex(c[2:])))
-    assert not in_bloom(bytes(256), bloom_bits(bytes.fromhex(ORDER_FILLED[2:])))
+    assert not in_bloom(bytes(256), bloom_bits(bytes.fromhex(ORDER_FILLED_V2[2:])))
 
 
 def test_keccak256_is_ethereum_keccak():
@@ -178,8 +180,8 @@ def test_decode_dir_in_batches_keeps_every_row_in_order(
     """Unit files decoded one batch each give the rows of all files, sorted by block and log."""
     monkeypatch.setattr(decode_dir, "BATCH_FILES", 1)
     log = {
-        "address": next(iter(EXCHANGES)),
-        "topics": [ORDER_FILLED, "0x" + "11" * 32, "0x" + "0" * 24 + "aa" * 20, "0x" + "0" * 24 + "bb" * 20],
+        "address": next(iter(EXCHANGES_V2)),
+        "topics": [ORDER_FILLED_V2, "0x" + "11" * 32, "0x" + "0" * 24 + "aa" * 20, "0x" + "0" * 24 + "bb" * 20],
         "data": "0x" + "".join(f"{x:064x}" for x in (1, 5, 1_000_000, 2_000_000, 3, 0, 0)),
         "blockHash": "0x" + "ee" * 32, "blockTimestamp": hex(1783900801),
         "transactionHash": "0x" + "ff" * 32, "transactionIndex": "0x4", "removed": False,
@@ -193,3 +195,29 @@ def test_decode_dir_in_batches_keeps_every_row_in_order(
     assert df.select("block_number", "log_index").rows() == [
         (2, 3), (4, 0), (5, 0), (6, 1), (6, 2), (9, 0)
     ]  # fmt: skip
+
+
+def test_compare_month_sorts_differences(tmp_path):
+    """A fill the subgraph merged (same transaction and order), a fill with another fee and a fill
+    on one side only are each counted and shown, summed over the month's days; identical months
+    pass."""
+    row = {"transactionHash": "0xt", "orderHash": "0xo", "timestamp": 1, "maker": "0xa",
+           "taker": "0xb", "makerAssetId": "0", "takerAssetId": "11", "makerAmountFilled": 4,
+           "takerAmountFilled": 10, "fee": 0}  # fmt: skip
+    other = row | {"orderHash": "0xp"}
+    subgraph = [row, other, row | {"orderHash": "0xq", "timestamp": 2 * 86400}]
+    node = [row, row, other | {"fee": 1}]
+    for name, rows in (("subgraph", subgraph), ("node", node)):
+        (tmp_path / name).mkdir()
+        pl.DataFrame(rows).write_parquet(tmp_path / name / "x.parquet")
+    with duckdb.connect() as con:
+        out = compare_month(con, tmp_path / "subgraph", tmp_path / "node")
+        assert (out["rows_subgraph"], out["rows_node"]) == (3, 3)
+        assert (out["duplicate_keys_subgraph"], out["duplicate_keys_node"]) == (0, 1)
+        assert (out["only_subgraph"], out["only_node"]) == (2, 2)
+        assert out["missing_on_other_side_subgraph"] == 1
+        assert out["examples_only_subgraph"][0]["orderHash"] == "0xq"
+        assert out["field_mismatches"]["fee"] == 1
+        assert sum(out["field_mismatches"].values()) == 1
+        assert not out["pass"]
+        assert compare_month(con, tmp_path / "subgraph", tmp_path / "subgraph")["pass"]

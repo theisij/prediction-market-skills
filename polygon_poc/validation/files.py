@@ -26,9 +26,9 @@ import polars as pl
 from decode_dir import decode_dir
 from eth_abi import decode as abi_decode
 
-from pmskills.exchange_v2.contracts import EXCHANGES, ORDER_FILLED
-from pmskills.exchange_v2.fetch import latest_records as unit_records
-from pmskills.exchange_v2.fetch import sha256, unit_name
+from pmskills.contracts import EXCHANGES_V2, ORDER_FILLED_V2
+from pmskills.download.logs import latest_records as unit_records
+from pmskills.download.logs import sha256, unit_name
 
 KEY = ["transaction_hash", "log_index"]
 SCHEMA = {
@@ -43,7 +43,7 @@ DATA_TYPES = ["uint8", "uint256", "uint256", "uint256", "uint256", "bytes32", "b
 
 
 def latest_records(raw: str) -> dict[tuple[int, int], dict]:
-    """The last manifest record of every unit (`pmskills.exchange_v2.fetch.latest_records`), keyed
+    """The last manifest record of every unit (`pmskills.download.logs.latest_records`), keyed
     by (first, last): a rerun's record supersedes the earlier one (a failed unit retried and now
     ok). Raises FileNotFoundError without a manifest."""
     if not os.path.exists(os.path.join(raw, "_manifest.jsonl")):
@@ -104,8 +104,8 @@ def raw_events(raw: str, a: int, b: int) -> dict:
             duplicates=pl.len() - pl.struct("transactionHash", "logIndex").n_unique(),
             outside_unit=(~pl.col("bn").is_between("unit_first", "unit_last")).sum(),
             outside_range=(~pl.col("bn").is_between(a, b)).sum(),
-            unexpected_contract=(~pl.col("address").is_in(list(EXCHANGES))).sum(),
-            wrong_topic0=(pl.col("topics").list.get(0) != ORDER_FILLED).sum(),
+            unexpected_contract=(~pl.col("address").is_in(list(EXCHANGES_V2))).sum(),
+            wrong_topic0=(pl.col("topics").list.get(0) != ORDER_FILLED_V2).sum(),
             wrong_topic_count=(pl.col("topics").list.len() != 4).sum(),
             wrong_data_length=(pl.col("data").str.len_bytes() != 2 + 64 * 7).sum(),
             bad_tx_hash=(~pl.col("transactionHash").str.contains(r"^0x[0-9a-f]{64}$")).sum(),
@@ -189,7 +189,7 @@ def abi_independent(raw: str, dec: pl.DataFrame, n: int, seed: int) -> dict:
             "transaction_index": int(r["transactionIndex"], 16),
             "block_hash": r["blockHash"],
             "contract": r["address"],
-            "exchange": EXCHANGES[r["address"]],
+            "exchange": EXCHANGES_V2[r["address"]],
             "order_hash": t[1],
             "maker": abi_decode(["address"], bytes.fromhex(t[2][2:]))[0].lower(),
             "taker": abi_decode(["address"], bytes.fromhex(t[3][2:]))[0].lower(),

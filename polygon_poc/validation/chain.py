@@ -30,8 +30,8 @@ import rlp
 from Crypto.Hash import keccak
 from trie import HexaryTrie
 
-from pmskills.exchange_v2.contracts import EXCHANGES, ORDER_FILLED
-from pmskills.exchange_v2.rpc import RPC
+from pmskills.contracts import EXCHANGES_V2, ORDER_FILLED_V2
+from pmskills.download.rpc import RPC
 
 HEADER_FIELDS = ["number", "hash", "parentHash", "timestamp", "transactionsRoot", "receiptsRoot"]
 _rpc: RPC | None = None
@@ -115,7 +115,7 @@ def exchange_logs(receipts: list[dict]) -> set[tuple]:
         (lg["transactionHash"], int(lg["logIndex"], 16), int(lg["transactionIndex"], 16),
          lg["blockHash"], lg["address"], tuple(lg["topics"]), lg["data"])
         for r in receipts for lg in r["logs"]
-        if lg["address"] in EXCHANGES and lg["topics"] and lg["topics"][0] == ORDER_FILLED
+        if lg["address"] in EXCHANGES_V2 and lg["topics"] and lg["topics"][0] == ORDER_FILLED_V2
     }  # fmt: skip
 
 
@@ -217,18 +217,18 @@ def main() -> None:
     contracts_in_block = {
         (b, c) for b, c in dec.select("block_number", "contract").unique().collect().iter_rows()
     }
-    topic_bits = bloom_bits(bytes.fromhex(ORDER_FILLED[2:]))
-    addr_bits = {c: bloom_bits(bytes.fromhex(c[2:])) for c in EXCHANGES}
+    topic_bits = bloom_bits(bytes.fromhex(ORDER_FILLED_V2[2:]))
+    addr_bits = {c: bloom_bits(bytes.fromhex(c[2:])) for c in EXCHANGES_V2}
     missing_in_bloom, candidates = 0, {}  # block -> exchanges with events captured there
     for n, bloom_hex in heads.select("number", "logsBloom").iter_rows():
         bloom = bytes.fromhex(bloom_hex[2:])
-        have = {c for c in EXCHANGES if (n, c) in contracts_in_block}
+        have = {c for c in EXCHANGES_V2 if (n, c) in contracts_in_block}
         if have and not (
             in_bloom(bloom, topic_bits) and all(in_bloom(bloom, addr_bits[c]) for c in have)
         ):
             missing_in_bloom += 1
         if in_bloom(bloom, topic_bits) and any(
-            in_bloom(bloom, addr_bits[c]) for c in EXCHANGES if c not in have
+            in_bloom(bloom, addr_bits[c]) for c in EXCHANGES_V2 if c not in have
         ):
             candidates[n] = have
     with Pool(a.workers, init, (a.rpc,)) as pool:

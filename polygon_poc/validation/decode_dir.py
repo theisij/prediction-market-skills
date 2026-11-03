@@ -13,7 +13,7 @@ from collections.abc import Sequence
 
 import polars as pl
 
-from pmskills.exchange_v2.decode import decode, finish
+from pmskills.process.fills import decode_v2, finish
 
 # Raw files decoded at once. A month of raw columns does not fit in 240 GB, not even with the
 # streaming engine, nor does a month-wide tokenId conversion (191M logs in May 2026, measured on
@@ -31,7 +31,7 @@ def decode_dir(raw_dir: str, columns: Sequence[str] = ()) -> pl.DataFrame:
     files = sorted(glob.glob(f"{raw_dir}/*.parquet"))
     parts = []
     for i in range(0, len(files), BATCH_FILES):
-        rows = decode(pl.scan_parquet(files[i : i + BATCH_FILES]))
+        rows = decode_v2(pl.scan_parquet(files[i : i + BATCH_FILES]))
         if columns:
             rows = rows.select(*columns, "token_id_hex", "_overflow")
         parts.append(finish(rows.collect()))

@@ -15,18 +15,10 @@ from typer.testing import CliRunner
 
 from pmskills import cli
 from pmskills.config import BUILD_VERSIONS
-from pmskills.exchange_v2.fetch import unit_name
+from pmskills.download.logs import unit_name
 from pmskills.paths import DataPaths
 
 runner = CliRunner()
-
-
-@pytest.fixture(autouse=True)
-def no_env_file(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
-    """Point the CLI at a .env file in the test folder, so the repo's own .env is never read."""
-    env_file = tmp_path / ".env"
-    monkeypatch.setattr(cli, "ENV_FILE", env_file)
-    return env_file
 
 
 def invoke(*args: str) -> Any:
@@ -57,65 +49,49 @@ def test_download_markets_uses_data_dir_and_window(
 
 
 @pytest.mark.unit
-def test_download_trades_reads_key_connections_and_days(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+@pytest.mark.parametrize(
+    ("command", "folder", "first", "options"),
+    [
+        ("trades-v1", "trades_v1", date(2023, 1, 1),
+         {"source": "order_filled_v1", "last_month": date(2026, 4, 1)}),
+        ("trades-v2", "trades_v2", date(2026, 4, 1), {}),
+    ],
+)  # fmt: skip
+def test_download_trades_passes_rpc_and_workers(
+    command: str,
+    folder: str,
+    first: date,
+    options: dict[str, Any],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """`download trades` sends the key from the environment, the connections and the days on."""
-    seen: dict[str, Any] = {}
-    monkeypatch.setenv("GRAPH_API_KEY", "k" * 32)
-
-    def fake(p: Any, s: Any, first: date, last: date, connections: int) -> list[date]:
-        """Record the arguments; download nothing."""
-        seen.update(paths=p, session=s, first=first, last=last, connections=connections)
-        return [last]
-
-    monkeypatch.setattr(cli.trades, "download_trades", fake)
-    result = invoke(
-        "--data-dir", str(tmp_path), "download", "trades", "--connections", "4",
-        "--first-day", "2026-04-27", "--last-day", "2026-04-28",
-    )  # fmt: skip
-    assert result.exit_code == 0, result.output
-    assert seen["paths"].base_dir == tmp_path
-    assert seen["session"].headers["Authorization"] == "Bearer " + "k" * 32
-    assert (seen["first"], seen["last"], seen["connections"]) == (
-        date(2026, 4, 27),
-        date(2026, 4, 28),
-        4,
-    )
-    assert "k" * 32 not in result.output
-
-
-@pytest.mark.unit
-def test_download_trades_exchange_v2_passes_rpc_and_workers(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """`download trades-exchange-v2` fetches into raw/trades_exchange_v2/ from the given node,
-    with no Graph API key."""
+    """`download trades-v1` fetches exchange V1 OrderFilled logs into raw/trades_v1/ from 2023-01
+    to the cutover month, `trades-v2` exchange V2 ones into raw/trades_v2/ from the cutover month
+    on, from the given node with the given workers."""
     seen: list[Any] = []
 
-    def fake(url: str, raw: Path, first: date, unit: int, workers: int, on_unit: Any) -> list[Path]:
+    def fake(url: str, raw: Path, first: date, unit: int, workers: int, on_unit: Any,
+             **kw: Any) -> list[Path]:  # fmt: skip
         """Record the arguments and report one unit; fetch nothing."""
-        seen.extend([url, raw, first, workers])
+        seen.extend([url, raw, first, workers, kw])
         on_unit({"last": 100})
         return []
 
-    monkeypatch.delenv("GRAPH_API_KEY", raising=False)
     monkeypatch.setattr(cli, "fetch_months", fake)
     result = invoke(
-        "--data-dir", str(tmp_path), "download", "trades-exchange-v2",
-        "--rpc", "http://node:8545", "--workers", "4",
+        "--data-dir", str(tmp_path), "download", command, "--rpc", "http://node:8545",
+        "--workers", "4",
     )  # fmt: skip
     assert result.exit_code == 0, result.output
-    paths = DataPaths(tmp_path)
-    assert seen == ["http://node:8545", paths.raw_trades_exchange_v2_dir, date(2026, 4, 1), 4]
+    assert seen == ["http://node:8545", tmp_path / "raw" / folder, first, 4, options]
 
 
 @pytest.mark.unit
 def test_download_fee_refunds_covers_the_exchange_v1_months(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """`download fee-refunds` fetches FeeRefunded logs into raw/fee_refunds/ for the months of the
-    downloaded exchange V1 days, or the sample's months when none is downloaded."""
+    """`download fee-refunds` fetches FeeRefunded logs into raw/fee_refunds/ for the months of
+    exchange V1 fills, 2023-01 to the cutover month or the month of `--last-month`."""
     seen: list[Any] = []
 
     def fake(url: str, raw: Path, first: date, unit: int, workers: int, on_unit: Any,
@@ -129,25 +105,10 @@ def test_download_fee_refunds_covers_the_exchange_v1_months(
     assert result.exit_code == 0, result.output
     assert seen == ["http://n", DataPaths(tmp_path).raw_fee_refunds_dir, date(2023, 1, 1),
                     "fee_refunded", date(2026, 4, 1)]  # fmt: skip
-    for day in ("2022-12-31", "2026-05-01"):
-        raw = DataPaths(tmp_path).raw_trades_dir / day[:7] / f"trades_{day}.jsonl.gz"
-        raw.parent.mkdir(parents=True)
-        raw.write_bytes(b"")
-    assert cli.refund_months(DataPaths(tmp_path)) == (date(2022, 12, 1), date(2026, 5, 1))
-
-
-@pytest.mark.unit
-def test_missing_key_stops_before_any_download(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Without a key, `download trades` and `run` exit with a usage error and request nothing."""
-    monkeypatch.delenv("GRAPH_API_KEY", raising=False)
-    calls: list[str] = []
-    monkeypatch.setattr(cli, "download_markets", lambda *a, **k: calls.append("markets"))
-    monkeypatch.setattr(cli.trades, "download_trades", lambda *a, **k: calls.append("trades"))
-    for args in (["download", "trades"], ["run"]):
-        result = invoke(*args)
-        assert result.exit_code == 2
-        assert "GRAPH_API_KEY is not set" in result.output
-    assert calls == []
+    seen.clear()
+    args = ("--data-dir", str(tmp_path), "download", "fee-refunds", "--last-month", "2023-01-31")
+    assert invoke(*args).exit_code == 0
+    assert seen[-1] == date(2023, 1, 1)
 
 
 def fake_stages(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> list[str]:
@@ -160,7 +121,6 @@ def fake_stages(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> list[str]:
         return lambda *a, **k: calls.append(name) or result
 
     monkeypatch.setattr(cli, "download_markets", stage("download markets", {}))
-    monkeypatch.setattr(cli.trades, "download_trades", stage("download trades", []))
     monkeypatch.setattr(cli, "process_markets", stage("process markets", out))
     monkeypatch.setattr(cli, "process_trades", stage("process trades", [out]))
     monkeypatch.setattr(cli, "process_account_events", stage("process account-events", out))
@@ -196,7 +156,7 @@ def test_process_force_starts_rebuilds_of_its_steps(
         assert invoke("--data-dir", str(tmp_path), "process", *args).exit_code == 0
         return {f.name for f in versions.iterdir()} if versions.exists() else set()
 
-    trade_layers = {"trades_exchange_v1", "trades_exchange_v2", "trades"}
+    trade_layers = {"trades_v1", "trades_v2", "trades"}
     assert forced("--force") == set(BUILD_VERSIONS)
     assert forced() == set()
     assert forced("trades", "--force") == trade_layers
@@ -223,7 +183,6 @@ def test_last_must_be_a_month_end(
 ) -> None:
     """Every command with `--last` takes a month-end and refuses any other day before a stage
     runs."""
-    monkeypatch.setenv("GRAPH_API_KEY", "k" * 32)
     calls = fake_stages(monkeypatch, tmp_path)
     args = ("--data-dir", str(tmp_path), *command, "--last")
     result = invoke(*args, "2025-12-30")
@@ -245,14 +204,13 @@ def test_classify_passes_last_month(tmp_path: Path, monkeypatch: pytest.MonkeyPa
 
 @pytest.mark.unit
 def test_run_calls_every_stage_in_order(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """`run` downloads, processes and classifies in pipeline order, then prints the summary."""
-    monkeypatch.setenv("GRAPH_API_KEY", "k" * 32)
+    """`run` downloads the markets, processes and classifies in pipeline order, then prints the
+    summary."""
     calls = fake_stages(monkeypatch, tmp_path)
     result = invoke("--data-dir", str(tmp_path), "run")
     assert result.exit_code == 0, result.output
     assert calls == [
         "download markets",
-        "download trades",
         "process markets",
         "process trades",
         "process account-events",
@@ -266,7 +224,6 @@ def test_status_flags_missing_and_stale_tables(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """A market table older than its raw files is stale; tables never built are missing."""
-    monkeypatch.delenv("GRAPH_API_KEY", raising=False)
     paths = DataPaths(tmp_path)
     paths.raw_markets_dir.mkdir(parents=True)
     paths.interim_dir.mkdir()
@@ -281,161 +238,26 @@ def test_status_flags_missing_and_stale_tables(
     assert "20261021T120000Z" in lines["raw/markets"]
     assert "stale" in lines["interim/markets"] and "3" in lines["interim/markets"]
     assert "missing" in lines["processed"]
-    assert "not set" in lines["GRAPH_API_KEY"]
-
-
-@pytest.mark.unit
-def test_load_env_keeps_variables_already_set(
-    no_env_file: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """.env fills unset variables, strips quotes, and skips comments and empty values."""
-    monkeypatch.setenv("PMSKILLS_TEST_B", "from the shell")
-    for name in ("PMSKILLS_TEST_A", "PMSKILLS_TEST_EMPTY"):
-        monkeypatch.delenv(name, raising=False)
-    no_env_file.write_text(
-        "# a comment\nPMSKILLS_TEST_A='one'\nPMSKILLS_TEST_B=two\nPMSKILLS_TEST_EMPTY=\n"
-    )
-    cli.load_env(no_env_file)
-    assert os.environ["PMSKILLS_TEST_A"] == "one"
-    assert os.environ["PMSKILLS_TEST_B"] == "from the shell"
-    assert "PMSKILLS_TEST_EMPTY" not in os.environ
-    monkeypatch.delenv("PMSKILLS_TEST_A")
-
-
-@pytest.mark.unit
-def test_save_key_replaces_the_key_and_restricts_the_file(no_env_file: Path) -> None:
-    """Saving keeps the other lines, replaces an old key, and leaves the file at mode 600."""
-    no_env_file.write_text("OTHER=1\nGRAPH_API_KEY=old\n")
-    no_env_file.chmod(0o644)
-    cli.save_key(no_env_file, "new")
-    assert no_env_file.read_text() == "OTHER=1\nGRAPH_API_KEY=new\n"
-    assert no_env_file.stat().st_mode & 0o777 == 0o600
-
-
-@pytest.mark.unit
-def test_prompted_key_is_checked_saved_and_used(
-    tmp_path: Path, no_env_file: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """On a terminal without a key, the key typed in is checked, saved to .env on yes, and sent
-    with the download; it is never echoed."""
-    monkeypatch.delenv("GRAPH_API_KEY", raising=False)
-    monkeypatch.setattr(cli, "interactive", lambda: True)
-    checked: list[str] = []
-    monkeypatch.setattr(
-        cli.trades, "check_key", lambda s, url: checked.append(s.headers["Authorization"])
-    )
-    sent: list[str] = []
-    monkeypatch.setattr(
-        cli.trades,
-        "download_trades",
-        lambda p, s, *a, **k: sent.append(s.headers["Authorization"]) or [],
-    )
-    result = runner.invoke(
-        cli.app, ["--data-dir", str(tmp_path), "download", "trades"], input="s3cret\ny\n"
-    )
-    assert result.exit_code == 0, result.output
-    assert checked == sent == ["Bearer s3cret"]
-    assert no_env_file.read_text() == "GRAPH_API_KEY=s3cret\n"
-    assert "s3cret" not in result.output
-
-
-@pytest.mark.unit
-def test_refused_key_stops_with_one_line(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """A key the gateway refuses ends the command with status 1 and the reason, no traceback."""
-    monkeypatch.setenv("GRAPH_API_KEY", "k" * 32)
-
-    def refuse(*a: Any, **k: Any) -> None:
-        """Fail as the gateway does on a refused key."""
-        raise cli.trades.FatalError("the gateway refused the key: HTTP 401: invalid api key")
-
-    monkeypatch.setattr(cli.trades, "download_trades", refuse)
-    result = invoke("--data-dir", str(tmp_path), "download", "trades")
-    assert result.exit_code == 1
-    assert "refused the key: HTTP 401" in result.output
-    assert "Traceback" not in result.output
-
-
-@pytest.mark.unit
-def test_connect_checks_a_key_that_is_set(monkeypatch: pytest.MonkeyPatch) -> None:
-    """With a key set, `connect` checks it with one query and changes nothing."""
-    monkeypatch.setenv("GRAPH_API_KEY", "k" * 32)
-    checked: list[str] = []
-    monkeypatch.setattr(
-        cli.trades, "check_key", lambda s, url: checked.append(s.headers["Authorization"])
-    )
-    result = invoke("connect")
-    assert result.exit_code == 0, result.output
-    assert checked == ["Bearer " + "k" * 32]
-    assert "key accepted" in result.output
-
-
-@pytest.mark.unit
-def test_connect_asks_checks_and_saves(no_env_file: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """Without a key, `connect` asks for it on a terminal and saves it once accepted, without a
-    second question; off a terminal it is a usage error."""
-    monkeypatch.delenv("GRAPH_API_KEY", raising=False)
-    monkeypatch.setattr(cli.trades, "check_key", lambda s, url: None)
-    assert invoke("connect").exit_code == 2
-    monkeypatch.setattr(cli, "interactive", lambda: True)
-    result = runner.invoke(cli.app, ["connect"], input="s3cret\n")
-    assert result.exit_code == 0, result.output
-    assert no_env_file.read_text() == "GRAPH_API_KEY=s3cret\n"
-    assert "s3cret" not in result.output
-
-
-@pytest.mark.unit
-def test_connect_refuses_a_bad_key(no_env_file: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """A key the gateway refuses is not saved, and `connect` exits with status 1."""
-    monkeypatch.delenv("GRAPH_API_KEY", raising=False)
-    monkeypatch.setattr(cli, "interactive", lambda: True)
-
-    def refuse(s: Any, url: str) -> None:
-        """Fail as the gateway does on a refused key."""
-        raise cli.trades.FatalError("the gateway refused the key: HTTP 401")
-
-    monkeypatch.setattr(cli.trades, "check_key", refuse)
-    result = runner.invoke(cli.app, ["connect"], input="bad\n")
-    assert result.exit_code == 1
-    assert "refused the key" in result.output
-    assert not no_env_file.exists()
-
-
-@pytest.mark.unit
-def test_connect_reset_removes_only_the_key(
-    no_env_file: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """`connect --reset` removes the saved key and keeps the other lines; it warns when the shell
-    still sets a different key, and says so when nothing was saved."""
-    no_env_file.write_text("OTHER=1\nGRAPH_API_KEY=saved\n")
-    monkeypatch.setenv("OTHER", "1")  # .env is loaded at startup; restored after the test
-    monkeypatch.setenv("GRAPH_API_KEY", "from the shell")
-    result = invoke("connect", "--reset")
-    assert result.exit_code == 0, result.output
-    assert no_env_file.read_text() == "OTHER=1\n"
-    assert "key removed" in result.output and "unset GRAPH_API_KEY" in result.output
-    monkeypatch.delenv("GRAPH_API_KEY")
-    result = invoke("connect", "--reset")
-    assert "no key saved" in result.output and "unset" not in result.output
 
 
 @pytest.mark.unit
 def test_status_judges_the_trade_table_month_by_month(tmp_path: Path) -> None:
-    """A trade-table month is stale only against the files its build reads (its converted days)
+    """A trade-table month is stale only against the files its build reads (its converted units)
     and the market table, not against another month's newer files."""
     paths = DataPaths(tmp_path)
     paths.interim_trades_dir.mkdir(parents=True)
     pl.DataFrame({"x": [1]}).write_parquet(paths.interim_markets_file)
     stamps = {paths.interim_markets_file: 100}
     for month, raw_t, out_t in (("2024-01", 100, 200), ("2024-02", 300, 400)):
-        raw = paths.raw_trades_dir / month / f"trades_{month}-01.jsonl.gz"
+        raw = paths.raw_trades_v1_dir / month / unit_name(1, 2)
         raw.parent.mkdir(parents=True)
-        raw.write_bytes(b"x")
-        day = paths.exchange_v1_day_file(raw)
-        day.parent.mkdir(parents=True)
-        pl.DataFrame({"x": [1]}).write_parquet(day)
+        pl.DataFrame({"x": [1]}).write_parquet(raw)
+        unit = paths.unit_file(raw)
+        unit.parent.mkdir(parents=True)
+        pl.DataFrame({"x": [1]}).write_parquet(unit)
         out = paths.interim_trades_dir / f"{month}.parquet"
         pl.DataFrame({"x": [1]}).write_parquet(out)
-        stamps |= {raw: raw_t, day: raw_t, out: out_t}
+        stamps |= {raw: raw_t, unit: raw_t, out: out_t}
     for f, t in stamps.items():
         os.utime(f, (t, t))
 
@@ -448,10 +270,7 @@ def test_status_judges_the_trade_table_month_by_month(tmp_path: Path) -> None:
         )
 
     assert "ok" in trades_row()
-    os.utime(
-        paths.exchange_v1_day_file(paths.raw_trades_dir / "2024-02" / "trades_2024-02-01.jsonl.gz"),
-        (500, 500),
-    )
+    os.utime(paths.unit_file(paths.raw_trades_v1_dir / "2024-02" / unit_name(1, 2)), (500, 500))
     assert "stale" in trades_row()
 
 
@@ -475,16 +294,15 @@ def test_status_reads_unit_rows_from_manifests_and_flags_old_versions(
 ) -> None:
     """Node downloads count rows from their manifests, converted folders show none, and a table
     built by another code version is stale, as are the tables built from it."""
-    monkeypatch.delenv("GRAPH_API_KEY", raising=False)
     paths = DataPaths(tmp_path)
     for month, logs in (("2026-05", 7), ("2026-06", 5)):
-        folder = paths.raw_trades_exchange_v2_dir / month
+        folder = paths.raw_trades_v2_dir / month
         folder.mkdir(parents=True)
         (folder / "_manifest.jsonl").write_text(
             json.dumps({"first": 1, "last": 2, "status": "ok", "logs": logs}) + "\n"
         )
         pl.DataFrame({"x": [1]}).write_parquet(folder / unit_name(1, 2))
-        converted = paths.interim_trades_exchange_v2_dir / month / unit_name(1, 2)
+        converted = paths.interim_trades_v2_dir / month / unit_name(1, 2)
         converted.parent.mkdir(parents=True)
         pl.DataFrame({"x": [1, 2, 3]}).write_parquet(converted)
     paths.raw_markets_dir.mkdir(parents=True)
@@ -500,11 +318,8 @@ def test_status_reads_unit_rows_from_manifests_and_flags_old_versions(
     result = runner.invoke(cli.app, ["--data-dir", str(tmp_path), "status"], env={"COLUMNS": "200"})
     assert result.exit_code == 0, result.output
     lines = {line.split()[0]: line.split() for line in result.output.splitlines() if line.strip()}
-    assert "12" in lines["raw/trades_exchange_v2"]
-    assert (
-        "3" not in lines["interim/trades_exchange_v2"]
-        and lines["interim/trades_exchange_v2"][-1] == "ok"
-    )
+    assert "12" in lines["raw/trades_v2"]
+    assert "3" not in lines["interim/trades_v2"] and lines["interim/trades_v2"][-1] == "ok"
     assert lines["interim/markets"][-1] == "stale"
     assert lines["interim/trades"][-1] == "stale"
     paths.interim_markets_file.unlink()

@@ -12,9 +12,6 @@ from pmskills.config import BUILD_VERSIONS
 # The repo's data/ folder, the default base directory of the command line.
 DEFAULT_DATA_DIR: Path = Path(__file__).resolve().parents[2] / "data"
 
-# The repo's .env file (git-ignored), read by the command line for GRAPH_API_KEY.
-ENV_FILE: Path = DEFAULT_DATA_DIR.parent / ".env"
-
 
 def sql_path(path: Path) -> str:
     """`path` as a DuckDB string literal, its quotes doubled so any folder name is safe in SQL."""
@@ -65,14 +62,14 @@ class DataPaths:
         return self.raw_dir / "markets"
 
     @property
-    def raw_trades_dir(self) -> Path:
-        """Exchange V1 fills from the subgraph, one folder per month, one file per day."""
-        return self.raw_dir / "trades"
+    def raw_trades_v1_dir(self) -> Path:
+        """Exchange V1 fills from a Polygon node, one folder per month, one file per block unit."""
+        return self.raw_dir / "trades_v1"
 
     @property
-    def raw_trades_exchange_v2_dir(self) -> Path:
+    def raw_trades_v2_dir(self) -> Path:
         """Exchange V2 fills from a Polygon node, one folder per month, one file per block unit."""
-        return self.raw_dir / "trades_exchange_v2"
+        return self.raw_dir / "trades_v2"
 
     @property
     def raw_fee_refunds_dir(self) -> Path:
@@ -96,23 +93,19 @@ class DataPaths:
         return self.interim_dir / "markets.parquet"
 
     @property
-    def interim_trades_exchange_v1_dir(self) -> Path:
-        """The fields of the raw exchange V1 days that the trade table reads, one file per day."""
-        return self.interim_dir / "trades_exchange_v1"
-
-    def exchange_v1_day_file(self, raw: Path) -> Path:
-        """The typed copy of the raw exchange V1 day `raw` (raw/trades/YYYY-MM/X.jsonl.gz)."""
-        name = raw.name.replace(".jsonl.gz", ".parquet")
-        return self.interim_trades_exchange_v1_dir / raw.parent.name / name
+    def interim_trades_v1_dir(self) -> Path:
+        """The exchange V1 fills of the raw log units, typed, one file per unit."""
+        return self.interim_dir / "trades_v1"
 
     @property
-    def interim_trades_exchange_v2_dir(self) -> Path:
+    def interim_trades_v2_dir(self) -> Path:
         """The exchange V2 fills of the raw log units, one file per unit."""
-        return self.interim_dir / "trades_exchange_v2"
+        return self.interim_dir / "trades_v2"
 
-    def exchange_v2_unit_file(self, raw: Path) -> Path:
-        """The fills of the raw exchange V2 log unit `raw` (raw/trades_exchange_v2/YYYY-MM/X)."""
-        return self.interim_trades_exchange_v2_dir / raw.parent.name / raw.name
+    def unit_file(self, raw: Path) -> Path:
+        """The fills of the raw log unit `raw` (raw/<layer>/YYYY-MM/X.parquet), at the same place
+        under interim/ (interim/<layer>/YYYY-MM/X.parquet)."""
+        return self.interim_dir / raw.parent.parent.name / raw.parent.name / raw.name
 
     @property
     def interim_trades_dir(self) -> Path:

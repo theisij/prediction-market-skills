@@ -22,8 +22,8 @@ from pathlib import Path
 from Crypto.Hash import keccak
 from files import latest_records  # noqa: E402
 
-from pmskills.exchange_v2.contracts import EXCHANGES, ORDER_FILLED, ORDER_FILLED_SIG
-from pmskills.exchange_v2.rpc import RPC
+from pmskills.contracts import EXCHANGES_V2, ORDER_FILLED_V2, ORDER_FILLED_V2_SIG
+from pmskills.download.rpc import RPC
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPORTS = ("chain", "files_A", "files_B", "compare_extractions", "canonical", "compare_wzsg")
@@ -110,11 +110,13 @@ def main() -> None:
     rpc = RPC(a.rpc)
     head = rpc.call("eth_getBlockByNumber", ["latest", False])
     node_log = sorted(glob.glob(os.path.join(JOB_LOGS, f"node_{a.node_job}.log")))[-1]
-    topic0 = "0x" + keccak.new(digest_bits=256, data=ORDER_FILLED_SIG.encode()).hexdigest()
+    topic0 = "0x" + keccak.new(digest_bits=256, data=ORDER_FILLED_V2_SIG.encode()).hexdigest()
     code = sorted(glob.glob(os.path.join(HERE, "..", "*", "*.py")))
-    code += sorted(
-        glob.glob(os.path.join(HERE, "..", "..", "src", "pmskills", "exchange_v2", "*.py"))
-    )
+    pkg = os.path.join(HERE, "..", "..", "src", "pmskills")
+    code += [
+        os.path.join(pkg, f)
+        for f in ("contracts.py", "download/logs.py", "download/rpc.py", "process/fills.py")
+    ]
     out = {
         "chain_id": int(rpc.call("eth_chainId", []), 16),
         "client_version": rpc.call("web3_clientVersion", []),
@@ -139,10 +141,10 @@ def main() -> None:
             "last_block": a.end_block,
             "blocks": a.end_block - a.start_block + 1,
         },
-        "contracts": EXCHANGES,
-        "event_signature": ORDER_FILLED_SIG,
-        "topic0": ORDER_FILLED,
-        "topic0_recomputed_matches": topic0 == ORDER_FILLED,
+        "contracts": EXCHANGES_V2,
+        "event_signature": ORDER_FILLED_V2_SIG,
+        "topic0": ORDER_FILLED_V2,
+        "topic0_recomputed_matches": topic0 == ORDER_FILLED_V2,
         "code_commit": a.commit,
         "code_sha256": {os.path.relpath(f, os.path.join(HERE, "..")): sha256(f) for f in code},
         "extractions": {

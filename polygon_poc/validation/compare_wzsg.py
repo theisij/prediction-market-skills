@@ -14,8 +14,8 @@ import sys
 
 import polars as pl
 
-from pmskills.exchange_v2.contracts import EXCHANGES, ORDER_FILLED
-from pmskills.exchange_v2.rpc import RPC
+from pmskills.contracts import EXCHANGES_V2, ORDER_FILLED_V2
+from pmskills.download.rpc import RPC
 
 FIELDS = [
     "block_number", "contract", "order_hash", "maker", "taker", "side", "token_id",
@@ -47,8 +47,8 @@ def in_receipt(rpc: RPC, tx: str, log_index: int) -> bool:
     r = rpc.call("eth_getTransactionReceipt", [tx])
     return any(
         int(lg["logIndex"], 16) == log_index
-        and lg["address"] in EXCHANGES
-        and lg["topics"][:1] == [ORDER_FILLED]
+        and lg["address"] in EXCHANGES_V2
+        and lg["topics"][:1] == [ORDER_FILLED_V2]
         for lg in (r or {}).get("logs", [])
     )
 

@@ -6,9 +6,9 @@ record; files from another start or unit stop the run, so units never overlap.
 The run also stops if the node lacks part of the range (past its head, or no receipts at the start).
 A unit's eth_getLogs call is split in half on any error until it succeeds, which
 adapts the batch size to dense blocks. Every JSON field is kept as the node returned it (hex
-strings); decode.py parses them. `pmskills download trades-exchange-v2` (exchange OrderFilled logs)
-and `pmskills download fee-refunds` (FeeRefunded logs) run `fetch_range` once per month folder
-(`month_range`).
+strings); process/fills.py parses them. `pmskills download trades-v1` and `trades-v2` (the
+exchanges' OrderFilled logs) and `pmskills download fee-refunds` (FeeRefunded logs) run
+`fetch_range` once per month folder (`month_range`).
 
 RAW/_manifest.jsonl gets one record per unit: block range, status, event count, eth_getLogs calls,
 extraction time, RPC endpoint, output path, output SHA-256 and timings. A unit whose calls keep
@@ -28,8 +28,8 @@ from pathlib import Path
 
 import polars as pl
 
-from pmskills.exchange_v2.contracts import LOG_SOURCES
-from pmskills.exchange_v2.rpc import RPC, block_ts, first_block_at
+from pmskills.contracts import LOG_SOURCES
+from pmskills.download.rpc import RPC, block_ts, first_block_at
 
 RAW_SCHEMA = {
     "address": pl.String, "topics": pl.List(pl.String), "data": pl.String,
@@ -41,7 +41,7 @@ _rpc: RPC | None = None
 
 
 def get_logs(
-    rpc: RPC, a: int, b: int, calls: list[int], source: str = "order_filled"
+    rpc: RPC, a: int, b: int, calls: list[int], source: str = "order_filled_v2"
 ) -> list[dict]:
     """All logs of `source` (`LOG_SOURCES`) in blocks [a, b], halving the range on errors."""
     flt = {"fromBlock": hex(a), "toBlock": hex(b), **LOG_SOURCES[source]}
@@ -158,7 +158,7 @@ def fetch_range(
     workers: int,
     out: str,
     on_unit: Callable[[dict], None] = lambda rec: None,
-    source: str = "order_filled",
+    source: str = "order_filled_v2",
 ) -> dict:
     """Fetch every missing unit of [start, end] of the logs of `source` into `out` with a pool of
     `workers` processes and return the run's summary; `on_unit` gets each unit's manifest record
@@ -281,7 +281,7 @@ def fetch_months(
     unit: int,
     workers: int,
     on_unit: Callable[[dict], None] = lambda rec: None,
-    source: str = "order_filled",
+    source: str = "order_filled_v2",
     last_month: datetime.date | None = None,
 ) -> list[Path]:
     """Fetch the logs of `source` of every month from `first_month` to `last_month` (default: the

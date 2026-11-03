@@ -1,5 +1,5 @@
 """Fetch every missing unit of a block range of exchange OrderFilled logs from the node, with
-`pmskills.exchange_v2.fetch.fetch_range`; print a progress line every 100 units and the run's
+`pmskills.download.logs.fetch_range`; print a progress line every 100 units and the run's
 summary as JSON. The POC's collector (run_week.sbatch, benchmarks/scale.sh); the pipeline fetches
 through `pmskills download`.
 
@@ -11,7 +11,7 @@ import json
 import sys
 import time
 
-from pmskills.exchange_v2.fetch import fetch_range
+from pmskills.download.logs import fetch_range
 
 
 def main() -> None:
