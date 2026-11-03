@@ -70,6 +70,11 @@ class DataPaths:
         return self.raw_dir / "trades"
 
     @property
+    def raw_trades_v1_dir(self) -> Path:
+        """Exchange V1 fills from the node, one folder of log units per month."""
+        return self.raw_dir / "trades_v1"
+
+    @property
     def raw_trades_exchange_v2_dir(self) -> Path:
         """Exchange V2 fills from a Polygon node, one folder per month, one file per block unit."""
         return self.raw_dir / "trades_exchange_v2"

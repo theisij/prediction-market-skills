@@ -11,6 +11,8 @@ Sources: github.com/Polymarket/ctf-exchange-v2 (README contract table, `src/exch
 OrderFilled per maker order plus one for the taker order, so a log is a fill, not a trade.
 """
 
+from pmskills.config import CTF_EXCHANGE, NEGRISK_EXCHANGE
+
 # Lower-case addresses, as eth_getLogs returns them.
 EXCHANGES: dict[str, str] = {
     "0xe111180000d2663c0091e4f400237545b87b996b": "ctf_v2",
@@ -41,9 +43,18 @@ ORDER_FILLED_SIG = (
 # cannot match.
 FEE_REFUNDED = "0xb608d2bf25d8b4b744ba23ce2ea9802ea955e216c064a62f42152fbf98958d24"
 FEE_REFUNDED_OLD = "0x18fe0464eb77016dc4e227eb0d690e4002756d82b442143bbfb874548952b5f2"
+# Exchange V1 (CTF and NegRisk exchanges, to the 2026-04-28 cutover; github.com/Polymarket/
+# ctf-exchange `src/exchange/interfaces/ITrading.sol`):
+#   OrderFilled(bytes32 indexed orderHash, address indexed maker, address indexed taker,
+#               uint256 makerAssetId, uint256 takerAssetId, uint256 makerAmountFilled,
+#               uint256 takerAmountFilled, uint256 fee)
+# An asset id of 0 is USDC.
+EXCHANGES_V1: dict[str, str] = {CTF_EXCHANGE: "ctf", NEGRISK_EXCHANGE: "negrisk"}
+ORDER_FILLED_V1 = "0xd0a08e8c493f9c94f29311604c9de1b4e8c8d4c06bd0c789af57f2d65bfec0f6"
 # eth_getLogs filters of the fetched log sources (fetch.py).
 LOG_SOURCES: dict[str, dict] = {
     "order_filled": {"address": list(EXCHANGES), "topics": [[ORDER_FILLED]]},
+    "order_filled_v1": {"address": list(EXCHANGES_V1), "topics": [[ORDER_FILLED_V1]]},
     "fee_refunded": {"topics": [[FEE_REFUNDED, FEE_REFUNDED_OLD]]},
 }
 # The seven non-indexed words of the data section, in order.

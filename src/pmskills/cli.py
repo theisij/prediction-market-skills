@@ -274,6 +274,24 @@ def run_download_trades_exchange_v2(paths: DataPaths, rpc: str, workers: int) ->
         )
 
 
+def run_download_trades_v1(paths: DataPaths, rpc: str, workers: int) -> None:
+    """Download the exchange V1 fills of every block unit not yet finished."""
+    with (
+        ui.stage("download trades-v1", paths.base_dir) as run,
+        ui.progress(None, "units") as advance,
+    ):
+        run.outputs = fetch_months(
+            rpc,
+            paths.raw_trades_v1_dir,
+            SAMPLE_START,
+            EXCHANGE_V2_UNIT,
+            workers,
+            lambda rec: advance(info=f"block {rec['last']:,}"),
+            source="order_filled_v1",
+            last_month=TRADES_LAST_DAY.replace(day=1),
+        )
+
+
 def refund_months(paths: DataPaths) -> tuple[date, date]:
     """The first and last month (their first days) of the downloaded exchange V1 days, whose fee
     refunds `process trades` needs; the sample's months when no day is downloaded."""
@@ -453,6 +471,23 @@ def download_trades_command(
     and a stopped day resumes from its .part file.
     """
     run_download_trades(ctx.obj, require_key(api_key), connections, first_day, last_day)
+
+
+@download_app.command("trades-v1")
+def download_trades_v1_command(
+    ctx: typer.Context,
+    rpc: Annotated[str, typer.Option(help="JSON-RPC URL of a Polygon node.")] = POLYGON_RPC_URL,
+    workers: Annotated[int, typer.Option(help="Block units fetched in parallel.")] = (
+        EXCHANGE_V2_WORKERS
+    ),
+) -> None:
+    """Exchange V1 fills (2023-01 to the 2026-04-28 cutover) from a Polygon node into
+    **raw/trades_v1/**, one folder per month, one file per unit of blocks.
+
+    Needs a node that serves eth_getLogs back to 2023 (see polygon_poc/). Finished units are never
+    requested again.
+    """
+    run_download_trades_v1(ctx.obj, rpc, workers)
 
 
 @download_app.command("trades-exchange-v2")
