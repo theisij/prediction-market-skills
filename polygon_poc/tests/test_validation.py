@@ -199,12 +199,13 @@ def test_decode_dir_in_batches_keeps_every_row_in_order(
 
 def test_compare_month_sorts_differences(tmp_path):
     """A fill the subgraph merged (same transaction and order), a fill with another fee and a fill
-    on one side only are each counted and shown; identical months pass."""
+    on one side only are each counted and shown, summed over the month's days; identical months
+    pass."""
     row = {"transactionHash": "0xt", "orderHash": "0xo", "timestamp": 1, "maker": "0xa",
            "taker": "0xb", "makerAssetId": "0", "takerAssetId": "11", "makerAmountFilled": 4,
            "takerAmountFilled": 10, "fee": 0}  # fmt: skip
     other = row | {"orderHash": "0xp"}
-    subgraph = [row, other, row | {"orderHash": "0xq"}]
+    subgraph = [row, other, row | {"orderHash": "0xq", "timestamp": 2 * 86400}]
     node = [row, row, other | {"fee": 1}]
     for name, rows in (("subgraph", subgraph), ("node", node)):
         (tmp_path / name).mkdir()

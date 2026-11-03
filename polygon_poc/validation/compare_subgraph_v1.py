@@ -11,7 +11,9 @@ The two sides are compared as multisets of whole rows (EXCEPT ALL), so a fill th
 merged shows even when its key (transactionHash, orderHash) repeats: the subgraph's record id is
 that key, so two fills of one order in one transaction would be one record there. A row on one
 side only is a field mismatch when its key is on the other side too, else a missing fill; up to 50
-examples of each are printed.
+examples of each are printed. A month is compared one UTC day at a time (a fill's two sides share
+its block's timestamp), so a month of 300M fills fits in memory; Parquet statistics skip the files
+outside each day.
 """
 
 import json
@@ -28,17 +30,44 @@ FIELDS = [
 ]  # fmt: skip
 KEY = ["transactionHash", "orderHash"]
 EXAMPLES = 50
+DAY = 86400
 
 
-def scan(folder: Path) -> str:
-    """A DuckDB scan of the parquet files of `folder`, in the compared columns."""
-    return f"select {', '.join(KEY + FIELDS)} from read_parquet({sql_path(folder / '*.parquet')})"
+def scan(folder: Path, lo: int, hi: int) -> str:
+    """A DuckDB scan of the fills of `folder` with lo <= timestamp < hi, in the compared columns."""
+    columns = ", ".join(KEY + FIELDS)
+    window = f"timestamp >= {lo} and timestamp < {hi}"
+    return f"select {columns} from read_parquet({sql_path(folder / '*.parquet')}) where {window}"
 
 
 def compare_month(con: duckdb.DuckDBPyConnection, subgraph: Path, node: Path) -> dict:
-    """Counts, one-sided rows and per-field mismatches of one month's fills."""
-    con.execute(f"create or replace temp table s as {scan(subgraph)}")
-    con.execute(f"create or replace temp table n as {scan(node)}")
+    """Counts, one-sided rows and per-field mismatches of one month's fills, summed over its UTC
+    days (`compare_window`); up to EXAMPLES examples of each kind."""
+    span = "select min(timestamp), max(timestamp) from read_parquet({})"
+    spans = [con.execute(span.format(sql_path(f / "*.parquet"))).fetchone() for f in (subgraph, node)]
+    stamps = [t for span in spans if span for t in span if t is not None]
+    out: dict = {}
+    for lo in range(min(stamps) // DAY * DAY, max(stamps) + 1, DAY) if stamps else []:
+        day = compare_window(con, subgraph, node, lo, lo + DAY)
+        for k, v in day.items():
+            if k not in out:
+                out[k] = v
+            elif k.startswith("examples"):
+                out[k] = (out[k] + v)[:EXAMPLES]
+            elif isinstance(v, dict):
+                out[k] = {f: out[k][f] + n for f, n in v.items()}
+            else:
+                out[k] += v
+    out["pass"] = out.get("only_subgraph", 0) == out.get("only_node", 0) == 0
+    return out
+
+
+def compare_window(
+    con: duckdb.DuckDBPyConnection, subgraph: Path, node: Path, lo: int, hi: int
+) -> dict:
+    """Counts, one-sided rows and per-field mismatches of the fills with lo <= timestamp < hi."""
+    con.execute(f"create or replace temp table s as {scan(subgraph, lo, hi)}")
+    con.execute(f"create or replace temp table n as {scan(node, lo, hi)}")
     con.execute("create or replace temp table only_s as select * from s except all select * from n")
     con.execute("create or replace temp table only_n as select * from n except all select * from s")
     key = ", ".join(KEY)
@@ -79,7 +108,6 @@ def compare_month(con: duckdb.DuckDBPyConnection, subgraph: Path, node: Path) ->
     }
     both = ", ".join(f"s.{f} as {f}_subgraph, n.{f} as {f}_node" for f in FIELDS)
     out["examples_mismatch"] = rows(f"select {key}, {both} {pairs} order by {key} limit {EXAMPLES}")
-    out["pass"] = out["only_subgraph"] == out["only_node"] == 0
     return out
 
 
