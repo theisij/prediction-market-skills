@@ -13,6 +13,7 @@ pipeline is in [docs/guide.md](docs/guide.md).
 | `README.md` | The goal, the target output, the skill test, the to-do list and the decisions taken. Read it first. |
 | `CONTRIBUTING.md` | This file: the repository map and the development process. |
 | `LICENSE` | The MIT license of the code. |
+| `DATA_LICENSE` | The CC BY-NC 4.0 license of the classification files. |
 | `CITATION.cff` | How to cite the project (the paper); GitHub's "Cite this repository" button reads it. |
 | `CLAUDE.md` | The conventions for Claude Code sessions: commands, pipeline, settled decisions, legacy details worth porting. Also the most complete list of the project's rules, so worth reading by hand. |
 | `CHANGELOG.md` | Changes to the code, by semantic version (below). |

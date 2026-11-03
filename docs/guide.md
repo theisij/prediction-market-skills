@@ -195,6 +195,10 @@ date, each event counted on its markets resolved by then:
 | `p` | p-value of the skill test (1000 sign draws) |
 | `class` | `skilled` (p < 0.05), `anti-skilled` (p > 0.95), both only with at least 10 events; otherwise `lucky` (PnL > 0) or `unlucky` |
 
+The files are licensed under CC BY-NC 4.0 ([`DATA_LICENSE`](../DATA_LICENSE)); if you use them, cite the paper
+(see the [README](../README.md)). `class` is the outcome of a statistical test on trading records, not an
+assessment of a person.
+
 ### `run`
 
 The whole pipeline but the node downloads in one command: `download markets`, `process` and
