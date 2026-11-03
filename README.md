@@ -192,3 +192,8 @@ October 2026, checked against the paper's numbers):
 Sanitization: the Graph API keys hard-coded in `polymarket_download.ipynb` were replaced by
 `os.environ["GRAPH_API_KEY"]`, `download_uma_events.py` reads `ETHERSCAN_API_KEY` from the
 environment (see `.env.example`), and all notebook outputs were cleared.
+
+## License
+
+The code is released under the MIT license ([LICENSE](LICENSE)). The license of the classification files
+is to be decided (#27).
