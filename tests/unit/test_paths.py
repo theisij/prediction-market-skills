@@ -52,10 +52,10 @@ def test_raw_markets_dir_is_under_raw(tmp_path: Path) -> None:
 
 
 @pytest.mark.unit
-def test_raw_trades_dir_is_under_raw(tmp_path: Path) -> None:
-    """The trades download writes inside the raw folder."""
+def test_raw_trades_dirs_are_under_raw(tmp_path: Path) -> None:
+    """The trades downloads write inside the raw folder."""
     paths = DataPaths(tmp_path)
-    assert paths.raw_trades_dir.parent == paths.raw_dir
+    assert paths.raw_trades_v1_dir.parent == paths.raw_trades_v2_dir.parent == paths.raw_dir
 
 
 @pytest.mark.unit
@@ -67,16 +67,15 @@ def test_interim_trades_dir_is_under_interim(tmp_path: Path) -> None:
 
 @pytest.mark.unit
 def test_converted_raw_files_mirror_their_raw_folders(tmp_path: Path) -> None:
-    """A raw exchange V1 day and exchange V2 unit convert to files of the same month in interim."""
+    """A raw exchange V1 or V2 unit converts to the file of the same layer, month and name in
+    interim."""
     paths = DataPaths(tmp_path)
-    day = paths.raw_trades_dir / "2024-01" / "trades_2024-01-31.jsonl.gz"
-    unit = paths.raw_trades_exchange_v2_dir / "2026-05" / "0000000001_0000001000.parquet"
-    assert paths.exchange_v1_day_file(day) == (
-        tmp_path / "interim" / "trades_exchange_v1" / "2024-01" / "trades_2024-01-31.parquet"
-    )
-    assert paths.exchange_v2_unit_file(unit) == (
-        tmp_path / "interim" / "trades_exchange_v2" / "2026-05" / "0000000001_0000001000.parquet"
-    )
+    for raw, layer in [(paths.raw_trades_v1_dir, "trades_v1"), (paths.raw_trades_v2_dir, "trades_v2")]:
+        unit = raw / "2026-04" / "0000000001_0000001000.parquet"
+        assert paths.unit_file(unit) == (
+            tmp_path / "interim" / layer / "2026-04" / "0000000001_0000001000.parquet"
+        )
+        assert paths.unit_file(unit).parent.parent == getattr(paths, f"interim_{layer}_dir")
 
 
 @pytest.mark.unit

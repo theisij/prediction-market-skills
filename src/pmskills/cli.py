@@ -5,13 +5,10 @@ Each stage runs in a `ui.stage`, which prints its inputs, its outputs and its ti
 """
 
 import math
-import os
-import sys
-from collections.abc import Callable
 from datetime import UTC, date, datetime
 from importlib.metadata import version
 from pathlib import Path
-from typing import Annotated, TypeVar
+from typing import Annotated
 
 import typer
 from rich.table import Table
@@ -20,37 +17,32 @@ from typer.core import TyperGroup
 from pmskills import ui
 from pmskills.config import (
     BUILD_VERSIONS,
-    EXCHANGE_V2_FIRST_MONTH,
-    EXCHANGE_V2_UNIT,
-    EXCHANGE_V2_WORKERS,
-    GRAPH_CONNECTIONS,
+    NODE_UNIT,
+    NODE_WORKERS,
     POLYGON_RPC_URL,
     SAMPLE_START,
-    TRADES_LAST_DAY,
+    TRADES_V1_LAST_DAY,
+    TRADES_V2_FIRST_MONTH,
 )
-from pmskills.download import trades
+from pmskills.download.logs import fetch_months, manifest_logs
 from pmskills.download.markets import download_markets, make_session
-from pmskills.exchange_v2.fetch import fetch_months, manifest_logs
 from pmskills.monthly import month_end, write_classifications
-from pmskills.paths import (
-    DEFAULT_DATA_DIR,
-    ENV_FILE,
-    DataPaths,
-    is_current,
-    rebuilt_since,
-    start_rebuild,
-)
+from pmskills.paths import DEFAULT_DATA_DIR, DataPaths, is_current, rebuilt_since, start_rebuild
 from pmskills.process.account_events import process_account_events
 from pmskills.process.markets import process_markets
-from pmskills.process.trades import month_inputs, month_sources, process_trades, stale
+from pmskills.process.trades import (
+    month_inputs,
+    month_sources,
+    month_units,
+    process_trades,
+    stale,
+)
 
-T = TypeVar("T")
-
-SETUP, PIPELINE, INSPECT = "Setup", "Pipeline", "Inspect"
+PIPELINE, INSPECT = "Pipeline", "Inspect"
 PROCESS_STEPS = ["process markets", "process trades", "process account-events"]
 # The layers (config.BUILD_VERSIONS) that `process markets` and `process trades` build
 MARKET_LAYERS = ["markets"]
-TRADE_LAYERS = ["trades_exchange_v1", "trades_exchange_v2", "trades"]
+TRADE_LAYERS = ["trades_v1", "trades_v2", "trades"]
 FOOTERS = "footers"  # a status row counted from the Parquet footers of its files
 
 
@@ -59,7 +51,7 @@ class PipelineOrder(TyperGroup):
 
     def list_commands(self, ctx: object) -> list[str]:
         """The command names, in pipeline order."""
-        order = ["connect", "download", "process", "classify", "run", "status"]
+        order = ["download", "process", "classify", "run", "status"]
         return sorted(self.commands, key=lambda c: order.index(c) if c in order else len(order))
 
 
@@ -70,7 +62,7 @@ app = typer.Typer(
     add_completion=False,
     rich_markup_mode="markdown",
     context_settings={"help_option_names": ["-h", "--help"]},
-    # Never print frame locals in a traceback: a frame may hold the Graph API key.
+    # Never print frame locals in a traceback: frames hold whole tables.
     pretty_exceptions_show_locals=False,
 )
 download_app = typer.Typer(help="Download raw data into **raw/**.", no_args_is_help=True)
@@ -111,25 +103,15 @@ WINDOW_HELP = (
 )
 EndDateMin = Annotated[date | None, day_option(WINDOW_HELP)]
 EndDateMax = Annotated[date | None, day_option(WINDOW_HELP.replace("after", "before"))]
-ApiKey = Annotated[
-    str | None,
-    typer.Option(
-        envvar="GRAPH_API_KEY",
-        show_default=False,
-        help="The Graph gateway key. Read from GRAPH_API_KEY or the repo's .env; asked for on a "
-        "terminal when missing.",
-    ),
-]
-Connections = Annotated[int, typer.Option(help="Days downloaded in parallel.")]
 Force = Annotated[
     bool, typer.Option("--force", help="Rebuild every output, the converted raw files included.")
 ]
-FirstDay = Annotated[date, day_option("First day of fills.")]
-LastDay = Annotated[date, day_option("Last day of fills.")]
 LastMonth = Annotated[
     date | None,
     month_end_option("Last month-end to write. Default: the last complete month of trades."),
 ]
+Rpc = Annotated[str, typer.Option(help="JSON-RPC URL of a Polygon node.")]
+Workers = Annotated[int, typer.Option(help="Block units fetched in parallel.")]
 SampleLast = Annotated[
     date | None,
     month_end_option(
@@ -138,95 +120,6 @@ SampleLast = Annotated[
         "Default: the full table."
     ),
 ]
-
-
-def load_env(path: Path) -> None:
-    """Set the variables of a .env file that are not set already; a missing file sets nothing."""
-    if not path.exists():
-        return
-    for line in path.read_text().splitlines():
-        name, sep, value = line.partition("=")
-        name, value = name.strip(), value.strip().strip("'\"")
-        if sep and value and name and not name.startswith("#"):
-            os.environ.setdefault(name, value)
-
-
-def save_key(path: Path, key: str) -> None:
-    """Set GRAPH_API_KEY in the .env file at `path`, keeping its other lines, and make the file
-    readable by its owner only."""
-    lines = path.read_text().splitlines() if path.exists() else []
-    lines = [line for line in lines if not line.startswith("GRAPH_API_KEY=")]
-    lines.append(f"GRAPH_API_KEY={key}")
-    with os.fdopen(os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "w") as f:
-        f.write("\n".join(lines) + "\n")
-    path.chmod(0o600)
-
-
-def remove_key(path: Path) -> str | None:
-    """Remove GRAPH_API_KEY from the .env file at `path`, keeping its other lines; return the key
-    removed, or None if there was none."""
-    lines = path.read_text().splitlines() if path.exists() else []
-    removed = [line for line in lines if line.startswith("GRAPH_API_KEY=")]
-    if not removed:
-        return None
-    with os.fdopen(os.open(path, os.O_WRONLY | os.O_TRUNC), "w") as f:
-        f.write("".join(line + "\n" for line in lines if line not in removed))
-    return removed[-1].partition("=")[2].strip().strip("'\"")
-
-
-def check_key(key: str) -> None:
-    """Check the key with one query, with a spinner; a refused key exits with status 1."""
-    with ui.console.status("checking the key…"):
-        check(lambda: trades.check_key(trades.make_session(key), trades.V1_URL))
-    ui.console.print("[green]✓[/] key accepted")
-
-
-def interactive() -> bool:
-    """Whether someone can answer a prompt: standard input is a terminal."""
-    return sys.stdin.isatty()
-
-
-def ask_key(confirm_save: bool = True) -> str:
-    """Ask for the key with hidden input, check it with one query, and save it to .env, after
-    asking if `confirm_save`. An empty answer returns an empty key."""
-    ui.console.print(
-        "GRAPH_API_KEY is not set. Create a key in Subgraph Studio "
-        "(https://thegraph.com/studio/, API Keys); see docs/guide.md."
-    )
-    key = typer.prompt("Graph API key (hidden)", hide_input=True, default="", show_default=False)
-    key = key.strip()
-    if not key:
-        return ""
-    check_key(key)
-    save = f"Save it to {ENV_FILE} (readable by you only)?"
-    if not confirm_save or typer.confirm(save, default=True):
-        save_key(ENV_FILE, key)
-        ui.console.print(f"[green]✓[/] saved to {ENV_FILE}")
-    return key
-
-
-def check(call: Callable[[], T]) -> T:
-    """The result of `call`; a FatalError (refused key or billing, malformed response) is printed
-    as one line and exits with status 1, without a traceback."""
-    try:
-        return call()
-    except trades.FatalError as e:
-        ui.console.print(f"[bold red]✗ {e}[/]")
-        raise typer.Exit(1) from e
-
-
-def require_key(api_key: str | None) -> str:
-    """The key from --api-key, the environment or .env; asked for on a terminal when missing.
-    Without one, a usage error that says how to set it, before anything is downloaded."""
-    if not api_key and interactive():
-        api_key = ask_key()
-    if not api_key:
-        raise typer.BadParameter(
-            f"GRAPH_API_KEY is not set: put GRAPH_API_KEY=... in {ENV_FILE} "
-            "or run on a terminal to be asked for it (see docs/guide.md)",
-            param_hint="--api-key",
-        )
-    return api_key
 
 
 def run_download_markets(
@@ -244,31 +137,17 @@ def run_download_markets(
         run.outputs = list(files.values())
 
 
-def run_download_trades(
-    paths: DataPaths, api_key: str, connections: int, first_day: date, last_day: date
-) -> None:
-    """Download the fills of every day not yet finished."""
-    with ui.stage("download trades", paths.base_dir) as run:
-        session = trades.make_session(api_key, connections)
-        days = check(
-            lambda: trades.download_trades(
-                paths, session, first_day, last_day, connections=connections
-            )
-        )
-        run.outputs = [trades.day_file(paths.raw_trades_dir, d) for d in days]
-
-
-def run_download_trades_exchange_v2(paths: DataPaths, rpc: str, workers: int) -> None:
+def run_download_trades_v2(paths: DataPaths, rpc: str, workers: int) -> None:
     """Download the exchange V2 fills of every block unit not yet finished."""
     with (
-        ui.stage("download trades-exchange-v2", paths.base_dir) as run,
+        ui.stage("download trades-v2", paths.base_dir) as run,
         ui.progress(None, "units") as advance,
     ):
         run.outputs = fetch_months(
             rpc,
-            paths.raw_trades_exchange_v2_dir,
-            EXCHANGE_V2_FIRST_MONTH,
-            EXCHANGE_V2_UNIT,
+            paths.raw_trades_v2_dir,
+            TRADES_V2_FIRST_MONTH,
+            NODE_UNIT,
             workers,
             lambda rec: advance(info=f"block {rec['last']:,}"),
         )
@@ -284,27 +163,17 @@ def run_download_trades_v1(paths: DataPaths, rpc: str, workers: int) -> None:
             rpc,
             paths.raw_trades_v1_dir,
             SAMPLE_START,
-            EXCHANGE_V2_UNIT,
+            NODE_UNIT,
             workers,
             lambda rec: advance(info=f"block {rec['last']:,}"),
             source="order_filled_v1",
-            last_month=TRADES_LAST_DAY.replace(day=1),
+            last_month=TRADES_V1_LAST_DAY.replace(day=1),
         )
-
-
-def refund_months(paths: DataPaths) -> tuple[date, date]:
-    """The first and last month (their first days) of the downloaded exchange V1 days, whose fee
-    refunds `process trades` needs; the sample's months when no day is downloaded."""
-    months = [m for m, (files, _, _) in month_inputs(paths).items() if files]
-    if not months:
-        return SAMPLE_START, TRADES_LAST_DAY.replace(day=1)
-    return date.fromisoformat(f"{months[0]}-01"), date.fromisoformat(f"{months[-1]}-01")
 
 
 def run_download_fee_refunds(paths: DataPaths, rpc: str, workers: int) -> None:
     """Download the exchange V1 fee refunds of every block unit not yet finished, for the months
-    of the downloaded exchange V1 days."""
-    first, last = refund_months(paths)
+    of exchange V1 fills."""
     with (
         ui.stage("download fee-refunds", paths.base_dir) as run,
         ui.progress(None, "units") as advance,
@@ -312,12 +181,12 @@ def run_download_fee_refunds(paths: DataPaths, rpc: str, workers: int) -> None:
         run.outputs = fetch_months(
             rpc,
             paths.raw_fee_refunds_dir,
-            first,
-            EXCHANGE_V2_UNIT,
+            SAMPLE_START,
+            NODE_UNIT,
             workers,
             lambda rec: advance(info=f"block {rec['last']:,}"),
             source="fee_refunded",
-            last_month=last,
+            last_month=TRADES_V1_LAST_DAY.replace(day=1),
         )
 
 
@@ -337,9 +206,9 @@ def run_process_markets(paths: DataPaths) -> None:
 def run_process_trades(paths: DataPaths) -> None:
     """Build the trade table."""
     inputs = [
-        paths.raw_trades_dir,
+        paths.raw_trades_v1_dir,
         paths.raw_fee_refunds_dir,
-        paths.raw_trades_exchange_v2_dir,
+        paths.raw_trades_v2_dir,
         paths.interim_markets_file,
     ]
     with ui.stage("process trades", paths.base_dir, inputs) as run:
@@ -397,53 +266,17 @@ def main(
 ) -> None:
     """Monthly skill classification of Polymarket accounts.
 
-    Run the stages in order: **download markets**, **download trades**,
-    **process**, **classify** (or all of them with **run**). Every stage resumes
-    where the last run stopped. See docs/guide.md.
+    Run the stages in order: **download markets**, the node downloads **download trades-v1**,
+    **trades-v2** and **fee-refunds**, **process**, **classify** (or markets, process and classify
+    with **run**). Every stage resumes where the last run stopped. See docs/guide.md.
     """
     ui.setup_logging(verbose)
-    load_env(ENV_FILE)
     ctx.obj = DataPaths(data_dir)
     home = Path.home()
     shown = f"~/{data_dir.relative_to(home)}" if data_dir.is_relative_to(home) else data_dir
     ui.console.print(
         f"[bold {ui.ACCENT}]◆ pmskills[/] [dim]{version('pmskills')} · {shown}[/]", highlight=False
     )
-
-
-@app.command("connect", rich_help_panel=SETUP)
-def connect_command(
-    reset: Annotated[
-        bool, typer.Option("--reset", "-r", help="Remove the key saved in the repo's .env.")
-    ] = False,
-) -> None:
-    """Check the Graph API key, or enter it, or reset it.
-
-    With a key set (GRAPH_API_KEY or the repo's .env), checks it with one query. Without one,
-    asks for it with hidden input, checks it and saves it to the repo's .env, readable by you
-    only. **--reset** removes the saved key; run **connect** again to enter a new one.
-    """
-    if reset:
-        removed = remove_key(ENV_FILE)
-        if removed is None:
-            ui.console.print(f"no key saved in {ENV_FILE}")
-        else:
-            ui.console.print(f"[green]✓[/] key removed from {ENV_FILE}")
-        # .env was read at startup; a different value in the environment came from the shell
-        shell = os.environ.get("GRAPH_API_KEY")
-        if shell and shell != removed:
-            ui.console.print(
-                "[yellow]GRAPH_API_KEY is also set in your shell: `unset GRAPH_API_KEY`"
-            )
-        return
-    key = os.environ.get("GRAPH_API_KEY")
-    if key:
-        check_key(key)
-        return
-    if not interactive() or not ask_key(confirm_save=False):
-        raise typer.BadParameter(
-            "no key: run `pmskills connect` on a terminal to enter it", param_hint="key"
-        )
 
 
 @download_app.command("markets")
@@ -457,29 +290,11 @@ def download_markets_command(
     run_download_markets(ctx.obj, end_date_min, end_date_max)
 
 
-@download_app.command("trades")
-def download_trades_command(
-    ctx: typer.Context,
-    api_key: ApiKey = None,
-    connections: Connections = GRAPH_CONNECTIONS,
-    first_day: FirstDay = SAMPLE_START,
-    last_day: LastDay = TRADES_LAST_DAY,
-) -> None:
-    """Exchange V1 fills from the Polymarket subgraph into **raw/trades/**, one file per day.
-
-    Needs GRAPH_API_KEY; the gateway bills per query. Finished days are never requested again,
-    and a stopped day resumes from its .part file.
-    """
-    run_download_trades(ctx.obj, require_key(api_key), connections, first_day, last_day)
-
-
 @download_app.command("trades-v1")
 def download_trades_v1_command(
     ctx: typer.Context,
-    rpc: Annotated[str, typer.Option(help="JSON-RPC URL of a Polygon node.")] = POLYGON_RPC_URL,
-    workers: Annotated[int, typer.Option(help="Block units fetched in parallel.")] = (
-        EXCHANGE_V2_WORKERS
-    ),
+    rpc: Rpc = POLYGON_RPC_URL,
+    workers: Workers = NODE_WORKERS,
 ) -> None:
     """Exchange V1 fills (2023-01 to the 2026-04-28 cutover) from a Polygon node into
     **raw/trades_v1/**, one folder per month, one file per unit of blocks.
@@ -490,30 +305,26 @@ def download_trades_v1_command(
     run_download_trades_v1(ctx.obj, rpc, workers)
 
 
-@download_app.command("trades-exchange-v2")
-def download_trades_exchange_v2_command(
+@download_app.command("trades-v2")
+def download_trades_v2_command(
     ctx: typer.Context,
-    rpc: Annotated[str, typer.Option(help="JSON-RPC URL of a Polygon node.")] = POLYGON_RPC_URL,
-    workers: Annotated[int, typer.Option(help="Block units fetched in parallel.")] = (
-        EXCHANGE_V2_WORKERS
-    ),
+    rpc: Rpc = POLYGON_RPC_URL,
+    workers: Workers = NODE_WORKERS,
 ) -> None:
-    """Exchange V2 fills from a Polygon node into **raw/trades_exchange_v2/**, one folder per
-    month, one file per unit of blocks, up to the node's finalized block.
+    """Exchange V2 fills (from 2026-04) from a Polygon node into **raw/trades_v2/**, one folder
+    per month, one file per unit of blocks, up to the node's finalized block.
 
     Needs a node that serves eth_getLogs over the whole range (see polygon_poc/); public
     endpoints cap it. Finished units are never requested again.
     """
-    run_download_trades_exchange_v2(ctx.obj, rpc, workers)
+    run_download_trades_v2(ctx.obj, rpc, workers)
 
 
 @download_app.command("fee-refunds")
 def download_fee_refunds_command(
     ctx: typer.Context,
-    rpc: Annotated[str, typer.Option(help="JSON-RPC URL of a Polygon node.")] = POLYGON_RPC_URL,
-    workers: Annotated[int, typer.Option(help="Block units fetched in parallel.")] = (
-        EXCHANGE_V2_WORKERS
-    ),
+    rpc: Rpc = POLYGON_RPC_URL,
+    workers: Workers = NODE_WORKERS,
 ) -> None:
     """Exchange V1 fee refunds (FeeRefunded logs) from a Polygon node into **raw/fee_refunds/**,
     one folder per month of exchange V1 fills, one file per unit of blocks. `process trades` nets
@@ -548,9 +359,9 @@ def process_markets_command(ctx: typer.Context, force: Force = False) -> None:
 
 @process_app.command("trades")
 def process_trades_command(ctx: typer.Context, force: Force = False) -> None:
-    """The trade table, **interim/trades/YYYY-MM.parquet**, from **raw/trades/**,
-    **raw/trades_exchange_v2/** and the market table. Days still downloading are left out; months
-    whose file is newer than their inputs are kept."""
+    """The trade table, **interim/trades/YYYY-MM.parquet**, from **raw/trades_v1/**,
+    **raw/fee_refunds/**, **raw/trades_v2/** and the market table; months whose file is newer than
+    their inputs are kept."""
     if force or ctx.meta["force"]:
         force_rebuild(ctx.obj, TRADE_LAYERS)
     run_process_trades(ctx.obj)
@@ -573,23 +384,17 @@ def classify_command(ctx: typer.Context, last: LastMonth = None) -> None:
 @app.command("run", rich_help_panel=PIPELINE)
 def run_command(
     ctx: typer.Context,
-    api_key: ApiKey = None,
-    connections: Connections = GRAPH_CONNECTIONS,
     end_date_min: EndDateMin = None,
     end_date_max: EndDateMax = None,
-    first_day: FirstDay = SAMPLE_START,
-    last_day: LastDay = TRADES_LAST_DAY,
     last: LastMonth = None,
 ) -> None:
-    """The whole pipeline but the node downloads: download markets and trades, process, classify,
-    with a task list of every stage and its time. Run `download fee-refunds` and
-    `download trades-exchange-v2` in a node job first; `process` stops without the refunds."""
+    """The whole pipeline but the node downloads: download markets, process, classify, with a
+    task list of every stage and its time. Run `download trades-v1`, `trades-v2` and
+    `fee-refunds` in a node job first; `process` stops at a month with missing units."""
     paths: DataPaths = ctx.obj
-    key = require_key(api_key)  # before any download, so a missing key stops nothing midway
-    names = ["download markets", "download trades", *PROCESS_STEPS, "classify"]
+    names = ["download markets", *PROCESS_STEPS, "classify"]
     with ui.steps(names):
         run_download_markets(paths, end_date_min, end_date_max)
-        run_download_trades(paths, key, connections, first_day, last_day)
         run_process(paths)
         run_classify(paths, last)
 
@@ -642,10 +447,13 @@ def trade_table_state(paths: DataPaths, month_files: list[Path], since: float) -
     if since == math.inf:
         return "[yellow]stale"
     market_table = [paths.interim_markets_file] if paths.interim_markets_file.exists() else []
-    for month, (files, refund_dir, v2_dir) in month_inputs(paths).items():
-        v2_units = sorted(v2_dir.glob("*.parquet")) if v2_dir else []
-        days, refund_files, units = month_sources(paths, files, refund_dir, v2_units)
-        inputs = [*market_table, *days, *refund_files, *units]
+    months = month_inputs(paths)
+    units = month_units(months)
+    for month, (_, refund_dir, _) in months.items():
+        v1_files, refund_files, v2_files = month_sources(
+            paths, units[month][0], refund_dir, units[month][1]
+        )
+        inputs = [*market_table, *v1_files, *refund_files, *v2_files]
         out = paths.interim_trades_dir / f"{month}.parquet"
         if not all(f.exists() for f in inputs) or not is_current(out, inputs, since):
             return "[yellow]stale"
@@ -669,32 +477,21 @@ def status_command(ctx: typer.Context) -> None:
     rows, which would mean opening thousands of footers."""
     paths: DataPaths = ctx.obj
     raw_markets = sorted(paths.raw_markets_dir.glob("*.jsonl.gz"))
-    raw_trades = sorted(paths.raw_trades_dir.glob("*/trades_*.jsonl.gz"))
-    parts = list(paths.raw_trades_dir.glob("*/trades_*.jsonl.part"))
-    raw_v2 = sorted(paths.raw_trades_exchange_v2_dir.glob("*/*.parquet"))
+    raw_v1 = sorted(paths.raw_trades_v1_dir.glob("*/*.parquet"))
+    raw_v2 = sorted(paths.raw_trades_v2_dir.glob("*/*.parquet"))
     raw_refunds = sorted(paths.raw_fee_refunds_dir.glob("*/*.parquet"))
     markets = [f for f in [paths.interim_markets_file] if f.exists()]
-    v1_days = sorted(paths.interim_trades_exchange_v1_dir.glob("*/trades_*.parquet"))
-    v2_units = sorted(paths.interim_trades_exchange_v2_dir.glob("*/*.parquet"))
+    v1_units = sorted(paths.interim_trades_v1_dir.glob("*/*.parquet"))
+    v2_units = sorted(paths.interim_trades_v2_dir.glob("*/*.parquet"))
     month_files = sorted(paths.interim_trades_dir.glob("*.parquet"))
     account_events = [f for f in [paths.interim_account_events_file] if f.exists()]
     classifications = sorted(paths.processed_dir.glob("classification_*.parquet"))
-    n_days = (TRADES_LAST_DAY - SAMPLE_START).days + 1
-    trades_state = state(raw_trades, [])
-    if parts:
-        trades_state = f"[yellow]{len(parts)} days in progress"
-    elif raw_trades and len(raw_trades) < n_days:
-        trades_state = f"[yellow]{len(raw_trades)}/{n_days} days"
     since = {layer: rebuilt_since(paths, layer) for layer in BUILD_VERSIONS}
     markets_state = state(markets, raw_markets, since["markets"])
-    v1_state = converted_state(
-        [(f, paths.exchange_v1_day_file(f)) for f in raw_trades], since["trades_exchange_v1"]
-    )
-    v2_state = converted_state(
-        [(f, paths.exchange_v2_unit_file(f)) for f in raw_v2], since["trades_exchange_v2"]
-    )
+    v1_state = converted_state([(f, paths.unit_file(f)) for f in raw_v1], since["trades_v1"])
+    v2_state = converted_state([(f, paths.unit_file(f)) for f in raw_v2], since["trades_v2"])
     built_from = [markets_state]  # a converted layer counts when it has raw files to convert
-    if raw_trades:
+    if raw_v1:
         built_from.append(v1_state)
     if raw_v2:
         built_from.append(v2_state)
@@ -703,14 +500,13 @@ def status_command(ctx: typer.Context) -> None:
     # rows: FOOTERS counts them in the Parquet footers, None shows none (thousands of footers)
     layers = [
         ("raw/markets", raw_markets, latest(raw_markets), state(raw_markets, []), FOOTERS),
-        ("raw/trades", raw_trades, latest(raw_trades), trades_state, FOOTERS),
-        ("raw/trades_exchange_v2", raw_v2, modified(raw_v2), state(raw_v2, []),
-         unit_rows(raw_v2)),
+        ("raw/trades_v1", raw_v1, modified(raw_v1), state(raw_v1, []), unit_rows(raw_v1)),
+        ("raw/trades_v2", raw_v2, modified(raw_v2), state(raw_v2, []), unit_rows(raw_v2)),
         ("raw/fee_refunds", raw_refunds, modified(raw_refunds), state(raw_refunds, []),
          unit_rows(raw_refunds)),
         ("interim/markets", markets, modified(markets), markets_state, FOOTERS),
-        ("interim/trades_exchange_v1", v1_days, latest(v1_days), v1_state, None),
-        ("interim/trades_exchange_v2", v2_units, modified(v2_units), v2_state, None),
+        ("interim/trades_v1", v1_units, modified(v1_units), v1_state, None),
+        ("interim/trades_v2", v2_units, modified(v2_units), v2_state, None),
         ("interim/trades", month_files, latest(month_files), month_state, FOOTERS),
         ("interim/account_events", account_events, modified(account_events), events_state, FOOTERS),
         ("processed", classifications, latest(classifications),
@@ -726,7 +522,3 @@ def status_command(ctx: typer.Context) -> None:
         rows_text = f"{rows:,}" if rows is not None else ""
         table.add_row(name, str(n), ui.size(n_bytes), rows_text, newest, flag)
     ui.console.print(table)
-    if os.environ.get("GRAPH_API_KEY"):
-        ui.console.print("GRAPH_API_KEY  [green]set")
-    else:
-        ui.console.print("GRAPH_API_KEY  [red]not set[/] (needed by download trades)")

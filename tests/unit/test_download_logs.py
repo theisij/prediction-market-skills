@@ -1,19 +1,22 @@
-"""Tests for pmskills.exchange_v2: decoding, adaptive eth_getLogs splitting, the guards that keep
-units valid, and the month grid."""
+"""Tests for pmskills.download.logs and rpc: adaptive eth_getLogs splitting, the filter of each
+log source, the guards that keep units valid, the month grid and the manifests."""
 
 import json
 from datetime import UTC, date, datetime
 from pathlib import Path
 
-import duckdb
-import polars as pl
 import pytest
 
-from pmskills.exchange_v2 import fetch
-from pmskills.exchange_v2.contracts import EXCHANGES, FEE_REFUNDED, FEE_REFUNDED_OLD, ORDER_FILLED
-from pmskills.exchange_v2.decode import decimal_ids, decode, finish, refunds_sql
-from pmskills.exchange_v2.fetch import (
-    RAW_SCHEMA,
+from pmskills.contracts import (
+    EXCHANGES_V1,
+    EXCHANGES_V2,
+    FEE_REFUNDED,
+    FEE_REFUNDED_OLD,
+    ORDER_FILLED_V1,
+    ORDER_FILLED_V2,
+)
+from pmskills.download import logs as fetch
+from pmskills.download.logs import (
     check_range,
     failed_units,
     fetch_months,
@@ -26,102 +29,7 @@ from pmskills.exchange_v2.fetch import (
     unit_name,
     units,
 )
-from pmskills.exchange_v2.rpc import RPC, RPCError
-
-CTF = "0xe111180000d2663c0091e4f400237545b87b996b"
-TOKEN = 2**255 + 5  # needs all 256 bits
-
-
-def word(x: int) -> str:
-    """One 32-byte ABI word, hex without 0x."""
-    return f"{x:064x}"
-
-
-def raw_log(maker_amount: int = 1_000_000) -> dict:
-    """An OrderFilled log as eth_getLogs returns it."""
-    return {
-        "address": CTF,
-        "topics": [ORDER_FILLED, "0x" + "11" * 32, "0x" + "0" * 24 + "aa" * 20, "0x" + "0" * 24 + "bb" * 20],
-        "data": "0x" + word(1) + word(TOKEN) + word(maker_amount) + word(2_000_000) + word(3)
-        + "cc" * 32 + "dd" * 32,
-        "blockNumber": hex(90130537), "blockHash": "0x" + "ee" * 32, "blockTimestamp": hex(1783900801),
-        "transactionHash": "0x" + "ff" * 32, "transactionIndex": "0x4", "logIndex": "0x7",
-        "removed": False,
-    }  # fmt: skip
-
-
-def decoded(tmp_path: Path, logs: list[dict]) -> pl.DataFrame:
-    """Write logs as one raw unit file and decode it (`decode`, `finish`)."""
-    pl.DataFrame(logs, schema=RAW_SCHEMA).write_parquet(tmp_path / unit_name(1, 2))
-    return finish(decode(pl.scan_parquet(tmp_path / unit_name(1, 2))).collect())
-
-
-@pytest.mark.unit
-def test_decode_fields(tmp_path: Path) -> None:
-    row = decoded(tmp_path, [raw_log()]).row(0, named=True)
-    assert row["block_number"] == 90130537
-    assert row["block_timestamp"].timestamp() == 1783900801
-    assert (row["transaction_index"], row["log_index"]) == (4, 7)
-    assert row["exchange"] == "ctf_v2"
-    assert (row["maker"], row["taker"]) == ("0x" + "aa" * 20, "0x" + "bb" * 20)
-    assert row["side"] == 1
-    assert row["token_id"] == str(TOKEN)
-    assert (row["maker_amount_filled"], row["taker_amount_filled"], row["fee"]) == (
-        1_000_000,
-        2_000_000,
-        3,
-    )
-    assert (row["builder"], row["metadata"]) == ("0x" + "cc" * 32, "0x" + "dd" * 32)
-
-
-@pytest.mark.unit
-def test_decode_keeps_block_and_log_order_across_unit_files(tmp_path: Path) -> None:
-    """Logs of several unit files read in one scan come out sorted by block and log index."""
-    units = {(5, 8): [(6, 2), (5, 0), (6, 1)], (1, 4): [(4, 0), (2, 3)]}
-    for (first, last), keys in units.items():
-        logs = [raw_log() | {"blockNumber": hex(b), "logIndex": hex(i)} for b, i in keys]
-        pl.DataFrame(logs, schema=RAW_SCHEMA).write_parquet(tmp_path / unit_name(first, last))
-    df = finish(decode(pl.scan_parquet(tmp_path / "*.parquet")).collect())
-    assert df.select("block_number", "log_index").rows() == [(2, 3), (4, 0), (5, 0), (6, 1), (6, 2)]
-
-
-@pytest.mark.unit
-def test_decode_amount_beyond_int64_fails(tmp_path: Path) -> None:
-    with pytest.raises(ValueError, match="beyond Int64"):
-        decoded(tmp_path, [raw_log(maker_amount=2**64)])
-
-
-@pytest.mark.unit
-def test_refunds_sql(tmp_path: Path) -> None:
-    """A refund of the new module gives its order hash (topic 1) and refund (data word 2); one of
-    the old module its recipient, asset and refund (data words 2-4). Other logs are skipped and a
-    refund beyond Int64 fails."""
-    refund = raw_log() | {
-        "topics": [FEE_REFUNDED, "0x" + "11" * 32, "0x" + "0" * 24 + "aa" * 20, "0x" + word(9)],
-        "data": "0x" + word(TOKEN) + word(250_000),
-    }
-    old = raw_log() | {
-        "topics": [FEE_REFUNDED_OLD],
-        "data": "0x" + "0" * 24 + "4d" * 20 + "0" * 24 + "aa" * 20 + word(TOKEN) + word(7),
-    }
-    raw = tmp_path / "raw.parquet"
-    pl.DataFrame([refund, old, raw_log()], schema=RAW_SCHEMA).write_parquet(raw)
-    tx = "0x" + "ff" * 32
-    assert duckdb.sql(refunds_sql([raw]) + " order by order_hash").fetchall() == [
-        (tx, "0x" + "11" * 32, None, None, 250_000),
-        (tx, None, "0x" + "aa" * 20, word(TOKEN), 7),
-    ]
-    pl.DataFrame(
-        [refund | {"data": "0x" + word(0) + word(2**64)}], schema=RAW_SCHEMA
-    ).write_parquet(raw)
-    with pytest.raises(duckdb.InvalidInputException, match="beyond Int64"):
-        duckdb.sql(refunds_sql([raw])).fetchall()
-
-
-def test_decimal_ids() -> None:
-    """Hex token ids become decimal strings, all 256 bits kept."""
-    hexes = pl.Series([word(TOKEN), word(0), word(TOKEN)])
-    assert decimal_ids(hexes).to_list() == [str(TOKEN), "0", str(TOKEN)]
+from pmskills.download.rpc import RPC, RPCError
 
 
 class FakeNode:
@@ -153,7 +61,8 @@ def test_get_logs_splits_until_ranges_fit() -> None:
 
 @pytest.mark.unit
 def test_get_logs_filter_per_source() -> None:
-    """OrderFilled logs are asked of the exchanges only; FeeRefunded logs of any contract."""
+    """OrderFilled logs are asked of each version's exchanges only; FeeRefunded logs of any
+    contract."""
 
     class Recorder:
         filters: list[dict] = []
@@ -165,11 +74,14 @@ def test_get_logs_filter_per_source() -> None:
     node = Recorder()
     get_logs(node, 1, 2, [0])  # type: ignore[arg-type]
     get_logs(node, 1, 2, [0], "fee_refunded")  # type: ignore[arg-type]
+    get_logs(node, 1, 2, [0], "order_filled_v1")  # type: ignore[arg-type]
     assert node.filters[0] | {"fromBlock": 0} == {
-        "fromBlock": 0, "toBlock": "0x2", "address": list(EXCHANGES), "topics": [[ORDER_FILLED]]
+        "fromBlock": 0, "toBlock": "0x2", "address": list(EXCHANGES_V2), "topics": [[ORDER_FILLED_V2]]
     }  # fmt: skip
     assert "address" not in node.filters[1]
     assert node.filters[1]["topics"] == [[FEE_REFUNDED, FEE_REFUNDED_OLD]]
+    assert node.filters[2]["address"] == list(EXCHANGES_V1)
+    assert node.filters[2]["topics"] == [[ORDER_FILLED_V1]]
 
 
 @pytest.mark.unit
@@ -246,7 +158,7 @@ def test_fetch_months_one_folder_per_month(tmp_path: Path, monkeypatch: pytest.M
     monkeypatch.setattr(fetch, "RPC", lambda url: chain)
     monkeypatch.setattr(fetch, "fetch_range", fake_range)
     folders = fetch_months("x", tmp_path, date(2026, 4, 1), 10, 2)
-    assert calls == [(0, 23, "2026-04", "order_filled"), (24, 53, "2026-05", "order_filled")]
+    assert calls == [(0, 23, "2026-04", "order_filled_v2"), (24, 53, "2026-05", "order_filled_v2")]
     assert folders == [tmp_path / "2026-04", tmp_path / "2026-05"]
     calls.clear()
     fetch_months("x", tmp_path, date(2026, 4, 1), 10, 2, source="fee_refunded",

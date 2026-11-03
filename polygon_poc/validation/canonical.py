@@ -24,7 +24,7 @@ from concurrent.futures import ThreadPoolExecutor
 import polars as pl
 from chain import keccak256
 
-from pmskills.exchange_v2.rpc import RPC
+from pmskills.download.rpc import RPC
 
 POLYGON_RPCS = ["https://polygon.drpc.org", "https://polygon.gateway.tenderly.co"]
 # tried in order until two serve every checkpoint (1rpc.io hit its free-tier cap mid-run)

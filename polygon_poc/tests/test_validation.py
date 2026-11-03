@@ -18,8 +18,8 @@ from files import latest_records, manifest_coverage
 from manifest import extraction
 from sync_check import block_hash
 
-from pmskills.exchange_v2.contracts import EXCHANGES, ORDER_FILLED
-from pmskills.exchange_v2.fetch import RAW_SCHEMA, sha256, unit_name
+from pmskills.contracts import EXCHANGES_V2, ORDER_FILLED_V2
+from pmskills.download.logs import RAW_SCHEMA, sha256, unit_name
 
 # Root that RootChain on Ethereum stores for checkpoint 106,560 (blocks 90,130,342 to 90,130,597).
 CHECKPOINT_ROOT = "0x6522f9b5dc234c597e50b665f6090615010159e835f4bb2e9df778d01a6b7a3a"
@@ -39,19 +39,19 @@ def test_receipts_root_matches_header(block):
 
 def test_receipts_root_detects_a_changed_log(block):
     rc = json.loads(json.dumps(block["receipts"]))
-    lg = next(lg for r in rc for lg in r["logs"] if lg["address"] in EXCHANGES)
+    lg = next(lg for r in rc for lg in r["logs"] if lg["address"] in EXCHANGES_V2)
     lg["data"] = lg["data"][:-1] + ("0" if lg["data"][-1] != "0" else "1")
     assert receipts_root(rc) != block["receiptsRoot"]
 
 
 def test_bloom_has_the_block_exchange_logs(block):
     bloom = bytes.fromhex(block["logsBloom"][2:])
-    present = {lg["address"] for r in block["receipts"] for lg in r["logs"]} & set(EXCHANGES)
+    present = {lg["address"] for r in block["receipts"] for lg in r["logs"]} & set(EXCHANGES_V2)
     assert present
-    assert in_bloom(bloom, bloom_bits(bytes.fromhex(ORDER_FILLED[2:])))
+    assert in_bloom(bloom, bloom_bits(bytes.fromhex(ORDER_FILLED_V2[2:])))
     for c in present:
         assert in_bloom(bloom, bloom_bits(bytes.fromhex(c[2:])))
-    assert not in_bloom(bytes(256), bloom_bits(bytes.fromhex(ORDER_FILLED[2:])))
+    assert not in_bloom(bytes(256), bloom_bits(bytes.fromhex(ORDER_FILLED_V2[2:])))
 
 
 def test_keccak256_is_ethereum_keccak():
@@ -178,8 +178,8 @@ def test_decode_dir_in_batches_keeps_every_row_in_order(
     """Unit files decoded one batch each give the rows of all files, sorted by block and log."""
     monkeypatch.setattr(decode_dir, "BATCH_FILES", 1)
     log = {
-        "address": next(iter(EXCHANGES)),
-        "topics": [ORDER_FILLED, "0x" + "11" * 32, "0x" + "0" * 24 + "aa" * 20, "0x" + "0" * 24 + "bb" * 20],
+        "address": next(iter(EXCHANGES_V2)),
+        "topics": [ORDER_FILLED_V2, "0x" + "11" * 32, "0x" + "0" * 24 + "aa" * 20, "0x" + "0" * 24 + "bb" * 20],
         "data": "0x" + "".join(f"{x:064x}" for x in (1, 5, 1_000_000, 2_000_000, 3, 0, 0)),
         "blockHash": "0x" + "ee" * 32, "blockTimestamp": hex(1783900801),
         "transactionHash": "0x" + "ff" * 32, "transactionIndex": "0x4", "removed": False,
