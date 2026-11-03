@@ -33,6 +33,8 @@ def markets(rows: list[tuple[int, int, datetime | None, float | None]]) -> pl.Da
             "closed_at": closed,
             "token_first": [f"{m}1" for m in ids],
             "token_second": [f"{m}2" for m in ids],
+            "position_first": [f"{m}3" for m in ids],
+            "position_second": [f"{m}4" for m in ids],
             "outcome_first": ["Yes"] * len(ids),
             "outcome_second": ["No"] * len(ids),
             "payoff_first": payoffs,
@@ -133,6 +135,28 @@ def test_pnl(table: pl.DataFrame) -> None:
     10 × (1 − 0.40) − 4 × (1 − 0.70) = 4.8, held exactly as Int64 nano-dollars."""
     assert table.schema["pnl_nano"] == pl.Int64
     assert table["pnl_nano"][0] == 4_800_000_000
+
+
+@pytest.mark.unit
+def test_fills_on_either_id_have_the_same_pnl(tmp_path: Path) -> None:
+    """A fill on a market's position id counts like one on its clob token id, with the outcome's
+    payoff: 10 × (1 − 0.40) + 5 × (0 − 0.40) = 4 for both accounts."""
+    paths = DataPaths(tmp_path)
+    paths.interim_trades_dir.mkdir(parents=True)
+    markets([(1, 10, day(2, 10), 1.0)]).write_parquet(paths.interim_markets_file)
+    trades(
+        [
+            (ALICE, "11", 1, 10.0, 0.40, True, 10),
+            (ALICE, "12", 1, 5.0, 0.40, True, 10),
+            (BOB, "13", 1, 10.0, 0.40, True, 10),
+            (BOB, "14", 1, 5.0, 0.40, True, 10),
+        ]
+    ).write_parquet(paths.interim_trades_dir / "2024-01.parquet")
+    table = pl.read_parquet(process_account_events(paths))
+    assert table.sort("account").select("account", "pnl_nano").rows() == [
+        (ALICE, 4_000_000_000),
+        (BOB, 4_000_000_000),
+    ]
 
 
 @pytest.mark.unit

@@ -76,8 +76,8 @@ def table(tmp_path: Path) -> pl.DataFrame:
             market(5, createdAt="2022-12-31T23:59:59Z"),
             market(6, event=None),
             market(7, event=20, closedTime=None, outcomePrices='["0.6", "0.4"]'),
-            market(8, event=30),
-            market(9, event=40),
+            market(8, event=30, positionIds=["801", "802"]),
+            market(9, event=40, positionIds=["91", "92"]),
             market(10, outcomes="[Yes, No]"),
             market(11, event=50, clobTokenIds=' ["111", "112"] ', outcomes='["A\\u00e9", "B"]'),
             market(12, outcomes='["A\\x", "B"]'),  # not a JSON escape: dropped, not a crash
@@ -162,6 +162,24 @@ def test_market_tokens_one_row_per_token(table: pl.DataFrame) -> None:
         ("11", "Yes", 1.0, True),
         ("12", "No", 0.0, False),
     ]
+
+
+@pytest.mark.unit
+def test_position_ids_are_more_tokens_of_the_outcome(table: pl.DataFrame) -> None:
+    """A position id that differs from the clob id adds a row with the same outcome and payoff, in
+    the same order; an equal or missing one adds none."""
+    tokens = markets.market_tokens(table.lazy()).collect().sort("token_id")
+    columns = "token_id", "outcome", "payoff", "is_first"
+    assert tokens.filter(market_id=8).select(columns).rows() == [
+        ("801", "Yes", 1.0, True),
+        ("802", "No", 0.0, False),
+        ("81", "Yes", 1.0, True),
+        ("82", "No", 0.0, False),
+    ]
+    assert tokens.filter(market_id=9)["token_id"].to_list() == ["91", "92"]  # equal
+    assert tokens.filter(market_id=6)["token_id"].to_list() == ["61", "62"]  # missing
+    assert tokens["token_id"].is_unique().all()
+    assert "position_first" not in tokens.columns
 
 
 @pytest.mark.unit

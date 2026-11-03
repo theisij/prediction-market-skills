@@ -58,6 +58,11 @@ GAMMA_BACKOFF: float = 1.0  # retry waits: 0, then GAMMA_BACKOFF * 2, 4, 8, 16 s
 # A refresh fetches records updated since the previous run's start minus this overlap, so a clock
 # difference with the server cannot drop records.
 GAMMA_REFRESH_OVERLAP: timedelta = timedelta(hours=1)
+# A refresh pages newest update first, so a record updated during a pass jumps behind the cursor
+# and that pass misses it. Each later pass fetches what changed since the previous pass began,
+# less a margin for the clock difference (measured: 301 s, then 9 s, then under 1 s).
+GAMMA_PASSES: int = 3
+GAMMA_PASS_OVERLAP: timedelta = timedelta(seconds=60)
 
 # Fills, fee refunds and their logs from the JSON-RPC of a Polygon node, which serves eth_getLogs
 # over any range for free (download/logs.py). Each source has one folder per month; a month's raw
@@ -76,7 +81,7 @@ NODE_WORKERS: int = 16
 # a rebuild of the layer starts (`paths.start_rebuild`). A code change that alters a layer's output bumps its number here, and `process`
 # rebuilds that layer whole; later layers follow because their inputs are then newer.
 BUILD_VERSIONS: dict[str, int] = {
-    "markets": 1,
+    "markets": 2,
     "trades_v1": 1,
     "trades_v2": 1,
     "trades": 1,

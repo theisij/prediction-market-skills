@@ -72,7 +72,8 @@ def v1_month(paths: DataPaths, month: str, logs: list[dict[str, Any]]) -> Path:
 
 
 def market_table(base: Path) -> DataPaths:
-    """A data folder whose market table has market 1 (event 10) with tokens 11 and 12."""
+    """A data folder whose market table has market 1 (event 10) with tokens 11 and 12 and position
+    ids 1011 and 1012."""
     paths = DataPaths(base)
     paths.interim_dir.mkdir(parents=True)
     pl.DataFrame(
@@ -81,6 +82,8 @@ def market_table(base: Path) -> DataPaths:
             "event_id": [10],
             "token_first": ["11"],
             "token_second": ["12"],
+            "position_first": ["1011"],
+            "position_second": ["1012"],
             "outcome_first": ["Yes"],
             "outcome_second": ["No"],
             "payoff_first": [1.0],
@@ -208,6 +211,26 @@ def test_market_and_event_ids(table: pl.DataFrame) -> None:
     """Both tokens of a market get its ids; a token in no market gets nulls."""
     assert table["market_id"].to_list() == [1, 1, 1, None, 1]
     assert table["event_id"].to_list() == [10, 10, 10, None, 10]
+
+
+@pytest.mark.unit
+def test_fills_on_either_id_link_to_the_market(tmp_path: Path) -> None:
+    """A fill on a market's position id gets its ids, like a fill on its clob token id."""
+    paths = market_table(tmp_path)
+    write_unit(
+        paths.raw_trades_v2_dir / "2026-05",
+        1,
+        2,
+        [
+            v2_log(1777600000, CAROL, DAVE, 0, 11, 1, 1, 0),
+            v2_log(1777600001, CAROL, DAVE, 0, 1012, 1, 1, 0, contract=EXCHANGE_V3),
+        ],
+    )
+    [out] = process_trades(paths)
+    assert pl.read_parquet(out).select("token_id", "market_id", "event_id").rows() == [
+        ("11", 1, 10),
+        ("1012", 1, 10),
+    ]
 
 
 @pytest.mark.unit
