@@ -10,8 +10,8 @@
 # Stages are timed separately (fetch, then decode + Parquet write); peak RSS via /usr/bin/time.
 set -euo pipefail
 START=$1; END=$2; OUT=$3; W=${4:-16}; UNIT=${5:-500}
-HERE=$HOME/pm-polygon-poc/polygon_poc/collector; cd "$HERE"
-PY="$HOME/.local/bin/uv run --no-sync --project $HOME/pm-polygon-poc python"
+HERE=$HOME/prediction-market-skills/polygon_poc/collector; cd "$HERE"
+PY="$HOME/.local/bin/uv run --no-sync --project $HOME/prediction-market-skills python"
 mkdir -p "$OUT"
 echo "host $(hostname) start $(date -u +%FT%TZ) blocks $START-$END workers $W unit $UNIT"
 /usr/bin/time -v $PY fetch_range.py --start "$START" --end "$END" --out "$OUT/raw" --workers "$W" --unit "$UNIT" \

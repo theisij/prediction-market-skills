@@ -7,7 +7,7 @@
 set -uo pipefail
 WEEK=$1; A=$2; B=$3; T0=$4; T1=$5; COMMIT=$6; FROM=${7:-1}; WZSG=$HOME/polygon_poc_data/wzsg
 HERE=$(cd "$(dirname "$0")" && pwd); V=$WEEK/validation; mkdir -p "$V"; cd "$HERE"
-PY="$HOME/.local/bin/uv run --no-sync --project $HOME/pm-polygon-poc --with eth-abi --with pycryptodome --with rlp --with trie python"
+PY="$HOME/.local/bin/uv run --no-sync --project $HOME/prediction-market-skills --with eth-abi --with pycryptodome --with rlp --with trie python"
 BLK="--start-block $A --end-block $B"
 FAIL=0
 t() { echo "$(date -u +%T) $*"; }
