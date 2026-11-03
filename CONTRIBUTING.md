@@ -13,6 +13,7 @@ pipeline is in [docs/guide.md](docs/guide.md).
 | `README.md` | The goal, the target output, the skill test, the to-do list and the decisions taken. Read it first. |
 | `CONTRIBUTING.md` | This file: the repository map and the development process. |
 | `LICENSE` | The MIT license of the code. |
+| `CITATION.cff` | How to cite the project (the paper); GitHub's "Cite this repository" button reads it. |
 | `CLAUDE.md` | The conventions for Claude Code sessions: commands, pipeline, settled decisions, legacy details worth porting. Also the most complete list of the project's rules, so worth reading by hand. |
 | `CHANGELOG.md` | Changes to the code, by semantic version (below). |
 | `CHANGELOG_DATA.md` | Changes to the classification files: coverage, columns, and anything that changes existing files. |
@@ -147,9 +148,9 @@ The code version follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 While the version is below `1.0.0`, breaking changes bump the minor version instead.
 
 To release: move the `[Unreleased]` entries under `## [X.Y.Z] - YYYY-MM-DD`, set the version in
-`pyproject.toml`, run `uv lock`, merge, and tag the merge commit `vX.Y.Z`. The data files are versioned by
-their date, not by the code version; a data release names the code version that built it in its
-`CHANGELOG_DATA.md` entry.
+`pyproject.toml` and `CITATION.cff`, run `uv lock`, merge, and tag the merge commit `vX.Y.Z`. The data
+files are versioned by their date, not by the code version; a data release names the code version that
+built it in its `CHANGELOG_DATA.md` entry.
 
 ## Questions
 
