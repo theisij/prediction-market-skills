@@ -114,7 +114,9 @@ Rpc = Annotated[str, typer.Option(help="JSON-RPC URL of a Polygon node.")]
 Workers = Annotated[int, typer.Option(help="Block units fetched in parallel.")]
 V1LastMonth = Annotated[
     date,
-    day_option("Last month to fetch, given by any day in it (a trial: 2023-01-01).", "--last-month"),
+    day_option(
+        "Last month to fetch, given by any day in it (a trial: 2023-01-01).", "--last-month"
+    ),
 ]
 SampleLast = Annotated[
     date | None,

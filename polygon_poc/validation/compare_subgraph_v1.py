@@ -73,15 +73,12 @@ def compare_month(con: duckdb.DuckDBPyConnection, subgraph: Path, node: Path) ->
         out[f"missing_on_other_side_{name}"] = one(f"select count(*) from ({missing})")
         out[f"examples_only_{name}"] = rows(f"{missing} order by {key} limit {EXAMPLES}")
     # rows on both sides under one key but differing: compare field by field on unique keys
-    pairs = f"select * from only_s s join only_n n using ({key})"
+    pairs = f"from only_s s join only_n n using ({key})"
     out["field_mismatches"] = {
-        f: one(f"select count(*) from ({pairs}) where s.{f} is distinct from n.{f}")
-        for f in FIELDS
+        f: one(f"select count(*) {pairs} where s.{f} is distinct from n.{f}") for f in FIELDS
     }
-    out["examples_mismatch"] = rows(
-        f"select {key}, " + ", ".join(f"s.{f} as {f}_subgraph, n.{f} as {f}_node" for f in FIELDS)
-        + f" from only_s s join only_n n using ({key}) order by {key} limit {EXAMPLES}"
-    )
+    both = ", ".join(f"s.{f} as {f}_subgraph, n.{f} as {f}_node" for f in FIELDS)
+    out["examples_mismatch"] = rows(f"select {key}, {both} {pairs} order by {key} limit {EXAMPLES}")
     out["pass"] = out["only_subgraph"] == out["only_node"] == 0
     return out
 

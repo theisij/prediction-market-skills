@@ -9,12 +9,12 @@ from pathlib import Path
 
 import canonical
 import decode_dir
+import duckdb
 import polars as pl
 import pytest
 from chain import bloom_bits, in_bloom, keccak256, receipts_root
-import duckdb
-from compare_wzsg import FIELDS, field_mismatches
 from compare_subgraph_v1 import compare_month
+from compare_wzsg import FIELDS, field_mismatches
 from conftest import FIXTURES, POC
 from files import latest_records, manifest_coverage
 from manifest import extraction
