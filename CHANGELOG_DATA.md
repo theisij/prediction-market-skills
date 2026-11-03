@@ -22,6 +22,11 @@ __First data set__ (not yet published):
   map yet ([#39](https://github.com/theisij/prediction-market-skills/issues/39)). Since a file takes all fills on its events, including later ones,
   the exchange V2 fills on events resolved earlier add 6 accounts to every file from 2023-08-31 and 20 to
   2026-03-31, and change 37 of its rows.
+- Exchange V1 fills come from our Polygon node's `OrderFilled` logs instead of the Polymarket subgraph
+  ([#44](https://github.com/theisij/prediction-market-skills/issues/44)). They match the subgraph's 1.20B fills
+  field for field, plus 2,813 fills ($43k, 917 accounts) in 13 blocks of 2026-04-03 the subgraph lacks. These
+  change 796 to 873 rows of each file from 2026-04-30 (4 to 8 of them in class) and add one account to
+  2026-04-30 to 2026-06-30; the files to 2026-03-31 are unchanged.
 - Differences from the paper's classification ([#11](https://github.com/theisij/prediction-market-skills/issues/11)):
   an event enters a file on its markets resolved by that date, the paper's rule applied at every month-end
   ([#32](https://github.com/theisij/prediction-market-skills/issues/32)). Against the earlier rule (an event

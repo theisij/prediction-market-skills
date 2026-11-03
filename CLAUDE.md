@@ -132,7 +132,9 @@ volume in the 2026-10-21 download) if they are ever wanted.
 exchanges) from our node with the fetcher of exchange V2 (`LOG_SOURCES` in `contracts.py`); the
 converted units have the columns the subgraph's typed days had, so the month build is unchanged. It
 replaced the Polymarket subgraph through The Graph gateway (#44), which billed per request, needed a
-key and had one indexer left (Ellipfra; StakeSquid down since about May 2026). TBD_V1_NODE_RESULT
+key and had one indexer left (Ellipfra; StakeSquid down since about May 2026). The node's fills
+match the subgraph's field for field (1.20B), but the subgraph lacks 13 blocks of 2026-04-03
+(85,059,618 to 85,059,631 but for 85,059,630; 2,813 fills, $43k; dRPC and 1RPC return our counts).
 Bor keeps no transaction index, so `eth_getTransactionReceipt` returns null on our node: find a
 fill's block by timestamp (binary search on `eth_getBlockByNumber`) and read its logs with
 `eth_getLogs`.

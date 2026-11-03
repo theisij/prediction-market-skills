@@ -231,7 +231,8 @@ that the commands work, not the classification.
 ## 5. The full run on Yale HPC
 
 Run nothing heavy on the login node; submit a job. The node downloads run in the node's
-allocation (section 3): the full `download trades-v1` took TBD_V1_TIME, `download fee-refunds`
+allocation (section 3): the full `download trades-v1` took about 2.5 hours with `--workers 32` (91 GB; 64 workers
+were slower, as the node is bound by its disk reads), `download fee-refunds`
 about 30 minutes, and a month of `download trades-v2` a few minutes. Everything else runs in one
 job, kept outside the repo (for example `~/pmskills_jobs/monthly.sbatch`):
 

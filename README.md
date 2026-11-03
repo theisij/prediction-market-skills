@@ -129,7 +129,7 @@ Foundations
 Download: raw data as it arrives, never modified
 
 2. [x] **Markets and events from the Gamma API.** (#2) Paginated, with resolution status and token ids per market, refreshed incrementally by last update time. Writes jsonl.gz to `data/raw/markets/`.
-3. [x] **Exchange V1 trades.** (#3, #44) `OrderFilled` logs of the two exchange V1 contracts from our own Polygon node, whose fills end at the 2026-04-28 cutover to exchange V2 (#13), so a one-time download from 2023-01-01: one folder per month of 1000-block units in `data/raw/trades_v1/` (`pmskills download trades-v1`). They replaced the first source, the Polymarket subgraph through The Graph's gateway (#3), which needed a paid key: TBD_V1_RESULT
+3. [x] **Exchange V1 trades.** (#3, #44) `OrderFilled` logs of the two exchange V1 contracts from our own Polygon node, whose fills end at the 2026-04-28 cutover to exchange V2 (#13), so a one-time download from 2023-01-01: one folder per month of 1000-block units in `data/raw/trades_v1/` (`pmskills download trades-v1`). They replaced the first source, the Polymarket subgraph through The Graph's gateway (#3), which needed a paid key: the node's 1,201,577,829 fills match its 1,201,575,016 field for field, plus 2,813 fills ($43k) in 13 blocks of 2026-04-03 (85,059,618 to 85,059,631 but for 85,059,630) that the subgraph lacks and two public RPCs return.
 
 Process: raw to analysis tables in `data/interim/`
 
