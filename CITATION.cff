@@ -1,0 +1,40 @@
+cff-version: 1.2.0
+type: software
+message: "If you use the data or the code, please cite the paper as below."
+title: "Skill Classification of Polymarket Accounts"
+version: 0.1.0
+repository-code: "https://github.com/theisij/prediction-market-skills"
+license: MIT
+abstract: >
+  Monthly skill classification of Polymarket accounts and the code that
+  builds it, using the skill test of Gómez-Cram, Guo, Jensen and Kung (2026),
+  "Prediction Market Accuracy: Crowd Wisdom or Informed Minority?"
+
+authors:
+  - family-names: Gómez-Cram
+    given-names: Roberto
+  - family-names: Guo
+    given-names: Yunhan
+  - family-names: Jensen
+    given-names: Theis Ingerslev
+    orcid: https://orcid.org/0009-0006-4290-8406
+  - family-names: Kung
+    given-names: Howard
+  - family-names: Reyes de la Luz
+    given-names: Fernando
+
+preferred-citation:
+  type: article
+  authors:
+    - family-names: Gómez-Cram
+      given-names: Roberto
+    - family-names: Guo
+      given-names: Yunhan
+    - family-names: Jensen
+      given-names: Theis Ingerslev
+    - family-names: Kung
+      given-names: Howard
+  title: "Prediction Market Accuracy: Crowd Wisdom or Informed Minority?"
+  journal: "SSRN Working Paper"
+  year: 2026
+  url: "https://papers.ssrn.com/sol3/papers.cfm?abstract_id=6617059"

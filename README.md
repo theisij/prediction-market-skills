@@ -3,7 +3,8 @@
 Skill classification of Polymarket accounts, based on the skill test of
 [Gómez-Cram, Guo, Jensen and Kung (2026), "Prediction Market Accuracy: Crowd Wisdom or Informed Minority?"](https://papers.ssrn.com/sol3/papers.cfm?abstract_id=6617059)
 
-If you use the data or the code, please cite the paper:
+If you use the data or the code, please cite the paper. The "Cite this repository" button on GitHub gives
+this citation, from [`CITATION.cff`](CITATION.cff):
 
 ```bibtex
 @article{gomezcram2026prediction,
