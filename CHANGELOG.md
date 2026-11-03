@@ -48,6 +48,8 @@ and each release is tagged `vX.Y.Z`.
 - `classify --last` and `run --last` refuse a day that is not a month-end, as `process account-events --last`
   does, instead of quietly stopping at the month-end before it.
 - A data folder with a quote in its name no longer breaks the DuckDB queries of `process`.
+- The Polygon node and POC job scripts, and the node command in `docs/guide.md`, run from the main checkout
+  (`~/prediction-market-skills`) instead of the removed `~/pm-polygon-poc` worktree.
 
 ## [0.1.0]
 ### Added

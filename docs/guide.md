@@ -181,7 +181,7 @@ Public RPC endpoints cap `eth_getLogs`, so this needs our own node, which runs o
 (`polygon_poc/node/`, 6.8 TB). Run the command inside the node's allocation:
 
 ```bash
-cd ~/pm-polygon-poc/polygon_poc/node    # the offline node: serves the stored chain, no peers
+cd ~/prediction-market-skills/polygon_poc/node    # the offline node: serves the stored chain, no peers
 HEIMDALL_URL=https://polygon-heimdall-rest.publicnode.com \
   BOR_ARGS="--maxpeers 0 --nodiscover --history.logs.disable" sbatch --export=ALL run_node.sbatch
 srun --jobid=<node job> --overlap -n1 -c32 ~/.local/bin/uv run pmskills download trades-exchange-v2

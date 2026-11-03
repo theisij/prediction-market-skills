@@ -10,7 +10,7 @@
 NODE=${NODE:-$HOME/polygon_node}; B=$NODE/bin; L=$NODE/logs; mkdir -p "$L"
 echo "host $(hostname) start $(date -u +%FT%TZ)"
 export PATH=$HOME/miniconda/bin:$PATH
-NODE=$NODE bash "$HOME/pm-polygon-poc/polygon_poc/node/setup.sh" || exit 1   # idempotent; verifies binaries and genesis
+NODE=$NODE bash "$HOME/prediction-market-skills/polygon_poc/node/setup.sh" || exit 1   # idempotent; verifies binaries and genesis
 
 "$B/heimdalld" start --home "$NODE/heimdall" > "$L/heimdall.log" 2>&1 &
 HP=$!

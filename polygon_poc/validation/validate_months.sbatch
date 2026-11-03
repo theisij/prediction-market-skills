@@ -8,4 +8,4 @@
 #SBATCH --mem=240G
 #SBATCH -t 0-06:00:00
 #SBATCH -o /gpfs/home/ffr7/pmskills_jobs/polygon_poc/v2check_%j.log
-bash "$HOME/pm-polygon-poc/polygon_poc/validation/validate_months.sh" "$@"
+bash "$HOME/prediction-market-skills/polygon_poc/validation/validate_months.sh" "$@"
