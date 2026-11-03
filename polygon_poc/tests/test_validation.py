@@ -12,7 +12,9 @@ import decode_dir
 import polars as pl
 import pytest
 from chain import bloom_bits, in_bloom, keccak256, receipts_root
+import duckdb
 from compare_wzsg import FIELDS, field_mismatches
+from compare_subgraph_v1 import compare_month
 from conftest import FIXTURES, POC
 from files import latest_records, manifest_coverage
 from manifest import extraction
@@ -193,3 +195,28 @@ def test_decode_dir_in_batches_keeps_every_row_in_order(
     assert df.select("block_number", "log_index").rows() == [
         (2, 3), (4, 0), (5, 0), (6, 1), (6, 2), (9, 0)
     ]  # fmt: skip
+
+
+def test_compare_month_sorts_differences(tmp_path):
+    """A fill the subgraph merged (same transaction and order), a fill with another fee and a fill
+    on one side only are each counted and shown; identical months pass."""
+    row = {"transactionHash": "0xt", "orderHash": "0xo", "timestamp": 1, "maker": "0xa",
+           "taker": "0xb", "makerAssetId": "0", "takerAssetId": "11", "makerAmountFilled": 4,
+           "takerAmountFilled": 10, "fee": 0}  # fmt: skip
+    other = row | {"orderHash": "0xp"}
+    subgraph = [row, other, row | {"orderHash": "0xq"}]
+    node = [row, row, other | {"fee": 1}]
+    for name, rows in (("subgraph", subgraph), ("node", node)):
+        (tmp_path / name).mkdir()
+        pl.DataFrame(rows).write_parquet(tmp_path / name / "x.parquet")
+    with duckdb.connect() as con:
+        out = compare_month(con, tmp_path / "subgraph", tmp_path / "node")
+        assert (out["rows_subgraph"], out["rows_node"]) == (3, 3)
+        assert (out["duplicate_keys_subgraph"], out["duplicate_keys_node"]) == (0, 1)
+        assert (out["only_subgraph"], out["only_node"]) == (2, 2)
+        assert out["missing_on_other_side_subgraph"] == 1
+        assert out["examples_only_subgraph"][0]["orderHash"] == "0xq"
+        assert out["field_mismatches"]["fee"] == 1
+        assert sum(out["field_mismatches"].values()) == 1
+        assert not out["pass"]
+        assert compare_month(con, tmp_path / "subgraph", tmp_path / "subgraph")["pass"]

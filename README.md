@@ -83,19 +83,19 @@ its PnL.
 
 ```bash
 uv sync
-uv run pmskills connect           # enter and check the Graph API key (--reset to remove it)
 uv run pmskills download markets
-uv run pmskills download trades
-uv run pmskills download fee-refunds         # these two read our Polygon node, inside its
-uv run pmskills download trades-exchange-v2  # Slurm job (docs/guide.md)
+uv run pmskills download trades-v1      # these three read our Polygon node, inside its
+uv run pmskills download fee-refunds    # Slurm job (docs/guide.md); trades-v1 and fee-refunds
+uv run pmskills download trades-v2      # once, trades-v2 every month
 uv run pmskills process
 uv run pmskills classify      # data/processed/classification_YYYY-MM-DD.parquet
 uv run pmskills status        # what is built, what is stale
 ```
 
 Each stage shows its inputs, a progress bar, its outputs and its time, and resumes where the last
-run stopped; `pmskills run` runs them all but the two node downloads. [`docs/guide.md`](docs/guide.md) covers the API key,
-every command, a small trial run and the full run on Yale HPC.
+run stopped; `pmskills run` runs them all but the three node downloads. No source needs a key.
+[`docs/guide.md`](docs/guide.md) covers every command, a small trial run and the full run on Yale
+HPC.
 
 ## To do
 
@@ -129,7 +129,7 @@ Foundations
 Download: raw data as it arrives, never modified
 
 2. [x] **Markets and events from the Gamma API.** (#2) Paginated, with resolution status and token ids per market, refreshed incrementally by last update time. Writes jsonl.gz to `data/raw/markets/`.
-3. [x] **Trades from the Polymarket subgraph.** (#3) Exchange V1, whose fills end at the 2026-04-28 cutover to exchange V2 (#13), so a one-time download from 2023-01-01. The `orderFilledEvents` records, one jsonl.gz per UTC day in `data/raw/trades/YYYY-MM/`; a killed run resumes from each day's `.part` file.
+3. [x] **Exchange V1 trades.** (#3, #44) `OrderFilled` logs of the two exchange V1 contracts from our own Polygon node, whose fills end at the 2026-04-28 cutover to exchange V2 (#13), so a one-time download from 2023-01-01: one folder per month of 1000-block units in `data/raw/trades_v1/` (`pmskills download trades-v1`). They replaced the first source, the Polymarket subgraph through The Graph's gateway (#3), which needed a paid key: TBD_V1_RESULT
 
 Process: raw to analysis tables in `data/interim/`
 
@@ -145,7 +145,7 @@ Skill test: pure functions on the account-event table
 Output
 
 9. [x] **Monthly classification.** (#9) For each month-end from 2023-01-31: take the account-events resolved by that date, compute the account statistics, run the test, label, and write `data/processed/classification_YYYY-MM-DD.parquet`. The test runs once, with running sums over each account's months of resolution, which gives the same files as testing every month-end from scratch: all 39 files through 2026-03-31 (2.44M accounts) in 29 s and 53 GB on Yale.
-10. [x] **Command line** (#10) (`cli.py`, `ui.py`, `docs/guide.md`). `pmskills download markets | trades`, `process [markets | trades | account-events]`, `classify`, `run` and `status`, built with typer and rich: progress bars, and the inputs, outputs and time of every stage. `process account-events --last YYYY-MM-DD` writes the account-event table of the sample ending at a month-end, such as the paper's (#30).
+10. [x] **Command line** (#10) (`cli.py`, `ui.py`, `docs/guide.md`). `pmskills download markets | trades-v1 | trades-v2 | fee-refunds`, `process [markets | trades | account-events]`, `classify`, `run` and `status`, built with typer and rich: progress bars, and the inputs, outputs and time of every stage. `process account-events --last YYYY-MM-DD` writes the account-event table of the sample ending at a month-end, such as the paper's (#30).
 
 Validation
 
@@ -153,7 +153,7 @@ Validation
 
 Exchange V2, once the V1 pipeline is done and tested
 
-12. [x] **Exchange V2 trades.** (#13) `OrderFilled` logs of the two exchange V2 contracts from our own Polygon node (`exchange_v2/`, `polygon_poc/`), one folder per month of 1000-block units in `data/raw/trades_exchange_v2/`, mapped to the same trade-table columns and joined with the V1 fills in 2026-04. Through 2026-10-24: 903M fills, 70 GB, in 65 min with 16 workers; the trade table of the seven new months in 10 min. Every unit passes the POC file checks, and the fills match the Hugging Face dataset `wzsg/polymarket-orderfilled-v2` to its last block (2026-08-03), except 354 blocks of 2026-05-03 that it lacks (two public RPCs confirm our counts). Classification files now run to 2026-09-30; the old files gain a few accounts (6 in 2023-08-31, 20 in 2026-03-31) from later fills on events already resolved.
+12. [x] **Exchange V2 trades.** (#13) `OrderFilled` logs of the two exchange V2 contracts from our own Polygon node (`download/logs.py`, `polygon_poc/`), one folder per month of 1000-block units in `data/raw/trades_v2/` (`pmskills download trades-v2`), mapped to the same trade-table columns and joined with the V1 fills in 2026-04. Through 2026-10-24: 903M fills, 70 GB, in 65 min with 16 workers; the trade table of the seven new months in 10 min. Every unit passes the POC file checks, and the fills match the Hugging Face dataset `wzsg/polymarket-orderfilled-v2` to its last block (2026-08-03), except 354 blocks of 2026-05-03 that it lacks (two public RPCs confirm our counts). Classification files now run to 2026-09-30; the old files gain a few accounts (6 in 2023-08-31, 20 in 2026-03-31) from later fills on events already resolved.
 13. [x] **Fees column.** (#40) The fee of every fill in the trade table, its sum per account-event (`fee_nano`) and the `fees` column of the classification files. Exchange V1 fees are net of the refunds of Polymarket's fee modules, whose `FeeRefunded` logs come from our node (`pmskills download fee-refunds`, `data/raw/fee_refunds/`); exchange V2 fees are set at match time.
 14. [ ] **Parlays.** (#41) ExchangeV3 fills of combinatorial positions (token module 03), $463M from June to October 2026, are left out of the trade table: they belong to no Gamma market. Decide whether and how they enter the test.
 

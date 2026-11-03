@@ -38,9 +38,11 @@ The pipeline has four stages; each reads only the previous stage's folder.
 
 | Module | Stage |
 |---|---|
-| `paths.py`, `config.py` | One `DataPaths` object for every path, and the constants (sample start, exchange addresses, draws, cutoffs, ten-event rule). |
+| `paths.py`, `config.py` | One `DataPaths` object for every path, and the constants (sample start, node settings, draws, cutoffs, ten-event rule). |
+| `contracts.py` | Polymarket's contracts on Polygon: exchange addresses, the layouts of their logs, the log sources downloaded. |
 | `download/markets.py` | Markets and events from the Gamma API → `data/raw/markets/`. |
-| `download/trades.py` | Fills from the Polymarket subgraph → `data/raw/trades/`, one file per UTC day, resumable. |
+| `download/logs.py`, `download/rpc.py` | Logs from a Polygon node's `eth_getLogs` → `data/raw/trades_v1/`, `trades_v2/`, `fee_refunds/`, one folder per month, one file per 1000-block unit, resumable. |
+| `process/fills.py` | Raw log units decoded into typed fills, once per unit → `data/interim/trades_v1/`, `trades_v2/`. |
 | `process/markets.py`, `process/trades.py`, `process/account_events.py` | The market, trade and account-event tables → `data/interim/`. |
 | `skill.py`, `classify.py` | The skill test and the four classes: pure functions on the account-event table. |
 | `monthly.py` | One classification file per month-end → `data/processed/`. |
@@ -52,7 +54,6 @@ The pipeline has four stages; each reads only the previous stage's folder.
 git clone https://github.com/theisij/prediction-market-skills.git
 cd prediction-market-skills
 uv sync                     # the package plus the test and lint groups
-uv run pmskills connect     # only to download trades: saves GRAPH_API_KEY to .env
 ```
 
 Run everything through `uv run`, so the project's environment is used rather than whatever Python is active.
@@ -116,7 +117,7 @@ Each record has one reader, and a change goes in every record whose reader it af
 Ask whether the published files would change if the pipeline were rerun with the new code.
 
 - **Code only** (`CHANGELOG.md`): the files would be identical. Examples: a new `status` column, a faster
-  download, a fix to `connect`.
+  download, a fix to `status`.
 - **Data only** (`CHANGELOG_DATA.md`): the code is unchanged but the input is, e.g. a re-download of the
   market history that adds markets the earlier download missed.
 - **Both**: the code changes the files. Examples: adding exchange V2 fills (#13), a new output column, a fix

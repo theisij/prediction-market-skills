@@ -112,9 +112,11 @@ def main() -> None:
     node_log = sorted(glob.glob(os.path.join(JOB_LOGS, f"node_{a.node_job}.log")))[-1]
     topic0 = "0x" + keccak.new(digest_bits=256, data=ORDER_FILLED_V2_SIG.encode()).hexdigest()
     code = sorted(glob.glob(os.path.join(HERE, "..", "*", "*.py")))
-    code += sorted(
-        glob.glob(os.path.join(HERE, "..", "..", "src", "pmskills", "exchange_v2", "*.py"))
-    )
+    pkg = os.path.join(HERE, "..", "..", "src", "pmskills")
+    code += [
+        os.path.join(pkg, f)
+        for f in ("contracts.py", "download/logs.py", "download/rpc.py", "process/fills.py")
+    ]
     out = {
         "chain_id": int(rpc.call("eth_chainId", []), 16),
         "client_version": rpc.call("web3_clientVersion", []),

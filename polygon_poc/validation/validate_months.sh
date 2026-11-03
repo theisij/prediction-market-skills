@@ -1,6 +1,6 @@
 #!/bin/bash
 # File checks (files.py) and the wzsg comparison for every month folder that
-# `pmskills download trades-exchange-v2` wrote, in chunks of CHUNK units (about the size of the
+# `pmskills download trades-v2` wrote, in chunks of CHUNK units (about the size of the
 # POC's week, which the checks hold in memory). No RPC; run it in its own job:
 #   sbatch validate_months.sbatch RAW_DIR OUT_DIR [MONTH ...]
 # A chunk is a folder of links to its unit files with the manifest records of those units, so

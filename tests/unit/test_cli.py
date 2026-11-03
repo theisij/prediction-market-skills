@@ -91,7 +91,7 @@ def test_download_fee_refunds_covers_the_exchange_v1_months(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """`download fee-refunds` fetches FeeRefunded logs into raw/fee_refunds/ for the months of
-    exchange V1 fills, 2023-01 to the cutover month."""
+    exchange V1 fills, 2023-01 to the cutover month or the month of `--last-month`."""
     seen: list[Any] = []
 
     def fake(url: str, raw: Path, first: date, unit: int, workers: int, on_unit: Any,
@@ -105,6 +105,10 @@ def test_download_fee_refunds_covers_the_exchange_v1_months(
     assert result.exit_code == 0, result.output
     assert seen == ["http://n", DataPaths(tmp_path).raw_fee_refunds_dir, date(2023, 1, 1),
                     "fee_refunded", date(2026, 4, 1)]  # fmt: skip
+    seen.clear()
+    args = ("--data-dir", str(tmp_path), "download", "fee-refunds", "--last-month", "2023-01-31")
+    assert invoke(*args).exit_code == 0
+    assert seen[-1] == date(2023, 1, 1)
 
 
 def fake_stages(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> list[str]:

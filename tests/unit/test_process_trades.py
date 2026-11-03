@@ -480,7 +480,9 @@ def test_raw_files_are_converted_once(tmp_path: Path) -> None:
     """A new market table rebuilds every month from the converted files without converting the raw
     files again; a newer raw file is converted again."""
     paths = market_table(tmp_path)
-    v1_unit = v1_month(paths, "2026-04", [v1_log(1777370000, ALICE, BOB, 0, 11, 4_000_000, 10_000_000)])
+    v1_unit = v1_month(
+        paths, "2026-04", [v1_log(1777370000, ALICE, BOB, 0, 11, 4_000_000, 10_000_000)]
+    )
     no_refunds(paths, "2026-04")
     write_unit(paths.raw_trades_v2_dir / "2026-04", 1, 2,
                [v2_log(1777390000, CAROL, CTF_V2, 0, 12, 3_000_000, 10_000_000, 1)])  # fmt: skip
@@ -556,7 +558,9 @@ def test_month_with_an_order_refunded_twice_is_not_written(tmp_path: Path) -> No
     """Two refunds of one order in a transaction would duplicate its fill: the build fails and
     leaves no month file."""
     paths = market_table(tmp_path)
-    v1_month(paths, "2024-01", [v1_log(1706659200, ALICE, CTF_V1, 0, 11, 4_000_000, 10_000_000, fee=200)])
+    v1_month(
+        paths, "2024-01", [v1_log(1706659200, ALICE, CTF_V1, 0, 11, 4_000_000, 10_000_000, fee=200)]
+    )
     refund = refund_log(tx(1706659200), order_hash(ALICE), 11, 50)
     write_unit(paths.raw_fee_refunds_dir / "2024-01", 1, 2, [refund, refund])
     with pytest.raises(AssertionError, match="2 rows from 1 fills"):

@@ -112,6 +112,10 @@ LastMonth = Annotated[
 ]
 Rpc = Annotated[str, typer.Option(help="JSON-RPC URL of a Polygon node.")]
 Workers = Annotated[int, typer.Option(help="Block units fetched in parallel.")]
+V1LastMonth = Annotated[
+    date,
+    day_option("Last month to fetch, given by any day in it (a trial: 2023-01-01).", "--last-month"),
+]
 SampleLast = Annotated[
     date | None,
     month_end_option(
@@ -153,8 +157,9 @@ def run_download_trades_v2(paths: DataPaths, rpc: str, workers: int) -> None:
         )
 
 
-def run_download_trades_v1(paths: DataPaths, rpc: str, workers: int) -> None:
-    """Download the exchange V1 fills of every block unit not yet finished."""
+def run_download_trades_v1(paths: DataPaths, rpc: str, workers: int, last_month: date) -> None:
+    """Download the exchange V1 fills of every block unit not yet finished, to the month of
+    `last_month`."""
     with (
         ui.stage("download trades-v1", paths.base_dir) as run,
         ui.progress(None, "units") as advance,
@@ -167,13 +172,13 @@ def run_download_trades_v1(paths: DataPaths, rpc: str, workers: int) -> None:
             workers,
             lambda rec: advance(info=f"block {rec['last']:,}"),
             source="order_filled_v1",
-            last_month=TRADES_V1_LAST_DAY.replace(day=1),
+            last_month=last_month.replace(day=1),
         )
 
 
-def run_download_fee_refunds(paths: DataPaths, rpc: str, workers: int) -> None:
+def run_download_fee_refunds(paths: DataPaths, rpc: str, workers: int, last_month: date) -> None:
     """Download the exchange V1 fee refunds of every block unit not yet finished, for the months
-    of exchange V1 fills."""
+    of exchange V1 fills to the month of `last_month`."""
     with (
         ui.stage("download fee-refunds", paths.base_dir) as run,
         ui.progress(None, "units") as advance,
@@ -186,7 +191,7 @@ def run_download_fee_refunds(paths: DataPaths, rpc: str, workers: int) -> None:
             workers,
             lambda rec: advance(info=f"block {rec['last']:,}"),
             source="fee_refunded",
-            last_month=TRADES_V1_LAST_DAY.replace(day=1),
+            last_month=last_month.replace(day=1),
         )
 
 
@@ -295,6 +300,7 @@ def download_trades_v1_command(
     ctx: typer.Context,
     rpc: Rpc = POLYGON_RPC_URL,
     workers: Workers = NODE_WORKERS,
+    last_month: V1LastMonth = TRADES_V1_LAST_DAY,
 ) -> None:
     """Exchange V1 fills (2023-01 to the 2026-04-28 cutover) from a Polygon node into
     **raw/trades_v1/**, one folder per month, one file per unit of blocks.
@@ -302,7 +308,7 @@ def download_trades_v1_command(
     Needs a node that serves eth_getLogs back to 2023 (see polygon_poc/). Finished units are never
     requested again.
     """
-    run_download_trades_v1(ctx.obj, rpc, workers)
+    run_download_trades_v1(ctx.obj, rpc, workers, last_month)
 
 
 @download_app.command("trades-v2")
@@ -325,6 +331,7 @@ def download_fee_refunds_command(
     ctx: typer.Context,
     rpc: Rpc = POLYGON_RPC_URL,
     workers: Workers = NODE_WORKERS,
+    last_month: V1LastMonth = TRADES_V1_LAST_DAY,
 ) -> None:
     """Exchange V1 fee refunds (FeeRefunded logs) from a Polygon node into **raw/fee_refunds/**,
     one folder per month of exchange V1 fills, one file per unit of blocks. `process trades` nets
@@ -333,7 +340,7 @@ def download_fee_refunds_command(
     Needs a node that serves eth_getLogs back to 2023 (see polygon_poc/). Finished units are never
     requested again.
     """
-    run_download_fee_refunds(ctx.obj, rpc, workers)
+    run_download_fee_refunds(ctx.obj, rpc, workers, last_month)
 
 
 @process_app.callback(invoke_without_command=True)

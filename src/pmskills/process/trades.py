@@ -32,6 +32,7 @@ from pmskills.process.markets import market_tokens
 
 log = logging.getLogger(__name__)
 
+
 def stale(pairs: list[tuple[Path, Path]], since: float = 0.0) -> list[tuple[Path, Path]]:
     """The (raw, converted) pairs whose converted file is missing or older than its raw file or
     `since`."""
@@ -240,7 +241,11 @@ def month_sources(
     exchange V2 units: the converted V1 units, the refund units (only with exchange V1 fills) and
     the converted V2 units."""
     refund_files = sorted(refund_dir.glob("*.parquet")) if v1_units and refund_dir else []
-    return [paths.unit_file(f) for f in v1_units], refund_files, [paths.unit_file(f) for f in v2_units]
+    return (
+        [paths.unit_file(f) for f in v1_units],
+        refund_files,
+        [paths.unit_file(f) for f in v2_units],
+    )
 
 
 def process_trades(paths: DataPaths) -> list[Path]:
@@ -273,12 +278,18 @@ def process_trades(paths: DataPaths) -> list[Path]:
     since = {layer: start_rebuild(paths, layer) for layer in ("trades_v1", "trades_v2", "trades")}
     v1_units = [f for v1, _ in units.values() for f in v1]
     v2_units = [f for _, v2 in units.values() for f in v2]
-    convert_raw([(f, paths.unit_file(f)) for f in v1_units], convert_v1_unit, "V1 units", since["trades_v1"])
-    convert_raw([(f, paths.unit_file(f)) for f in v2_units], convert_v2_unit, "V2 units", since["trades_v2"])
+    convert_raw(
+        [(f, paths.unit_file(f)) for f in v1_units], convert_v1_unit, "V1 units", since["trades_v1"]
+    )
+    convert_raw(
+        [(f, paths.unit_file(f)) for f in v2_units], convert_v2_unit, "V2 units", since["trades_v2"]
+    )
     with ui.progress(len(months), "months") as advance:
         for month, (_, refund_dir, _) in months.items():
             out = paths.interim_trades_dir / f"{month}.parquet"
-            v1_files, refund_files, v2_files = month_sources(paths, units[month][0], refund_dir, units[month][1])
+            v1_files, refund_files, v2_files = month_sources(
+                paths, units[month][0], refund_dir, units[month][1]
+            )
             inputs = [paths.interim_markets_file, *v1_files, *refund_files, *v2_files]
             if not is_current(out, inputs, since["trades"]):
                 t0 = fs_now(paths.interim_trades_dir)
