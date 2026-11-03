@@ -33,8 +33,8 @@ def markets(rows: list[tuple[int, int, datetime | None, float | None]]) -> pl.Da
             "closed_at": closed,
             "token_first": [f"{m}1" for m in ids],
             "token_second": [f"{m}2" for m in ids],
-            "position_first": [f"{m}3" for m in ids],
-            "position_second": [f"{m}4" for m in ids],
+            "position_first": [f"{m}1" for m in ids],
+            "position_second": [f"{m}2" for m in ids],
             "outcome_first": ["Yes"] * len(ids),
             "outcome_second": ["No"] * len(ids),
             "payoff_first": payoffs,
@@ -143,7 +143,9 @@ def test_fills_on_either_id_have_the_same_pnl(tmp_path: Path) -> None:
     payoff: 10 × (1 − 0.40) + 5 × (0 − 0.40) = 4 for both accounts."""
     paths = DataPaths(tmp_path)
     paths.interim_trades_dir.mkdir(parents=True)
-    markets([(1, 10, day(2, 10), 1.0)]).write_parquet(paths.interim_markets_file)
+    markets([(1, 10, day(2, 10), 1.0)]).with_columns(
+        position_first=pl.lit("13"), position_second=pl.lit("14")
+    ).write_parquet(paths.interim_markets_file)
     trades(
         [
             (ALICE, "11", 1, 10.0, 0.40, True, 10),
