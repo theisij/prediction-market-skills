@@ -44,7 +44,9 @@ def compare_month(con: duckdb.DuckDBPyConnection, subgraph: Path, node: Path) ->
     """Counts, one-sided rows and per-field mismatches of one month's fills, summed over its UTC
     days (`compare_window`); up to EXAMPLES examples of each kind."""
     span = "select min(timestamp), max(timestamp) from read_parquet({})"
-    spans = [con.execute(span.format(sql_path(f / "*.parquet"))).fetchone() for f in (subgraph, node)]
+    spans = [
+        con.execute(span.format(sql_path(f / "*.parquet"))).fetchone() for f in (subgraph, node)
+    ]
     stamps = [t for span in spans if span for t in span if t is not None]
     out: dict = {}
     for lo in range(min(stamps) // DAY * DAY, max(stamps) + 1, DAY) if stamps else []:
