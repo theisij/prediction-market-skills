@@ -60,7 +60,9 @@ GAMMA_BACKOFF: float = 1.0  # retry waits: 0, then GAMMA_BACKOFF * 2, 4, 8, 16 s
 GAMMA_REFRESH_OVERLAP: timedelta = timedelta(hours=1)
 # A refresh pages newest update first, so a record updated during a pass jumps behind the cursor
 # and that pass misses it. Each later pass fetches what changed since the previous pass began,
-# less a margin for the clock difference (measured: 301 s, then 9 s, then under 1 s).
+# less a margin for the clock difference. Gamma rewrites `updatedAt` on tens of thousands of
+# markets every couple of minutes, so later passes stay large (measured: 185 s, then 74 s and
+# 61 s). Of 1,795 markets an earlier run skipped, the first pass found 1,737, the second the rest.
 GAMMA_PASSES: int = 3
 GAMMA_PASS_OVERLAP: timedelta = timedelta(seconds=60)
 

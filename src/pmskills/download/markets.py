@@ -188,7 +188,7 @@ def fetch_updated(
 
     A record updated during a pass jumps behind the cursor, and one that closes moves to the
     stream already read, so that pass misses it. Each later pass fetches what changed since the
-    previous pass began, in far less time; what the last pass misses, the next run's cutoff
+    previous pass began, in less time; what the last pass misses, the next run's cutoff
     covers. A record can come twice, which `process.markets.latest` resolves.
 
     Gamma's CDN caches each URL for 5 minutes, so a repeated request gets the page it got before.

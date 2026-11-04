@@ -77,7 +77,7 @@ task list is printed once at the end.
 The first run asks for every event and market id, 100 per request over 32 connections.
 Later runs fetch only the records updated since the previous run, and
 always all tags. They make three passes, because a record updated while a pass pages jumps behind
-its cursor: the first pass takes minutes, the others seconds. Each run writes new files named by its start time and never touches old ones.
+its cursor: the first pass takes minutes, the others about a minute each. Each run writes new files named by its start time and never touches old ones.
 
 `--end-date-min` and `--end-date-max` restrict the download to events and markets ending in that
 window, a small universe for development. Use them only with a separate `--data-dir`: the next
