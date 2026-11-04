@@ -190,6 +190,9 @@ def fetch_updated(
     stream already read, so that pass misses it. Each later pass fetches what changed since the
     previous pass began, in far less time; what the last pass misses, the next run's cutoff
     covers. A record can come twice, which `process.markets.latest` resolves.
+
+    Gamma's CDN caches each URL for 5 minutes, so a repeated request gets the page it got before.
+    The API ignores `nocache`; its value makes each pass's URLs new, so every pass reads fresh pages.
     """
     url = f"{GAMMA_API_URL}/{name}/keyset"
     for _ in range(GAMMA_PASSES):
@@ -198,7 +201,13 @@ def fetch_updated(
         # ask for closed and open separately. Each stream is sorted by update time on its own, so
         # the cutoff applies per stream.
         for closed in ("true", "false"):
-            params = {"order": "updatedAt", "ascending": "false", "closed": closed, **window}
+            params: Params = {
+                "order": "updatedAt",
+                "ascending": "false",
+                "closed": closed,
+                "nocache": started.isoformat(),
+                **window,
+            }
             yield from updated_since(fetch_keyset(session, url, name, params), cutoff)
         cutoff = started - GAMMA_PASS_OVERLAP
 

@@ -53,7 +53,8 @@ and each release is tagged `vX.Y.Z`.
 
 ### Fixed
 - `download markets`: later runs make three passes, since a record updated during a pass jumped behind the
-  cursor and was missed; the 2026-11-02 run missed 12,138 open markets (#39).
+  cursor and was missed; the 2026-11-02 run missed 12,138 open markets. Each pass uses new URLs, since Gamma's
+  CDN answers a repeated URL from its cache for 5 minutes (#39).
 - A fill of no shares no longer stops `process account-events`: its price is null and its PnL 0.
 - `process account-events --last` before the first month of fills stops with a clear error.
 - `classify --last` and `run --last` refuse a day that is not a month-end, as `process account-events --last`

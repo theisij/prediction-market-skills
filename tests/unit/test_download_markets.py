@@ -179,6 +179,19 @@ def test_records_changed_during_a_pass_are_fetched(
 
 
 @pytest.mark.unit
+def test_each_pass_requests_new_urls() -> None:
+    """Gamma's CDN answers a repeated URL from its cache for 5 minutes, so a pass that repeats the
+    previous pass's URLs reads the same stale pages. Cursor pages keep their pass's value."""
+    old = datetime.now(UTC) - timedelta(hours=1)
+    db = {"markets": [record(i, old - timedelta(minutes=i), closed=False) for i in range(4)]}
+    session = FakeSession(gamma(db))
+    list(markets.fetch_updated(session, "markets", old - timedelta(hours=1), {}))  # type: ignore[arg-type]
+    open_stream = [params for _, params in session.calls if params["closed"] == "false"]
+    assert len({p["nocache"] for p in open_stream}) == config.GAMMA_PASSES
+    assert open_stream[0]["nocache"] == open_stream[1]["nocache"]  # pages of the first pass
+
+
+@pytest.mark.unit
 def test_second_run_fetches_only_changes(tmp_path: Path) -> None:
     """A refresh writes new files with only the updated records and leaves earlier files intact."""
     old = T0 - timedelta(days=10)

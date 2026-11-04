@@ -123,7 +123,9 @@ There is no filter for a missing end date, so the first download requests every 
 100 (`closed=any`, 32 connections, each endpoint capped below its documented rate); later runs
 page by `updatedAt` in `GAMMA_PASSES` passes: Gamma rewrites `updatedAt` in batches, a record updated
 mid-pass jumps behind the cursor (the 2026-11-02 run missed 12,138 open markets this way), and there
-is no `updated_at_min` filter to page oldest first. The live spec is at
+is no `updated_at_min` filter to page oldest first. Gamma's responses sit in CloudFront for 300 s
+(`x-cache`, `age` headers), so a repeated URL returns the same page; each pass adds a `nocache` value
+the API ignores. The live spec is at
 `https://gamma-api.polymarket.com/openapi.json`. The list endpoints leave out inactive markets
 (`active: false`), even when asked by id or with `active=false`; only `/markets/{id}` returns them.
 The legacy `/markets` download missed them too, so the market universe is the markets file, as in
