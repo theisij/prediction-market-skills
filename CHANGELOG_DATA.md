@@ -19,11 +19,17 @@ __First data set__ (not yet published):
   2026-04-03 on, before the cutover, and the ExchangeV3 contract of Polymarket's "Protocol V2". Its parlay fills
   (3.9M from May to 2026-10-24, $463M) belong to no market and are left out
   ([#40](https://github.com/theisij/prediction-market-skills/issues/40)); its fills in ordinary markets are kept.
-  From 2026-10-27, 0.09-0.16% of each day's fills (0.08-0.18% of volume) match no market, against at most 0.03%
-  earlier in October; most likely markets migrated to Protocol V2, whose new token ids the market table does not
-  map yet ([#39](https://github.com/theisij/prediction-market-skills/issues/39)). Since a file takes all fills on its events, including later ones,
+  Since a file takes all fills on its events, including later ones,
   the exchange V2 fills on events resolved earlier add 6 accounts to every file from 2023-08-31 and 20 to
   2026-03-31, and change 37 of its rows.
+- 243,887 fills (0.011%, $29.7M) match no market and are in no file
+  ([#39](https://github.com/theisij/prediction-market-skills/issues/39)). Of these, 19,131 ($485k) are in 2026-10,
+  nearly all from 1 to 14 October, and none in 2026-11. Of those 19,131, 18,993 ($481k, $427k of it on two tokens)
+  are on 1,044 tokens that Gamma's list endpoints do not return, probably inactive markets, though that is not
+  confirmed. The market download used to skip markets updated while it paged, which left another 37,304 fills
+  ($1.83M) of 2026-10 and 2026-11 without a market. They link now and change no file, because those markets were
+  still open or closed after 2026-10-31. Fills on a market migrated to Protocol V2 link through its `positionIds`;
+  there is no such fill up to 2026-11-01, so this changes no file either.
 - Exchange V1 fills come from our Polygon node's `OrderFilled` logs instead of the Polymarket subgraph
   ([#44](https://github.com/theisij/prediction-market-skills/issues/44)). They match the subgraph's 1.20B fills
   field for field, plus 2,813 fills ($43k, 917 accounts) in 13 blocks of 2026-04-03 the subgraph lacks. These
