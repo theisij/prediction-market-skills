@@ -7,6 +7,10 @@ download run writes new files, so a market can appear in several; its latest `up
 As in legacy, the first token of `clobTokenIds` is the first outcome, and a token's payoff is its
 final `outcomePrices` entry, used as is (1/0, 0.5/0.5, 0/0). Unlike legacy, open markets stay in,
 with null payoffs and closing time: which events count as resolved is decided per output file.
+
+A market's `positionIds` are its token ids in Protocol V2's PositionManager, in the same order
+(outcome index 0 is the first). A market that migrates there trades under them on ExchangeV3, so
+they link to the market too; on markets created on Protocol V2 they equal `clobTokenIds`.
 """
 
 from pathlib import Path
@@ -28,6 +32,7 @@ MARKET_SCHEMA: dict[str, pl.DataType] = {
     "closedTime": pl.String(),
     "updatedAt": pl.String(),
     "clobTokenIds": pl.String(),
+    "positionIds": pl.List(pl.String()),
     "outcomes": pl.String(),
     "outcomePrices": pl.String(),
     "events": pl.List(pl.Struct({"id": pl.String, "title": pl.String, "volume": pl.Float64})),
@@ -139,6 +144,8 @@ def build_markets(markets: pl.LazyFrame, tags: pl.LazyFrame) -> pl.LazyFrame:
             closed_at=closed_at,
             token_first=tokens.list.get(0, null_on_oob=True),
             token_second=tokens.list.get(1, null_on_oob=True),
+            position_first=pl.col("positionIds").list.get(0, null_on_oob=True),
+            position_second=pl.col("positionIds").list.get(1, null_on_oob=True),
             outcome_first=outcomes.list.get(0, null_on_oob=True),
             outcome_second=outcomes.list.get(1, null_on_oob=True),
             payoff_first=pl.when(closed_at.is_not_null()).then(
@@ -174,18 +181,23 @@ def build_markets(markets: pl.LazyFrame, tags: pl.LazyFrame) -> pl.LazyFrame:
 
 def market_tokens(markets: pl.LazyFrame) -> pl.LazyFrame:
     """One row per token of the market table: token id, outcome label, payoff and whether it is
-    the first outcome, plus the market columns (legacy `build_market_tokens`)."""
-    per_token = ("token", "outcome", "payoff")
+    the first outcome, plus the market columns (legacy `build_market_tokens`). A position id that
+    differs from the outcome's `clobTokenIds` entry is one more token of that outcome."""
+    per_token = ("token", "position", "outcome", "payoff")
     rest = pl.exclude([f"{c}_{side}" for c in per_token for side in ("first", "second")])
     return pl.concat(
-        markets.select(
+        rows.select(
             rest,
-            token_id=pl.col(f"token_{side}"),
+            token_id=pl.col(f"{id_column}_{side}"),
             outcome=pl.col(f"outcome_{side}"),
             payoff=pl.col(f"payoff_{side}"),
             is_first=pl.lit(side == "first"),
         )
         for side in ("first", "second")
+        for id_column, rows in (
+            ("token", markets),
+            ("position", markets.filter(pl.col(f"position_{side}") != pl.col(f"token_{side}"))),
+        )
     )
 
 

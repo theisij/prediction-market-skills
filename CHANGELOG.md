@@ -26,6 +26,7 @@ and each release is tagged `vX.Y.Z`.
 - `process --force` (also on `process markets` and `process trades`) rebuilds every output; a code change to a
   table bumps its number in `config.BUILD_VERSIONS`, and `process` rebuilds that table whole. An interrupted
   rebuild resumes; `status` shows the rebuilt table and those built from it as stale.
+- Fills on a market's Protocol V2 `positionIds` link to the market, so a migrated market keeps its fills (#39).
 
 ### Changed
 - The account-event table has one row per account, event and month in which some of the event's markets
@@ -51,6 +52,9 @@ and each release is tagged `vX.Y.Z`.
   `GRAPH_API_KEY` setting: no source needs a key (#44).
 
 ### Fixed
+- `download markets`: later runs make three passes, since a record updated during a pass jumped behind the
+  cursor and was missed; the 2026-11-02 run missed 12,138 open markets. Each pass uses new URLs, since Gamma's
+  CDN answers a repeated URL from its cache for 5 minutes (#39).
 - A fill of no shares no longer stops `process account-events`: its price is null and its PnL 0.
 - `process account-events --last` before the first month of fills stops with a clear error.
 - `classify --last` and `run --last` refuse a day that is not a month-end, as `process account-events --last`

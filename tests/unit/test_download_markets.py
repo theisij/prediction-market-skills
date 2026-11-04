@@ -146,6 +146,52 @@ def test_updated_since_stops_requesting_pages() -> None:
 
 
 @pytest.mark.unit
+@pytest.mark.parametrize(("passes", "missed"), [(1, {"4", "5"}), (config.GAMMA_PASSES, set())])
+def test_records_changed_during_a_pass_are_fetched(
+    monkeypatch: pytest.MonkeyPatch, passes: int, missed: set[str]
+) -> None:
+    """While the open stream pages, record 4 is updated, so it jumps behind the cursor, and record
+    5 closes, so it moves to the closed stream already read. One pass misses both; the later
+    passes fetch them, without paging through the rest again."""
+    monkeypatch.setattr(markets, "GAMMA_PASSES", passes)
+    old = datetime.now(UTC) - timedelta(hours=1)
+    db: dict[str, list[dict[str, Any]]] = {
+        "markets": [record(i, old - timedelta(minutes=i), closed=False) for i in range(6)]
+    }
+    serve = gamma(db)
+    calls = 0
+
+    def route(url: str, params: dict[str, Any]) -> Any:
+        """Serve `db`, changing the two records before the open stream's second page."""
+        nonlocal calls
+        calls += 1
+        if calls == 3:
+            db["markets"][4] = record(4, datetime.now(UTC), closed=False)
+            db["markets"][5] = record(5, datetime.now(UTC), closed=True)
+        return serve(url, params)
+
+    cutoff = old - timedelta(hours=1)
+    got = list(markets.fetch_updated(FakeSession(route), "markets", cutoff, {}))  # type: ignore[arg-type]
+    assert {r["id"] for r in got} == {"0", "1", "2", "3", "4", "5"} - missed
+    if not missed:
+        assert [r["closed"] for r in got if r["id"] == "5"][-1] is True
+        assert {r["id"] for r in got[5:]} == {"4", "5"}  # the later passes read only these
+
+
+@pytest.mark.unit
+def test_each_pass_requests_new_urls() -> None:
+    """Gamma's CDN answers a repeated URL from its cache for 5 minutes, so a pass that repeats the
+    previous pass's URLs reads the same stale pages. Cursor pages keep their pass's value."""
+    old = datetime.now(UTC) - timedelta(hours=1)
+    db = {"markets": [record(i, old - timedelta(minutes=i), closed=False) for i in range(4)]}
+    session = FakeSession(gamma(db))
+    list(markets.fetch_updated(session, "markets", old - timedelta(hours=1), {}))  # type: ignore[arg-type]
+    open_stream = [params for _, params in session.calls if params["closed"] == "false"]
+    assert len({p["nocache"] for p in open_stream}) == config.GAMMA_PASSES
+    assert open_stream[0]["nocache"] == open_stream[1]["nocache"]  # pages of the first pass
+
+
+@pytest.mark.unit
 def test_second_run_fetches_only_changes(tmp_path: Path) -> None:
     """A refresh writes new files with only the updated records and leaves earlier files intact."""
     old = T0 - timedelta(days=10)
@@ -192,7 +238,7 @@ def test_end_date_window_is_sent_to_events_and_markets(tmp_path: Path) -> None:
         end_date_max=date(2025, 1, 8),
     )
     keyset = [p for url, p in session.calls if url.endswith("/keyset")]
-    assert len(keyset) == 4
+    assert len(keyset) == 2 * 2 * config.GAMMA_PASSES  # two endpoints, closed and open
     assert all(p["end_date_min"] == "2025-01-01T00:00:00Z" for p in keyset)
     assert all(p["end_date_max"] == "2025-01-08T00:00:00Z" for p in keyset)
     assert all("end_date_min" not in p for url, p in session.calls if url.endswith("/tags"))

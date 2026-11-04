@@ -121,7 +121,11 @@ thousand, so `download/markets.py` uses `/events/keyset` and `/markets/keyset` (
 `version=v1&version=v2`, and `/markets/keyset` hides closed markets unless `closed` is given.
 There is no filter for a missing end date, so the first download requests every id in blocks of
 100 (`closed=any`, 32 connections, each endpoint capped below its documented rate); later runs
-page by `updatedAt`. The live spec is at
+page by `updatedAt` in `GAMMA_PASSES` passes: Gamma rewrites `updatedAt` in batches, a record updated
+mid-pass jumps behind the cursor (the 2026-11-02 run missed 12,138 open markets this way), and there
+is no `updated_at_min` filter to page oldest first. Gamma's responses sit in CloudFront for 300 s
+(`x-cache`, `age` headers), so a repeated URL returns the same page; each pass adds a `nocache` value
+the API ignores. The live spec is at
 `https://gamma-api.polymarket.com/openapi.json`. The list endpoints leave out inactive markets
 (`active: false`), even when asked by id or with `active=false`; only `/markets/{id}` returns them.
 The legacy `/markets` download missed them too, so the market universe is the markets file, as in
@@ -154,7 +158,8 @@ lacks 354 whole blocks of 2026-05-03 (45,883 fills; dRPC and 1RPC return our cou
 Polymarket's "Protocol V2" (proxy; github.com/Polymarket/polymarket-v2-external), same
 `OrderFilled`. The top byte of its token ids is the module: 01 binary, 02 neg-risk, 03
 combinatorial (parlays, from June 2026, in no Gamma market; dropped in `fills.v2_fills`). Its
-binary markets (Gamma `version: v2`, test from October 2026) link by `clobTokenIds`; new markets
+binary markets (Gamma `version: v2`, test from October 2026) link by `clobTokenIds`, and markets
+migrated to it by `positionIds` (#39; no fill on one up to 2026-11-01); new markets
 move to it from 2026-11-02. `download fee-refunds` uses the same fetcher with the `fee_refunded`
 log source (`LOG_SOURCES`; topic only, no address filter), for the months of exchange V1 fills
 (2023-01 to 2026-04).

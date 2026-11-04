@@ -3,11 +3,13 @@
 The first download asks the keyset endpoints for every id from 0 to the highest, 100 ids per
 request over parallel connections, so no record is missed whatever its fields. Later runs page
 the keyset endpoints newest update first and stop at the first record not updated since the
-previous run, so they fetch only what changed. (Offset paging on /events and /markets is capped
-at a few thousand records.) Every request asks for both protocol versions, and requests to each
-endpoint are spaced to stay under its rate limit, whatever the number of threads. Tags are few and
-fetched in full on every run. Each run writes new files named by its start time; existing files
-are never touched, so a record can appear in several files and the latest `updatedAt` wins.
+previous run, so they fetch only what changed. Gamma rewrites `updatedAt` in batches and a record
+updated while we page jumps behind the cursor, so they page more than once (`fetch_updated`).
+(Offset paging on /events and /markets is capped at a few thousand records.) Every request asks
+for both protocol versions, and requests to each endpoint are spaced to stay under its rate limit,
+whatever the number of threads. Tags are few and fetched in full on every run. Each run writes new
+files named by its start time; existing files are never touched, so a record can appear in several
+files and the latest `updatedAt` wins.
 """
 
 import gzip
@@ -20,7 +22,7 @@ from collections.abc import Iterable, Iterator
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, date, datetime
 from functools import partial
-from itertools import chain, islice, takewhile
+from itertools import islice, takewhile
 from pathlib import Path
 from typing import Any
 
@@ -35,6 +37,8 @@ from pmskills.config import (
     GAMMA_CONNECTIONS,
     GAMMA_GZIP_LEVEL,
     GAMMA_PAGE_SIZE,
+    GAMMA_PASS_OVERLAP,
+    GAMMA_PASSES,
     GAMMA_RATE,
     GAMMA_REFRESH_OVERLAP,
     GAMMA_RETRIES,
@@ -180,24 +184,32 @@ def updated_since(
 def fetch_updated(
     session: requests.Session, name: str, cutoff: datetime | None, window: Params
 ) -> Iterator[dict[str, Any]]:
-    """Records of `name` updated since `cutoff` (all if None), restricted to `window`."""
+    """Records of `name` updated since `cutoff` (all if None), restricted to `window`.
+
+    A record updated during a pass jumps behind the cursor, and one that closes moves to the
+    stream already read, so that pass misses it. Each later pass fetches what changed since the
+    previous pass began, in less time; what the last pass misses, the next run's cutoff
+    covers. A record can come twice, which `process.markets.latest` resolves.
+
+    Gamma's CDN caches each URL for 5 minutes, so a repeated request gets the page it got before.
+    The API ignores `nocache`; its value makes each pass's URLs new, so every pass reads fresh pages.
+    """
     url = f"{GAMMA_API_URL}/{name}/keyset"
-    # Without ids, closed=any is refused and /markets/keyset defaults to open markets only, so
-    # ask for closed and open separately. Each stream is sorted by update time on its own, so
-    # the cutoff applies per stream.
-    streams = (
-        updated_since(
-            fetch_keyset(
-                session,
-                url,
-                name,
-                {"order": "updatedAt", "ascending": "false", "closed": closed, **window},
-            ),
-            cutoff,
-        )
-        for closed in ("true", "false")
-    )
-    return chain.from_iterable(streams)
+    for _ in range(GAMMA_PASSES):
+        started = datetime.now(UTC)
+        # Without ids, closed=any is refused and /markets/keyset defaults to open markets only, so
+        # ask for closed and open separately. Each stream is sorted by update time on its own, so
+        # the cutoff applies per stream.
+        for closed in ("true", "false"):
+            params: Params = {
+                "order": "updatedAt",
+                "ascending": "false",
+                "closed": closed,
+                "nocache": started.isoformat(),
+                **window,
+            }
+            yield from updated_since(fetch_keyset(session, url, name, params), cutoff)
+        cutoff = started - GAMMA_PASS_OVERLAP
 
 
 def last_download(raw_dir: Path, name: str) -> datetime | None:

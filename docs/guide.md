@@ -76,7 +76,8 @@ task list is printed once at the end.
 
 The first run asks for every event and market id, 100 per request over 32 connections.
 Later runs fetch only the records updated since the previous run, and
-always all tags. Each run writes new files named by its start time and never touches old ones.
+always all tags. They make three passes, because a record updated while a pass pages jumps behind
+its cursor: the first pass takes minutes, the others about a minute each. Each run writes new files named by its start time and never touches old ones.
 
 `--end-date-min` and `--end-date-max` restrict the download to events and markets ending in that
 window, a small universe for development. Use them only with a separate `--data-dir`: the next
@@ -145,6 +146,12 @@ from it, as stale; `--force` (`uv run pmskills process --force`) rebuilds every 
 Such a rebuild is dated in `interim/_versions/` before it starts, so after an interruption the next
 run resumes it instead of starting over. `process markets`, `process trades` and
 `process account-events` run one step, for example after a new markets download only:
+
+A fill links to its market by token id. An outcome can have two ids: its `clobTokenIds` entry and,
+where different, its `positionIds` entry, its id in Protocol V2's PositionManager. A market that
+migrates to Protocol V2 trades on ExchangeV3 under the second, so its fills stay on the market; no
+fill up to 2026-11-01 uses one. A fill whose token is in no market keeps a null `market_id` and
+`event_id` in the trade table and enters no classification file.
 
 ```bash
 uv run pmskills process markets && uv run pmskills process account-events
