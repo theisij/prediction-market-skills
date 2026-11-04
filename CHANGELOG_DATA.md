@@ -24,7 +24,7 @@ __First data set__ (not yet published):
   2026-03-31, and change 37 of its rows.
 - 243,887 of 2,131,852,110 fills (0.011%), worth $29.7M of $98.4B (0.030%), match no market and are in no file
   ([#39](https://github.com/theisij/prediction-market-skills/issues/39)). Of these, 224,756 (92%) are from before
-  2026-10, 19,131 are in 2026-10 (0.016% of its 116,627,409 fills; $485k of $5.31B), nearly all from 1 to 14
+  2026-10 ([#53](https://github.com/theisij/prediction-market-skills/issues/53)), 19,131 are in 2026-10 (0.016% of its 116,627,409 fills; $485k of $5.31B), nearly all from 1 to 14
   October, and none are in 2026-11. Of those 19,131, 18,993 ($481k, $427k of it on two tokens) are on 1,044 of the
   888,863 tokens traded in October, which Gamma's list endpoints do not return, probably inactive markets, though
   that is not confirmed. 13,763 of the 19,131 ($34k) are ExchangeV3 binary fills that look like test trading
