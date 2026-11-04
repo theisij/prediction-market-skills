@@ -160,7 +160,13 @@ Polymarket's "Protocol V2" (proxy; github.com/Polymarket/polymarket-v2-external)
 combinatorial (parlays, from June 2026, in no Gamma market; dropped in `fills.v2_fills`). Its
 binary markets (Gamma `version: v2`, test from October 2026) link by `clobTokenIds`, and markets
 migrated to it by `positionIds` (#39; no fill on one up to 2026-11-01); new markets
-move to it from 2026-11-02. `download fee-refunds` uses the same fetcher with the `fee_refunded`
+move to it from 2026-11-02. Its fills on ordinary markets are verified against their pUSD and PositionManager
+transfers (#38): a BUY pays `makerAmountFilled` plus the fee for `takerAmountFilled` tokens, a SELL gives
+`makerAmountFilled` tokens for `takerAmountFilled` less the fee, and the taker order's fill has the exchange as
+`taker`. That holds on both implementations that have carried such fills: `0x641b…` (the published source) and, since
+2026-10-28 18:22 UTC, `0x862f…` `MigratableExchange` (on Sourcify, not in the repo; same settlement and `OrderFilled`,
+plus orders signed for exchange V2). No fill under such an order has been seen yet. 14,445 binary fills of
+2026-09-15 to 2026-10-15 ($36k, 98% between two wallets) are on tokens in no market and look like test trading. `download fee-refunds` uses the same fetcher with the `fee_refunded`
 log source (`LOG_SOURCES`; topic only, no address filter), for the months of exchange V1 fills
 (2023-01 to 2026-04).
 
