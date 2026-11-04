@@ -44,7 +44,8 @@ EXCHANGES_V2: dict[str, str] = {
     "0xe2222d279d744050d28e00520010520000310f59": "negrisk_v2",
     # ExchangeV3, the exchange of Polymarket "Protocol V2" (proxy; github.com/Polymarket/
     # polymarket-v2-external), same OrderFilled layout. Parlays since June 2026, ordinary markets
-    # since its October 2026 test; new markets move to it from 2026-11-02.
+    # since its October 2026 test; new markets move to it from 2026-11-02. Its fills on ordinary
+    # markets are verified against their pUSD and position token transfers (#38).
     "0xe3333700ca9d93003f00f0f71f8515005f6c00aa": "exchange_v3",
 }
 EXCHANGE_V3 = "0xe3333700ca9d93003f00f0f71f8515005f6c00aa"

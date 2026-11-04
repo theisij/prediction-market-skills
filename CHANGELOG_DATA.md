@@ -27,7 +27,8 @@ __First data set__ (not yet published):
   2026-10, 19,131 are in 2026-10 (0.016% of its 116,627,409 fills; $485k of $5.31B), nearly all from 1 to 14
   October, and none are in 2026-11. Of those 19,131, 18,993 ($481k, $427k of it on two tokens) are on 1,044 of the
   888,863 tokens traded in October, which Gamma's list endpoints do not return, probably inactive markets, though
-  that is not confirmed. The market download used to skip markets updated while it paged, which left another
+  that is not confirmed. 13,763 of the 19,131 ($34k) are ExchangeV3 binary fills that look like test trading
+  ([#38](https://github.com/theisij/prediction-market-skills/issues/38)). The market download used to skip markets updated while it paged, which left another
   37,304 fills without a market, 0.031% of the 119,919,970 in 2026-10 and 2026-11 ($1.83M of $5.50B). They link now
   and change no file, because those markets were still open or closed after 2026-10-31. Fills on a market migrated
   to Protocol V2 link through its `positionIds`;
