@@ -22,13 +22,15 @@ __First data set__ (not yet published):
   Since a file takes all fills on its events, including later ones,
   the exchange V2 fills on events resolved earlier add 6 accounts to every file from 2023-08-31 and 20 to
   2026-03-31, and change 37 of its rows.
-- 243,887 fills (0.011%, $29.7M) match no market and are in no file
-  ([#39](https://github.com/theisij/prediction-market-skills/issues/39)). Of these, 19,131 ($485k) are in 2026-10,
-  nearly all from 1 to 14 October, and none in 2026-11. Of those 19,131, 18,993 ($481k, $427k of it on two tokens)
-  are on 1,044 tokens that Gamma's list endpoints do not return, probably inactive markets, though that is not
-  confirmed. The market download used to skip markets updated while it paged, which left another 37,304 fills
-  ($1.83M) of 2026-10 and 2026-11 without a market. They link now and change no file, because those markets were
-  still open or closed after 2026-10-31. Fills on a market migrated to Protocol V2 link through its `positionIds`;
+- 243,887 of 2,131,852,110 fills (0.011%), worth $29.7M of $98.4B (0.030%), match no market and are in no file
+  ([#39](https://github.com/theisij/prediction-market-skills/issues/39)). Of these, 224,756 (92%) are from before
+  2026-10, 19,131 are in 2026-10 (0.016% of its 116,627,409 fills; $485k of $5.31B), nearly all from 1 to 14
+  October, and none are in 2026-11. Of those 19,131, 18,993 ($481k, $427k of it on two tokens) are on 1,044 of the
+  888,863 tokens traded in October, which Gamma's list endpoints do not return, probably inactive markets, though
+  that is not confirmed. The market download used to skip markets updated while it paged, which left another
+  37,304 fills without a market, 0.031% of the 119,919,970 in 2026-10 and 2026-11 ($1.83M of $5.50B). They link now
+  and change no file, because those markets were still open or closed after 2026-10-31. Fills on a market migrated
+  to Protocol V2 link through its `positionIds`;
   there is no such fill up to 2026-11-01, so this changes no file either.
 - Exchange V1 fills come from our Polygon node's `OrderFilled` logs instead of the Polymarket subgraph
   ([#44](https://github.com/theisij/prediction-market-skills/issues/44)). They match the subgraph's 1.20B fills
