@@ -43,7 +43,7 @@ from pmskills.skill import skill_test
 pytestmark = pytest.mark.regression
 
 PAPER_LAST = date(2025, 12, 31)
-# Legacy 01_sample check 6.1.
+# The paper's sample counts (legacy `01_sample.ipynb`, check 6.1).
 PAPER_SAMPLE = {
     "markets": 210_322,
     "events": 98_906,

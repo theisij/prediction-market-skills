@@ -11,13 +11,17 @@
 # submit from the repo root, with no node job running:
 #   sbatch slurm/snapshot.sbatch polygon-bor-part-75817089-96581439
 # The first run fetches base and part in parallel and records the base's files in $NODE/base.files.
-# A later run fetches only the new part, moves the base files over from $NODE/bor and deletes the
-# old part, so it needs room for two parts at once. Each part took about 3 h at 340 MB/s.
+# A later run fetches only the new part, hard-links the base files over from $NODE/bor and deletes
+# the old part, so it needs room for two parts at once. Each part took about 3 h at 340 MB/s. The
+# current $NODE/bor stays whole until the final swap, so an interrupted run can simply be resubmitted.
 set -euo pipefail
 source slurm/env.sh
 PART=${1:?name of the part snapshot, polygon-bor-part-75817089-<head>}
+[[ $PART == polygon-bor-part-75817089-* ]] || { echo "not a part snapshot: $PART"; exit 1; }
+if [ -n "$(squeue -h -u "$USER" -n node -o %i)" ]; then echo "stop the node job first"; exit 1; fi
 BASE=polygon-bor-base-0-75817088
 NEW=$NODE/bor.new
+if [ ! -e "$NODE/bor" ] && [ -d "$NODE/bor.old" ]; then mv "$NODE/bor.old" "$NODE/bor"; fi  # cut-off swap
 rm -rf "$NEW"; mkdir -p "$NEW"
 
 get() {  # get NAME DIR LIST: stream one snapshot into DIR and write the paths of its files to LIST
@@ -37,7 +41,7 @@ else
   wait $B; mv "$NODE/base.files.tmp" "$NODE/base.files"
 fi
 while read -r f; do
-  if [ ! -e "$NEW/$f" ]; then mkdir -p "$(dirname "$NEW/$f")"; mv "$SRC/$f" "$NEW/$f"; fi
+  if [ ! -e "$NEW/$f" ]; then mkdir -p "$(dirname "$NEW/$f")"; ln "$SRC/$f" "$NEW/$f"; fi
 done < "$NODE/base.files"
 missing=0; while read -r f; do [ -e "$NEW/$f" ] || missing=$((missing + 1)); done < "$NODE/base.files"
 [ "$missing" -eq 0 ] || { echo "$missing base files missing from $NEW"; exit 1; }

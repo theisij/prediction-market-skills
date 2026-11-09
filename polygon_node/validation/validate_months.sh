@@ -11,7 +11,7 @@
 # are counted separately. Exits non-zero, after cleaning up, if a command or a check failed.
 set -u
 FAIL=0
-RAW=$1; OUT=$2; shift 2
+RAW=$(realpath -m "$1"); OUT=$(realpath -m "$2"); shift 2
 CHUNK=${CHUNK:-250}
 HERE=$(cd "$(dirname "$0")" && pwd); cd "$HERE"
 PY="uv run --no-sync --project $HERE/../.. --with eth-abi --with pycryptodome --with rlp --with trie python"
