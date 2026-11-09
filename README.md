@@ -6,7 +6,7 @@ This repository implements the skill test in [Gómez-Cram, Guo, Jensen, and Kung
 
 A classification is produced for each month-end beginning **January 31, 2023**. Each snapshot includes accounts that traded at least one market resolved by that date; unresolved markets are excluded.
 
-**Resources:** [Classification data (Hugging Face)](TODO-huggingface-url) · [User guide](docs/guide.md) · [Data changelog](CHANGELOG_DATA.md) · [Paper](https://papers.ssrn.com/sol3/papers.cfm?abstract_id=6617059)
+**Resources:** [Classification data (Hugging Face)](TODO-huggingface-url) · [Data DOI](https://doi.org/TODO-doi) · [User guide](docs/guide.md) · [Data changelog](CHANGELOG_DATA.md) · [Paper](https://papers.ssrn.com/sol3/papers.cfm?abstract_id=6617059)
 
 > **Research use:** These labels are statistical classifications of trading records, not assessments of individual people. See [Licenses and terms](#licenses-and-terms) before redistributing or using the data.
 
@@ -24,7 +24,7 @@ A classification is produced for each month-end beginning **January 31, 2023**. 
 
 ## Get the classification data
 
-Monthly classification files are published on [Hugging Face](TODO-huggingface-url). Files are named `classification_YYYY-MM-DD.parquet`; the series begins with `classification_2023-01-31.parquet`.
+Monthly classification files are published on [Hugging Face](TODO-huggingface-url), with a DOI for citation ([TODO-doi](https://doi.org/TODO-doi)). Files are named `classification_YYYY-MM-DD.parquet`; the series begins with `classification_2023-01-31.parquet`.
 
 Read a snapshot directly with [Polars](https://pola.rs/):
 
