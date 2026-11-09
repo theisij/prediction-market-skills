@@ -139,7 +139,7 @@ Process: raw to analysis tables in `data/interim/`
 
 Skill test: pure functions on the account-event table
 
-7. [x] **The test** (#7) (`skill.py`). The draws, the counts of random PnLs above and equal to the actual one, the mid-p value and the clip. Ported from `legacy_code`, with two changes: each draw is a deterministic function of (account, event, draw number) rather than of the row order of a table, so that adding account-events later never changes existing draws; and PnLs are summed as integer multiples of 1e-9 dollars, so the counts do not depend on summation order. The draws are hashed in Polars and summed and counted in a numba kernel.
+7. [x] **The test** (#7) (`skill.py`). The draws, the counts of random PnLs above and equal to the actual one, the mid-p value and the clip. Ported from the paper's research code, with two changes: each draw is a deterministic function of (account, event, draw number) rather than of the row order of a table, so that adding account-events later never changes existing draws; and PnLs are summed as integer multiples of 1e-9 dollars, so the counts do not depend on summation order. The draws are hashed in Polars and summed and counted in a numba kernel.
 8. [x] **Classification** (#8) (`classify.py`). The four classes from the p-value, the sign of the PnL and the ten-event rule.
 
 Output
@@ -158,43 +158,6 @@ Exchange V2, once the V1 pipeline is done and tested
 14. [ ] **Parlays.** (#41) ExchangeV3 fills of combinatorial positions (token module 03), $463M from June to October 2026, are left out of the trade table: they belong to no Gamma market. Decide whether and how they enter the test.
 15. [ ] **First fill on a migrated market.** (#52) No fill is on a market migrated to Protocol V2 up to 2026-11-04, though 2.76M conditions are registered for migration. `pmskills process` reports the count, and the first such fills are checked on-chain as in #38.
 16. [ ] **Older fills with no market.** (#53) 224,756 fills from before 2026-10, about $29.2M, match no market and the cause is unknown. Find which markets they belong to and link those that should be.
-
-## Legacy code
-
-`legacy_code/` holds the research code as it stands, copied on 2026-10-20 from the project folder.
-It is the reference for what the clean version has to reproduce. Nothing in it has been adapted.
-
-`legacy_code/download/`, getting the data from Polymarket:
-
-- `polymarket_download.ipynb`: raw extraction. Events, markets and tags from the Gamma API
-  (section 2); the account list from The Graph subgraph and account profiles from the Data API
-  (section 5); all trades, the subgraph's `orderFilledEvents`, in daily windows with checkpoint and
-  resume (section 7).
-- `polymarket_process.ipynb`: raw jsonl to parquet. The trades file (about 100 GB of jsonl) becomes a
-  parquet with integer id mappings for accounts, markets and tokens (section 1); tags and markets
-  follow (sections 2 and 3).
-- `download_uma_events.py`: UMA oracle proposal, dispute and settle timestamps per market from the
-  Etherscan API. Only needed for the pre-proposal robustness.
-
-`legacy_code/skill_test/`, the skill measure (Yunhan Guo's rewrite of the classification pipeline,
-October 2026, checked against the paper's numbers):
-
-- `pmlib/config.py`: input file names, sample dates, split seed, exchange contract addresses that
-  mark taker orders.
-- `pmlib/data.py`: markets, trades, maker PnL per trade as d x shares x (outcome - price), account
-  statistics, the 50/50 random event split, and the account-event PnL table the test runs on.
-- `pmlib/skill.py`: the sign-randomization test. `make_flips` draws 1,000 packed sign vectors,
-  `flip_test` counts simulated PnLs above and equal to the realized one, `pvalues` applies the mid-p
-  rule and the clip to the attainable range.
-- `pmlib/classify.py`: the market-maker rule, the skilled and anti-skilled flags with the ten-event
-  filter and optional Benjamini-Hochberg, and the group labels.
-- `pmlib/groups.py`, `pmlib/checks.py`: persistence tables and comparison helpers used by the notebooks.
-- `01_sample.ipynb`, `03_skill_test.ipynb`, `04_classification.ipynb`: driver notebooks in call order.
-  Their check sections compare against stored outputs of the project folder and do not run here.
-
-Sanitization: the Graph API keys hard-coded in `polymarket_download.ipynb` were replaced by
-`os.environ["GRAPH_API_KEY"]`, `download_uma_events.py` reads `ETHERSCAN_API_KEY` from the
-environment (see `.env.example`), and all notebook outputs were cleared.
 
 ## License
 
