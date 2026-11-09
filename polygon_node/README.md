@@ -27,8 +27,8 @@ works instead: pass it to the downloads with `--rpc URL`.
 From the repo root:
 
 ```bash
-sbatch slurm/snapshot.sbatch polygon-bor-part-75817089-<head>   # once, then once a month
-sbatch slurm/node.sbatch                                         # installs Bor and Heimdall-v2 on first start
+J=$(sbatch --parsable slurm/snapshot.sbatch polygon-bor-part-75817089-<head>)  # once, then monthly
+sbatch --dependency=afterok:$J slurm/node.sbatch    # after the snapshot; installs Bor and Heimdall-v2
 bash slurm/node_downloads.sh <node job id>                       # trades-v1, fee-refunds, trades-v2
 scancel <node job id>
 ```

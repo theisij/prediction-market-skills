@@ -15,20 +15,26 @@ READ_BYTES = 1 << 22
 
 def unlz4(src: BinaryIO, dst: BinaryIO) -> int:
     """Decompress the LZ4 frames read from `src` into `dst`; return the bytes written. A stream that
-    ends inside a frame raises ValueError, so a cut-off download never passes for a whole one."""
+    ends inside a frame, or holds no frame at all, raises ValueError, so a cut-off download never
+    passes for a whole one."""
     d = None
-    written = 0
+    written = frames = 0
     while chunk := src.read(READ_BYTES):
         while chunk:
-            d = d or lz4.frame.LZ4FrameDecompressor()
+            if d is None:
+                d, frames = lz4.frame.LZ4FrameDecompressor(), frames + 1
             out = d.decompress(chunk)
             dst.write(out)
             written += len(out)
             chunk, d = (d.unused_data, None) if d.eof else (b"", d)
     if d is not None:
         raise ValueError("LZ4 stream ends inside a frame")
+    if not frames:
+        raise ValueError("no LZ4 frame in the stream")
     return written
 
 
 if __name__ == "__main__":
-    unlz4(sys.stdin.buffer, sys.stdout.buffer)
+    # buffered, so every write is whole (sys.stdout.buffer is raw under PYTHONUNBUFFERED)
+    with open(sys.stdout.fileno(), "wb", closefd=False) as out:
+        unlz4(sys.stdin.buffer, out)

@@ -56,10 +56,17 @@ def snapshot(name: str, job: int) -> dict:
         modified = r.headers.get("Last-Modified")
         checksum_headers = {k: v for k, v in r.headers.items() if "checksum" in k.lower()}
     flg = head[4]  # lz4 frame: magic 0x184D2204, then FLG
-    logs = [Path(JOB_LOGS, f"{x}_{job}.log") for x in ("snapshot", f"full_{name.split('-')[2]}")]
-    # the log of slurm/snapshot.sbatch, or of the POC's snapshot jobs
-    log = next((p.read_text() for p in logs if p.exists()), "")
-    done = re.search(r"DONE ([\d.]+) GB in (\d+) s", log)
+    # The log of slurm/snapshot.sbatch, whose fetch lines start with the snapshot's name (it may
+    # fetch base and part at once), or of the POC's jobs, one per snapshot.
+    logs = {
+        Path(JOB_LOGS, f"snapshot_{job}.log"): f"{name} ",
+        Path(JOB_LOGS, f"full_{name.split('-')[2]}_{job}.log"): "",
+    }
+    path = next((p for p in logs if p.exists()), None)
+    if path is None:
+        raise FileNotFoundError(f"no log of job {job} in {JOB_LOGS}: {[str(p) for p in logs]}")
+    log, prefix = path.read_text(), re.escape(logs[path])
+    done = re.search(rf"^{prefix}DONE ([\d.]+) GB in (\d+) s", log, re.M)
     return {
         "url": f"https://snapshots.publicnode.com/{name}.tar.lz4",
         "bytes": size,
@@ -70,7 +77,7 @@ def snapshot(name: str, job: int) -> dict:
         "lz4_content_checksum": bool(flg & 0x04),
         "download_gb_logged": float(done[1]) if done else None,
         "download_s": int(done[2]) if done else None,
-        "download_retries": log.count("retry "),
+        "download_retries": len(re.findall(rf"^{prefix}retry ", log, re.M)),
         "slurm_job": job,
         "slurm_state": run(["sacct", "-j", str(job), "-X", "-n", "-o", "State,ExitCode"]),
     }

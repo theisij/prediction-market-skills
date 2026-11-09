@@ -250,10 +250,10 @@ memory and time but no partition or account: add `-p` and `-A` on the `sbatch` l
 | Job | What it does |
 |---|---|
 | `sbatch slurm/snapshot.sbatch <part>` | Streams PublicNode's Bor snapshot into `$NODE/bor`: the base once, the newest part every month |
-| `sbatch slurm/node.sbatch` | Installs Bor and Heimdall-v2 on first start, then serves RPC on `127.0.0.1:8545` |
+| `sbatch --dependency=afterok:<snapshot job> slurm/node.sbatch` | Installs Bor and Heimdall-v2 on first start, then serves RPC on `127.0.0.1:8545`; it refuses to start while a snapshot job runs |
 | `bash slurm/node_downloads.sh <node job>` | `download trades-v1`, `fee-refunds` and `trades-v2` inside the node's allocation (from a login node, in tmux) |
 | `sbatch slurm/pipeline.sbatch` | `pmskills run`: `download markets`, `process` and `classify`, then a summary |
-| `sbatch slurm/validate_months.sbatch RAW OUT` | The checks of the exchange V2 fills (see [`polygon_node/`](../polygon_node)) |
+| `WZSG=<folder> sbatch --export=ALL slurm/validate_months.sbatch RAW OUT` | The checks of the exchange V2 fills (see [`polygon_node/`](../polygon_node)) |
 
 The first full run: the snapshot (about 3 hours for each of its two files), the node, then
 `node_downloads.sh`. The full `download trades-v1` took about 2.5 hours with `--workers 32`
@@ -262,7 +262,7 @@ about 30 minutes, and a month of `download trades-v2` a few minutes. Then `pipel
 Follow a job with `tail -f <name>_<jobid>.log`. If a job hits its time limit, submit it again:
 it resumes.
 
-Each month: stop the node (`scancel`), fetch the new part with `snapshot.sbatch`, start the node,
+Each month: stop the node (`scancel`), fetch the new part with `snapshot.sbatch`, start the node once that job has finished,
 run `node_downloads.sh <node job> trades-v2`, stop the node, then `pipeline.sbatch`. A full
 rebuild of the trade table, the account-event table and the classification files takes about
 12 minutes; building the market table peaked at 25 GB.

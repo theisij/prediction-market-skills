@@ -5,7 +5,7 @@
 # Stages: 1 decode, 2 file and chain checks, 3 comparisons and external sources, 4 manifest.
 # Parallel steps are each waited for, so one failure never cuts the others short.
 set -uo pipefail
-WEEK=$(realpath -m "$1"); A=$2; B=$3; T0=$4; T1=$5; COMMIT=$6; FROM=${7:-1}; WZSG=${WZSG:?set WZSG to the wzsg dataset folder}
+WEEK=$(realpath -m "$1"); A=$2; B=$3; T0=$4; T1=$5; COMMIT=$6; FROM=${7:-1}
 HERE=$(cd "$(dirname "$0")" && pwd); V=$WEEK/validation; mkdir -p "$V"; cd "$HERE"
 PY="uv run --no-sync --project $HERE/../.. --with eth-abi --with pycryptodome --with rlp --with trie python"
 BLK="--start-block $A --end-block $B"
@@ -26,6 +26,7 @@ if [ "$FROM" -le 2 ]; then
   waitall
 fi
 if [ "$FROM" -le 3 ]; then
+  : "${WZSG:?set WZSG to the wzsg dataset folder}"
   t "3 independent extractions, external sources, wzsg (parallel)"
   $PY compare_extractions.py "$WEEK/extract_A/order_filled.parquet" "$WEEK/extract_B/order_filled.parquet" > "$V/compare_extractions.json" &
   $PY canonical.py --headers "$V/headers.parquet" $BLK > "$V/canonical.json" &

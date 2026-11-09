@@ -180,8 +180,8 @@ and time but no partition or paths of ours; add your partition and account on th
 and put module loads in `slurm/site.sh`. From the repo root:
 
 ```bash
-sbatch slurm/snapshot.sbatch polygon-bor-part-75817089-<head>   # the chain, from PublicNode's snapshot
-sbatch slurm/node.sbatch                                         # the node, RPC on its host
+J=$(sbatch --parsable slurm/snapshot.sbatch polygon-bor-part-75817089-<head>)  # the chain
+sbatch --dependency=afterok:$J slurm/node.sbatch    # the node, once the chain is in; RPC on its host
 bash slurm/node_downloads.sh <node job id>                       # trades-v1, fee-refunds, trades-v2
 sbatch slurm/pipeline.sbatch                                     # download markets, process, classify
 ```
