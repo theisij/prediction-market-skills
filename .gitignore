@@ -1,7 +1,6 @@
 .env
 __pycache__/
 *.pyc
-.ipynb_checkpoints/
 # data is generated, never committed; keep the folder skeleton
 data/*
 !data/raw/
