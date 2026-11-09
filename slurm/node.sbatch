@@ -1,16 +1,23 @@
 #!/bin/bash
-#SBATCH -J pgnode
-#SBATCH -p gpunormal
+#SBATCH -J node
 #SBATCH -c 64
 #SBATCH --mem=200G
 #SBATCH -t 7-00:00:00
-#SBATCH -o /gpfs/home/ffr7/pmskills_jobs/polygon_poc/node_%j.log
-# Heimdall-v2 + Bor on one node, all RPC on 127.0.0.1. Restartable: both resume from their
-# databases under $NODE. Writes a resource log (sync height, RSS, disk, P2P bytes) every minute.
-NODE=${NODE:-$HOME/polygon_node}; B=$NODE/bin; L=$NODE/logs; mkdir -p "$L"
+#SBATCH -o %x_%j.log
+# Heimdall-v2 + Bor on one node, all RPC on 127.0.0.1, serving the chain stored by
+# slurm/snapshot.sbatch. Restartable: both resume from their databases under $NODE. Writes a
+# resource log (sync height, RSS, disk, P2P bytes) every minute. Submit from the repo root:
+#   sbatch slurm/node.sbatch
+# then run slurm/node_downloads.sh with this job's id. By default Bor runs offline, with no peers
+# and no log indexer (which slows eth_getLogs about 10x), and asks PublicNode's Heimdall for spans:
+# a node on network storage cannot keep up with the chain, so a new snapshot extends it instead.
+# To sync from peers, submit with HEIMDALL_URL= BOR_ARGS= (both empty) and --export=ALL.
+source slurm/env.sh
+HEIMDALL_URL=${HEIMDALL_URL-https://polygon-heimdall-rest.publicnode.com}
+BOR_ARGS=${BOR_ARGS-"--maxpeers 0 --nodiscover --history.logs.disable"}
+B=$NODE/bin; L=$NODE/logs; mkdir -p "$L"
 echo "host $(hostname) start $(date -u +%FT%TZ)"
-export PATH=$HOME/miniconda/bin:$PATH
-NODE=$NODE bash "$HOME/prediction-market-skills/polygon_poc/node/setup.sh" || exit 1   # idempotent; verifies binaries and genesis
+bash polygon_node/setup.sh || exit 1   # idempotent; verifies binaries and genesis
 
 "$B/heimdalld" start --home "$NODE/heimdall" > "$L/heimdall.log" 2>&1 &
 HP=$!
@@ -21,8 +28,6 @@ if [ -z "${HEIMDALL_URL:-}" ]; then
   echo "heimdall REST up $(date -u +%FT%TZ)"
 fi
 echo "bor uses heimdall ${HEIMDALL_URL:-http://127.0.0.1:1317}, extra args: ${BOR_ARGS:-none}"
-# BOR_ARGS: extra bor flags, e.g. offline extraction from the stored chain:
-#   BOR_ARGS="--maxpeers 0 --nodiscover --history.logs.disable"
 "$B/bor" server --config "$NODE/bor_config.toml" ${HEIMDALL_URL:+--bor.heimdall "$HEIMDALL_URL"} ${BOR_ARGS:-} > "$L/bor_$SLURM_JOB_ID.log" 2>&1 &
 BP=$!
 # stop PID SECS [LOG]: SIGINT, then SIGKILL after SECS (counted from "Blockchain stopped" in LOG if
@@ -44,9 +49,9 @@ rpc() { curl -s -m 10 -H 'content-type: application/json' -d "{\"jsonrpc\":\"2.0
 echo "utc,block,block_ts,peers,bor_rss_gb,heimdall_rss_gb,disk_gb,p2p_in_gb,p2p_out_gb" > "$L/resources_$SLURM_JOB_ID.csv"
 i=0
 while kill -0 $BP 2>/dev/null; do
-  blk=$(rpc eth_getBlockByNumber '["latest",false]' | python3 -c 'import sys,json;r=json.load(sys.stdin)["result"];print(int(r["number"],16),int(r["timestamp"],16))' 2>/dev/null | tr ' ' ,)
-  peers=$(rpc net_peerCount | python3 -c 'import sys,json;print(int(json.load(sys.stdin)["result"],16))' 2>/dev/null)
-  p2p=$(rpc debug_metrics '[true]' | python3 -c 'import sys,json;m=json.load(sys.stdin)["result"]["p2p"];print(round(m["ingress"]["Overall"]["Count"]/1e9,3) if isinstance(m["ingress"],dict) and "Overall" in m["ingress"] else round(m["ingress"]["Count"]/1e9,3) if "Count" in m["ingress"] else "",end=",");print(round(m["egress"]["Overall"]["Count"]/1e9,3) if isinstance(m["egress"],dict) and "Overall" in m["egress"] else "")' 2>/dev/null)
+  blk=$(rpc eth_getBlockByNumber '["latest",false]' | $PY -c 'import sys,json;r=json.load(sys.stdin)["result"];print(int(r["number"],16),int(r["timestamp"],16))' 2>/dev/null | tr ' ' ,)
+  peers=$(rpc net_peerCount | $PY -c 'import sys,json;print(int(json.load(sys.stdin)["result"],16))' 2>/dev/null)
+  p2p=$(rpc debug_metrics '[true]' | $PY -c 'import sys,json;m=json.load(sys.stdin)["result"]["p2p"];print(round(m["ingress"]["Overall"]["Count"]/1e9,3) if isinstance(m["ingress"],dict) and "Overall" in m["ingress"] else round(m["ingress"]["Count"]/1e9,3) if "Count" in m["ingress"] else "",end=",");print(round(m["egress"]["Overall"]["Count"]/1e9,3) if isinstance(m["egress"],dict) and "Overall" in m["egress"] else "")' 2>/dev/null)
   rb=$(awk '/VmRSS/{printf "%.1f",$2/1048576}' /proc/$BP/status); rh=$(awk '/VmRSS/{printf "%.1f",$2/1048576}' /proc/$HP/status)
   (( i % 10 == 0 )) && disk=$(du -s --block-size=1G "$NODE/bor" "$NODE/heimdall" | awk '{s+=$1} END{print s}')
   echo "$(date -u +%FT%TZ),${blk:-,},$peers,$rb,$rh,$disk,${p2p:-,}" >> "$L/resources_$SLURM_JOB_ID.csv"

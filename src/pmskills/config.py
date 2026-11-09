@@ -69,7 +69,7 @@ GAMMA_PASS_OVERLAP: timedelta = timedelta(seconds=60)
 # Fills, fee refunds and their logs from the JSON-RPC of a Polygon node, which serves eth_getLogs
 # over any range for free (download/logs.py). Each source has one folder per month; a month's raw
 # files are units of NODE_UNIT blocks from its first block, the unit and worker count of the
-# Polygon POC's validated week (polygon_poc/, extraction A: 38.1M events in 228 s). Exchange V1
+# validated week of polygon_node/ (extraction A: 38.1M events in 228 s). Exchange V1
 # fills and their fee refunds run from SAMPLE_START to TRADES_V1_LAST_DAY, the day of the cutover
 # to exchange V2 (last V1 fill 2026-04-28 11:00:40 UTC); exchange V2 fills from
 # TRADES_V2_FIRST_MONTH, the month of the cutover (its first fills are of 2026-04-03).

@@ -145,13 +145,13 @@ Bor keeps no transaction index, so `eth_getTransactionReceipt` returns null on o
 fill's block by timestamp (binary search on `eth_getBlockByNumber`) and read its logs with
 `eth_getLogs`.
 
-`download/logs.py` reads the logs from our own Polygon node (Bor + Heimdall, `polygon_poc/node/`;
+`download/logs.py` reads the logs from our own Polygon node (Bor + Heimdall, `polygon_node/`, jobs in `slurm/`;
 `eth_getLogs` on `--rpc`, default `127.0.0.1:8545`), so the node downloads (`trades-v1`,
 `trades-v2`, `fee-refunds`) run inside the node's Slurm allocation (`srun --jobid --overlap`). Each month
 is a grid of 1000-block units anchored at its first block (16 workers fetched 38M logs in 228 s in
-the POC); the current month stops at the node's `finalized` block, so the grid never moves and
+the validation week); the current month stops at the node's `finalized` block, so the grid never moves and
 later runs only add units. Only RPC clients belong in the node job: a 144 GB check there
-OOM-killed Bor and Heimdall. `decode_dir` (`polygon_poc/validation/decode_dir.py`) finishes each batch of 100 unit files on its own
+OOM-killed Bor and Heimdall. `decode_dir` (`polygon_node/validation/decode_dir.py`) finishes each batch of 100 unit files on its own
 (token ids, sort), since a month-wide pass needs 221 GB (May 2026, 191M logs). Exchange V2 took
 fills from 2026-04-03, before the cutover (7,769 fills, ~$102k); they are kept. The Hugging Face
 dataset `wzsg/polymarket-orderfilled-v2` (blocks 86,127,122 to 91,397,218) matches every fill but

@@ -1,5 +1,9 @@
 # Data integrity report: Polymarket exchange-V2 `OrderFilled`, week of 2026-07-13
 
+Written for the proof of concept of our node (#42). Its scripts now live in `validation/` and
+`../slurm/` (`collector/fetch.py` is `validation/fetch_range.py`, `run_week.sbatch` is
+`slurm/extract_week.sbatch`).
+
 **Conclusion.** The week was extracted from a self-hosted Polygon PoS mainnet node (Bor v2.10.3)
 restored from a PublicNode snapshot. It is complete, has no duplicates, is decoded correctly and
 reproduces exactly. The chain data is authentic: the Merkle roots that Polygon's validators committed

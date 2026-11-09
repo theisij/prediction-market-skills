@@ -31,7 +31,9 @@ SNAPSHOTS = {  # name -> Slurm job that streamed it into lz4 | tar
     "polygon-bor-base-0-75817088": 3822121,
     "polygon-bor-part-75817089-96120696": 3822120,
 }
-JOB_LOGS = os.path.expanduser("~/pmskills_jobs/polygon_poc")
+# The Slurm logs of the snapshot and node jobs: by default the repo root, where the sample jobs
+# write them when submitted from there.
+JOB_LOGS = os.environ.get("JOB_LOGS", os.path.join(HERE, "..", ".."))
 
 
 def run(cmd: list[str]) -> str:
@@ -54,7 +56,9 @@ def snapshot(name: str, job: int) -> dict:
         modified = r.headers.get("Last-Modified")
         checksum_headers = {k: v for k, v in r.headers.items() if "checksum" in k.lower()}
     flg = head[4]  # lz4 frame: magic 0x184D2204, then FLG
-    log = Path(JOB_LOGS, f"full_{name.split('-')[2]}_{job}.log").read_text()
+    logs = [Path(JOB_LOGS, f"{x}_{job}.log") for x in ("snapshot", f"full_{name.split('-')[2]}")]
+    # the log of slurm/snapshot.sbatch, or of the POC's snapshot jobs
+    log = next((p.read_text() for p in logs if p.exists()), "")
     done = re.search(r"DONE ([\d.]+) GB in (\d+) s", log)
     return {
         "url": f"https://snapshots.publicnode.com/{name}.tar.lz4",
@@ -111,7 +115,10 @@ def main() -> None:
     head = rpc.call("eth_getBlockByNumber", ["latest", False])
     node_log = sorted(glob.glob(os.path.join(JOB_LOGS, f"node_{a.node_job}.log")))[-1]
     topic0 = "0x" + keccak.new(digest_bits=256, data=ORDER_FILLED_V2_SIG.encode()).hexdigest()
-    code = sorted(glob.glob(os.path.join(HERE, "..", "*", "*.py")))
+    code = sorted(
+        glob.glob(os.path.join(HERE, "..", "*.py"))
+        + glob.glob(os.path.join(HERE, "..", "*", "*.py"))
+    )
     pkg = os.path.join(HERE, "..", "..", "src", "pmskills")
     code += [
         os.path.join(pkg, f)

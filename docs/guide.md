@@ -31,10 +31,11 @@ Python is first on the `PATH`.
 | Source | Used by | Key |
 |---|---|---|
 | Gamma API (`gamma-api.polymarket.com`) | `download markets` | none |
-| A Polygon node's JSON-RPC (`polygon_poc/`) | `download trades-v1`, `download trades-v2`, `download fee-refunds` | none |
+| A Polygon node's JSON-RPC ([`polygon_node/`](../polygon_node)) | `download trades-v1`, `download trades-v2`, `download fee-refunds` | none |
 
 No source needs a key. The fills and fee refunds are logs of Polymarket's contracts on Polygon,
-read from our own node, as public RPC endpoints cap `eth_getLogs`.
+read from our own node, as public RPC endpoints cap `eth_getLogs`; any endpoint that serves the
+whole range works too (`--rpc URL`).
 
 ## 3. The commands
 
@@ -100,13 +101,12 @@ failing is recorded as failed, never as empty, and the run exits non-zero; rerun
 the range the run set out to fetch, so the units an interrupted run never reached count as
 failed too.
 
-Our node runs on Yale (`polygon_poc/node/`, 6.8 TB). Run the commands inside its allocation:
+The node ([`polygon_node/`](../polygon_node), about 7 TB) runs as a Slurm job and its RPC listens
+on its host only, so the downloads run inside the node job's allocation (section 5):
 
 ```bash
-cd ~/prediction-market-skills/polygon_poc/node    # the offline node: serves the stored chain, no peers
-HEIMDALL_URL=https://polygon-heimdall-rest.publicnode.com \
-  BOR_ARGS="--maxpeers 0 --nodiscover --history.logs.disable" sbatch --export=ALL run_node.sbatch
-srun --jobid=<node job> --overlap -n1 -c32 ~/.local/bin/uv run pmskills download trades-v2
+sbatch slurm/node.sbatch
+srun --jobid=<node job> --overlap -n1 -c32 uv run --no-sync pmskills download trades-v2
 ```
 
 ExchangeV3 (`0xe333…`, Polymarket's "Protocol V2" exchange, where new markets move from
@@ -124,7 +124,7 @@ or to `--last-month`. Same node, same layout (units of 1000 blocks) and same ret
 trades downloads; run it inside the node's allocation:
 
 ```bash
-srun --jobid=<node job> --overlap -n1 -c32 ~/.local/bin/uv run pmskills download fee-refunds
+srun --jobid=<node job> --overlap -n1 -c32 uv run --no-sync pmskills download fee-refunds
 ```
 
 ### `process`
@@ -228,8 +228,8 @@ its allocation.
 ```bash
 D=/tmp/pmskills-trial
 uv run pmskills --data-dir $D download markets --end-date-min 2023-01-01 --end-date-max 2023-02-01
-srun --jobid=<node job> --overlap -n1 -c32 ~/.local/bin/uv run pmskills --data-dir $D download trades-v1 --last-month 2023-01-01
-srun --jobid=<node job> --overlap -n1 -c32 ~/.local/bin/uv run pmskills --data-dir $D download fee-refunds --last-month 2023-01-01
+srun --jobid=<node job> --overlap -n1 -c32 uv run --no-sync pmskills --data-dir $D download trades-v1 --last-month 2023-01-01
+srun --jobid=<node job> --overlap -n1 -c32 uv run --no-sync pmskills --data-dir $D download fee-refunds --last-month 2023-01-01
 uv run pmskills --data-dir $D process
 uv run pmskills --data-dir $D classify --last 2023-01-31
 uv run pmskills --data-dir $D status
@@ -239,32 +239,33 @@ Only markets ending in the window are in the market table, so most fills match n
 most accounts have fewer than 10 events, which makes them `lucky` or `unlucky`. The trial checks
 that the commands work, not the classification.
 
-## 5. The full run on Yale HPC
+## 5. The full run on a Slurm cluster
 
-Run nothing heavy on the login node; submit a job. The node downloads run in the node's
-allocation (section 3): the full `download trades-v1` took about 2.5 hours with `--workers 32` (91 GB; 64 workers
-were slower, as the node is bound by its disk reads), `download fee-refunds`
-about 30 minutes, and a month of `download trades-v2` a few minutes. Everything else runs in one
-job, kept outside the repo (for example `~/pmskills_jobs/monthly.sbatch`):
+[`slurm/`](../slurm) holds sample jobs; submit them from the repo root. They carry their cores,
+memory and time but no partition or account: add `-p` and `-A` on the `sbatch` line, or
+`#SBATCH` lines. [`slurm/env.sh`](../slurm/env.sh) sets the node's folder (`NODE`, default
+`~/polygon_node`) and puts uv on the `PATH`; put module loads and other site-specific lines in
+`slurm/site.sh`, which is git-ignored. Run nothing heavy on a login node.
 
-```bash
-#!/bin/bash
-#SBATCH --job-name=pmskills-monthly
-#SBATCH -p build,cpunormal,default_queue,gpunormal,h100
-#SBATCH --time=4:00:00
-#SBATCH --cpus-per-task=32
-#SBATCH --mem=200G
-#SBATCH --output=%x_%j.log
-cd ~/prediction-market-skills
-export PYTHONUNBUFFERED=1
-~/.local/bin/uv run -q pmskills run
-```
+| Job | What it does |
+|---|---|
+| `sbatch slurm/snapshot.sbatch <part>` | Streams PublicNode's Bor snapshot into `$NODE/bor`: the base once, the newest part every month |
+| `sbatch slurm/node.sbatch` | Installs Bor and Heimdall-v2 on first start, then serves RPC on `127.0.0.1:8545` |
+| `bash slurm/node_downloads.sh <node job>` | `download trades-v1`, `fee-refunds` and `trades-v2` inside the node's allocation (from a login node, in tmux) |
+| `sbatch slurm/pipeline.sbatch` | `pmskills run`: `download markets`, `process` and `classify`, then a summary |
+| `sbatch slurm/validate_months.sbatch RAW OUT` | The checks of the exchange V2 fills (see [`polygon_node/`](../polygon_node)) |
 
-`sbatch monthly.sbatch`, then follow it with `tail -f pmskills-monthly_<jobid>.log`. If the job
-hits its time limit, submit it again: it resumes. For the monthly update, first run
-`download trades-v2` in a node job for the new exchange V2 fills, then this job. A full rebuild of
-the trade table, the account-event table and the classification files takes about 12 minutes;
-building the market table peaked at 25 GB.
+The first full run: the snapshot (about 3 hours for each of its two files), the node, then
+`node_downloads.sh`. The full `download trades-v1` took about 2.5 hours with `--workers 32`
+(91 GB; 64 workers were slower, as the node is bound by its disk reads), `download fee-refunds`
+about 30 minutes, and a month of `download trades-v2` a few minutes. Then `pipeline.sbatch`.
+Follow a job with `tail -f <name>_<jobid>.log`. If a job hits its time limit, submit it again:
+it resumes.
+
+Each month: stop the node (`scancel`), fetch the new part with `snapshot.sbatch`, start the node,
+run `node_downloads.sh <node job> trades-v2`, stop the node, then `pipeline.sbatch`. A full
+rebuild of the trade table, the account-event table and the classification files takes about
+12 minutes; building the market table peaked at 25 GB.
 
 ## 6. Troubleshooting
 

@@ -1,7 +1,7 @@
 """Download one large file over many parallel HTTP range requests.
 
 Usage: python fetch.py URL OUT [--conns 64] [--chunk-mb 256]
-       python fetch.py URL - [--conns 64] [--chunk-mb 64] | lz4 -dc | tar x -C DIR
+       python fetch.py URL - [--conns 64] [--chunk-mb 64] | python unlz4.py | tar x -C DIR
 
 To a file, each chunk is written in place with pwrite and finished chunks are recorded in
 OUT.done, so a killed run resumes. With OUT = "-" the file is streamed to stdout in order (at most

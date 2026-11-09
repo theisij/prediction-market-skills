@@ -1,0 +1,14 @@
+#!/bin/bash
+#SBATCH -J pmskills
+#SBATCH -c 32
+#SBATCH --mem=400G
+#SBATCH -t 12:00:00
+#SBATCH -o %x_%j.log
+# The pipeline but the node downloads: download markets, process and classify, then a summary.
+# Run the node downloads first (slurm/node_downloads.sh). Submit from the repo root, with options
+# of pmskills before the command (such as --data-dir DIR):
+#   sbatch slurm/pipeline.sbatch [--data-dir DIR]
+# A monthly update took 40 minutes; a full rebuild of the trade table wants more cores (-c 64).
+set -euo pipefail
+source slurm/env.sh
+time uv run --no-sync pmskills "$@" run

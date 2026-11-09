@@ -15,7 +15,7 @@ import pytest
 from chain import bloom_bits, in_bloom, keccak256, receipts_root
 from compare_subgraph_v1 import compare_month
 from compare_wzsg import FIELDS, field_mismatches
-from conftest import FIXTURES, POC
+from conftest import FIXTURES, NODE_DIR
 from files import latest_records, manifest_coverage
 from manifest import extraction
 from sync_check import block_hash
@@ -167,7 +167,7 @@ def test_stream_download_exits_on_a_dead_chunk():
         "m.fetch_chunk = dead\n"
         "m.stream('http://x', 10, 4, 2)\n"
     )
-    tests = os.path.join(POC, "tests")
+    tests = os.path.join(NODE_DIR, "tests")
     r = subprocess.run(
         [sys.executable, "-c", code, tests], capture_output=True, text=True, timeout=60
     )
@@ -221,3 +221,21 @@ def test_compare_month_sorts_differences(tmp_path):
         assert sum(out["field_mismatches"].values()) == 1
         assert not out["pass"]
         assert compare_month(con, tmp_path / "subgraph", tmp_path / "subgraph")["pass"]
+
+
+def test_unlz4_reads_concatenated_frames_and_refuses_a_cut_stream(monkeypatch):
+    """Two concatenated frames, read in pieces smaller than a frame, decompress to both payloads;
+    a stream cut inside a frame raises instead of passing for a whole one."""
+    import io
+
+    frame = pytest.importorskip("lz4.frame")
+    import unlz4
+
+    monkeypatch.setattr(unlz4, "READ_BYTES", 1000)
+    a, b = os.urandom(3000) * 50, b"x" * 100_000
+    stream = frame.compress(a) + frame.compress(b)
+    out = io.BytesIO()
+    assert unlz4.unlz4(io.BytesIO(stream), out) == len(a) + len(b)
+    assert out.getvalue() == a + b
+    with pytest.raises(ValueError):
+        unlz4.unlz4(io.BytesIO(stream[:-10]), io.BytesIO())
