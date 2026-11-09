@@ -1,7 +1,7 @@
 """The market table: data/interim/markets.parquet, one row per binary market.
 
 Reproduces legacy `load_markets`, `load_event_tags` and `build_market_tokens`
-(legacy_code/skill_test/pmlib/data.py) from the Gamma jsonl.gz files in data/raw/markets/. Each
+(pmlib/data.py in the paper's code) from the Gamma jsonl.gz files in data/raw/markets/. Each
 download run writes new files, so a market can appear in several; its latest `updatedAt` wins.
 
 As in legacy, the first token of `clobTokenIds` is the first outcome, and a token's payoff is its
