@@ -43,6 +43,7 @@ test = [
 lint = [
     "ruff>=0.4",
     "pyright>=1.1.350",
+    "vulture>=2.16",
 ]
 
 [tool.uv]
@@ -104,3 +105,16 @@ pythonVersion = "3.11"
 typeCheckingMode = "basic"
 reportMissingImports = true
 reportMissingTypeStubs = false
+
+[tool.vulture]
+# Dead-code check of the package, as in jkp-data. Tests are not scanned (pytest false positives);
+# names used only outside the package are listed below.
+paths = ["src/pmskills"]
+min_confidence = 60
+ignore_decorators = ["@app.command", "@app.callback", "@download_app.command", "@process_app.command", "@process_app.callback"]  # Typer commands, called through the decorator
+ignore_names = [
+    "list_commands",        # cli.PipelineOrder: click calls it for --help
+    "ORDER_FILLED_V2_SIG",  # the node's validation scripts (manifest.py)
+    "token_coverage",       # process.markets, used by the tests
+    "draw_sign",            # skill.py, the reference draw the tests check the kernel against
+]
