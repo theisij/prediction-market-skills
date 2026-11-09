@@ -22,8 +22,8 @@ rm -rf "$NEW"; mkdir -p "$NEW"
 
 get() {  # get NAME DIR LIST: stream one snapshot into DIR and write the paths of its files to LIST
   echo "$(date -u +%FT%TZ) start $1 -> $2"
-  python3 polygon_node/fetch.py "https://snapshots.publicnode.com/$1.tar.lz4" - --conns 64 --chunk-mb 64 \
-    | lz4 -dc | tar xv -C "$2" | grep -v '/$' > "$3"
+  $PY polygon_node/fetch.py "https://snapshots.publicnode.com/$1.tar.lz4" - --conns 64 --chunk-mb 64 \
+    | uv run --no-sync --with lz4 python polygon_node/unlz4.py | tar xv -C "$2" | grep -v '/$' > "$3"
   echo "$(date -u +%FT%TZ) done $1: $(wc -l < "$3") files"
 }
 

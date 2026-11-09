@@ -40,7 +40,7 @@ sed -i -e 's#tcp://0.0.0.0:1317#tcp://127.0.0.1:1317#' -e 's#localhost:9090#127.
 # next run downloads it afresh.
 G=https://storage.googleapis.com/mainnet-heimdallv2-genesis/migrated_dump-genesis.json
 if [ ! -f "$H/config/genesis.sha512.ok" ]; then
-  python3 "$HERE/fetch.py" "$G" "$H/config/genesis.json" --conns 32 | tail -1
+  ${PY:-python3} "$HERE/fetch.py" "$G" "$H/config/genesis.json" --conns 32 | tail -1
   curl -sSfL "$G.sha512" | awk "{print \$1\"  $H/config/genesis.json\"}" | sha512sum -c - \
     || { rm -f "$H/config/genesis.json" "$H/config/genesis.json.done"; echo "genesis checksum failed"; exit 1; }
   touch "$H/config/genesis.sha512.ok"

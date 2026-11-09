@@ -1,7 +1,7 @@
 """Put the validation scripts on sys.path; the scripts import their siblings by bare name.
 
 Run from the repo root (extra dependencies, not in CI):
-    uv run --with eth-abi --with pycryptodome --with rlp --with trie \
+    uv run --with eth-abi --with pycryptodome --with rlp --with trie --with lz4 \
         pytest polygon_node/tests --no-cov -p no:cacheprovider
 """
 
@@ -13,6 +13,7 @@ from types import ModuleType
 NODE_DIR = os.path.join(os.path.dirname(__file__), "..")
 FIXTURES = os.path.join(os.path.dirname(__file__), "fixtures")
 sys.path.insert(0, os.path.join(NODE_DIR, "validation"))
+sys.path.insert(0, NODE_DIR)  # unlz4.py
 
 
 def load_node_fetch() -> ModuleType:
