@@ -221,3 +221,21 @@ def test_compare_month_sorts_differences(tmp_path):
         assert sum(out["field_mismatches"].values()) == 1
         assert not out["pass"]
         assert compare_month(con, tmp_path / "subgraph", tmp_path / "subgraph")["pass"]
+
+
+def test_unlz4_reads_concatenated_frames_and_refuses_a_cut_stream(monkeypatch):
+    """Two concatenated frames, read in pieces smaller than a frame, decompress to both payloads;
+    a stream cut inside a frame raises instead of passing for a whole one."""
+    import io
+
+    frame = pytest.importorskip("lz4.frame")
+    import unlz4
+
+    monkeypatch.setattr(unlz4, "READ_BYTES", 4096)
+    a, b = os.urandom(3000) * 50, b"x" * 100_000
+    stream = frame.compress(a) + frame.compress(b)
+    out = io.BytesIO()
+    assert unlz4.unlz4(io.BytesIO(stream), out) == len(a) + len(b)
+    assert out.getvalue() == a + b
+    with pytest.raises(ValueError):
+        unlz4.unlz4(io.BytesIO(stream[:-10]), io.BytesIO())

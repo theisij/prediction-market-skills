@@ -37,7 +37,7 @@ $PY manifest.py --week "$WEEK" $BLK --start-ts "$T0" --end-ts "$T1" --commit "$C
   --node-job "${SLURM_JOB_ID:-*}" > "$WEEK/run_manifest.json" || FAIL=1
 # The scripts exit 0 when a check fails; the manifest collects every status. FAIL or NOT RUN fails
 # the run; NOT VERIFIED (an external source unreachable) is listed but does not.
-python3 - "$WEEK/run_manifest.json" <<'PYEOF' || FAIL=1
+$PY - "$WEEK/run_manifest.json" <<'PYEOF' || FAIL=1
 import json, sys
 def leaves(d, path=""):
     for k, v in d.items():

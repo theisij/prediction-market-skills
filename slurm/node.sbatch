@@ -49,9 +49,9 @@ rpc() { curl -s -m 10 -H 'content-type: application/json' -d "{\"jsonrpc\":\"2.0
 echo "utc,block,block_ts,peers,bor_rss_gb,heimdall_rss_gb,disk_gb,p2p_in_gb,p2p_out_gb" > "$L/resources_$SLURM_JOB_ID.csv"
 i=0
 while kill -0 $BP 2>/dev/null; do
-  blk=$(rpc eth_getBlockByNumber '["latest",false]' | python3 -c 'import sys,json;r=json.load(sys.stdin)["result"];print(int(r["number"],16),int(r["timestamp"],16))' 2>/dev/null | tr ' ' ,)
-  peers=$(rpc net_peerCount | python3 -c 'import sys,json;print(int(json.load(sys.stdin)["result"],16))' 2>/dev/null)
-  p2p=$(rpc debug_metrics '[true]' | python3 -c 'import sys,json;m=json.load(sys.stdin)["result"]["p2p"];print(round(m["ingress"]["Overall"]["Count"]/1e9,3) if isinstance(m["ingress"],dict) and "Overall" in m["ingress"] else round(m["ingress"]["Count"]/1e9,3) if "Count" in m["ingress"] else "",end=",");print(round(m["egress"]["Overall"]["Count"]/1e9,3) if isinstance(m["egress"],dict) and "Overall" in m["egress"] else "")' 2>/dev/null)
+  blk=$(rpc eth_getBlockByNumber '["latest",false]' | $PY -c 'import sys,json;r=json.load(sys.stdin)["result"];print(int(r["number"],16),int(r["timestamp"],16))' 2>/dev/null | tr ' ' ,)
+  peers=$(rpc net_peerCount | $PY -c 'import sys,json;print(int(json.load(sys.stdin)["result"],16))' 2>/dev/null)
+  p2p=$(rpc debug_metrics '[true]' | $PY -c 'import sys,json;m=json.load(sys.stdin)["result"]["p2p"];print(round(m["ingress"]["Overall"]["Count"]/1e9,3) if isinstance(m["ingress"],dict) and "Overall" in m["ingress"] else round(m["ingress"]["Count"]/1e9,3) if "Count" in m["ingress"] else "",end=",");print(round(m["egress"]["Overall"]["Count"]/1e9,3) if isinstance(m["egress"],dict) and "Overall" in m["egress"] else "")' 2>/dev/null)
   rb=$(awk '/VmRSS/{printf "%.1f",$2/1048576}' /proc/$BP/status); rh=$(awk '/VmRSS/{printf "%.1f",$2/1048576}' /proc/$HP/status)
   (( i % 10 == 0 )) && disk=$(du -s --block-size=1G "$NODE/bor" "$NODE/heimdall" | awk '{s+=$1} END{print s}')
   echo "$(date -u +%FT%TZ),${blk:-,},$peers,$rb,$rh,$disk,${p2p:-,}" >> "$L/resources_$SLURM_JOB_ID.csv"

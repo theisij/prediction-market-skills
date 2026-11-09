@@ -9,13 +9,18 @@ works instead: pass it to the downloads with `--rpc URL`.
 
 ## What it needs
 
-- A Linux x86-64 node for the node job: 64 cores and 200 GB of memory (`slurm/node.sbatch`).
-- About 7 TB of disk for the chain: the snapshot's base (blocks 0 to 75,817,088), which never
-  changes, and its part (from block 75,817,089 to its head, 3.8 TB on 2026-11-02). A refresh holds
-  two parts at once for a while.
-- `python3` (3.9 or later), `lz4`, `curl`, `ar`, `tar` and `sha256sum` on the `PATH`. Put module
-  loads and `PATH` changes in `slurm/site.sh` (git-ignored); `slurm/env.sh` sources it and sets
-  `NODE`, the node's folder (default `~/polygon_node`).
+- **Hardware.** A Linux x86-64 node for the node job, with 64 cores and 200 GB of memory
+  (`slurm/node.sbatch`), and about 7 TB of disk for the chain: the snapshot's base (blocks 0 to
+  75,817,088), which never changes, and its part (from block 75,817,089 to its head, 3.8 TB on
+  2026-11-02). A refresh holds two parts at once for a while.
+- **Software.** Slurm, [uv](https://docs.astral.sh/uv/getting-started/installation/) (run
+  `uv sync` once), and the standard Linux tools `curl`, GNU `tar`, `ar` (binutils) and coreutils
+  (`sha256sum`, `sha512sum`, `realpath`). Python 3.12 and the `lz4` decompressor come from uv,
+  and Bor and Heimdall-v2 from their release packages (`setup.sh`): no root, no conda.
+- **Network.** Outbound HTTPS to GitHub, Google Cloud Storage (Heimdall's genesis), PublicNode
+  (the snapshot and Heimdall's REST API) and PyPI.
+- `slurm/env.sh` sets `NODE`, the node's folder (default `~/polygon_node`), and puts uv on the
+  `PATH`. Put module loads and other site-specific lines in `slurm/site.sh` (git-ignored).
 
 ## Running it
 
@@ -52,6 +57,7 @@ then `sbatch slurm/pipeline.sbatch`.
 | `setup.sh` | Installs Bor and Heimdall-v2 without root and lays out the Heimdall home. Idempotent. |
 | `bor_config.toml` | Bor's configuration: full node, PBSS and pebble (the snapshot's layout), RPC on localhost. |
 | `fetch.py` | Downloads one large file over many parallel HTTP range requests, to a file or streamed to stdout. |
+| `unlz4.py` | Decompresses the snapshot's LZ4 stream, so no `lz4` binary is needed. |
 | `validation/` | The integrity checks of the extracted logs, and their results for one week. |
 | `DATA_INTEGRITY_REPORT.md` | That week (2026-07-13 to 2026-07-20, 38.1M exchange V2 fills): complete, no duplicates, decoded correctly, reproducible, and the chain data authentic against the roots Polygon's validators committed to Ethereum. |
 | `tests/` | Tests of the checks, on fixtures. They need packages CI does not install (below). |
@@ -68,6 +74,6 @@ then `sbatch slurm/pipeline.sbatch`.
 - The tests:
 
   ```bash
-  uv run --with eth-abi --with pycryptodome --with rlp --with trie \
+  uv run --with eth-abi --with pycryptodome --with rlp --with trie --with lz4 \
       pytest polygon_node/tests --no-cov -p no:cacheprovider
   ```
