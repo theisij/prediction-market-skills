@@ -18,8 +18,8 @@ this citation, from [`CITATION.cff`](CITATION.cff):
 
 This repository holds the code that builds the classification from public data: Polymarket's
 Gamma API for markets, and the logs of Polymarket's exchange contracts on Polygon for the trades.
-For every month-end since January 2023, it classifies every Polymarket account as skilled, lucky,
-unlucky or anti-skilled.
+For every month-end since January 2023, it classifies every account that traded a market resolved
+by that date as skilled, lucky, unlucky or anti-skilled.
 
 ## Data
 
@@ -47,11 +47,11 @@ are left out.
 | Column | Definition |
 |---|---|
 | `account_id` | the account's proxy wallet address |
-| `n` | number of fills |
+| `n` | number of fills, on resolved events |
 | `n_events` | number of resolved events traded |
 | `taker_share` | share of the fills that are taker orders |
 | `pnl` | profit and loss in dollars, on resolved events, gross of fees |
-| `fees` | fees paid in dollars on the same fills, net of Polymarket's fee refunds |
+| `fees` | fees paid in dollars on the same fills, net of Polymarket's fee refunds; can be negative where a refund exceeds the fee |
 | `p` | p-value of the skill test (1,000 sign draws) |
 | `class` | `skilled`, `lucky`, `unlucky` or `anti-skilled` (below) |
 
@@ -64,7 +64,7 @@ table (one row per fill since 2023, one file per month) and the account-event ta
 and fees per account and event). [`docs/guide.md`](docs/guide.md) describes every layer.
 
 ```
-data/
+data/            sizes in November 2026; raw and interim grow every month
 ├── raw/         markets and events (Gamma API); fills and fee refunds (Polygon logs)   ~200 GB
 ├── interim/     market, trade and account-event tables                                  ~150 GB
 └── processed/   classification_YYYY-MM-DD.parquet                                       ~1.5 GB
@@ -111,7 +111,7 @@ its PnL.
 
 On the paper's sample (markets resolved by 2025-12-31), the pipeline reproduces the paper's
 classification: class counts are within 1.2% of the paper's, and the p-values of matched accounts
-correlate at 0.998
+with the same trades correlate at 0.998
 ([`tests/regression/test_reproduce_paper.py`](tests/regression/test_reproduce_paper.py)).
 
 ## Quickstart
@@ -123,24 +123,29 @@ correlate at 0.998
   and rich, among others. Nothing needs root or conda, and no data source needs a key.
 - **The fills.** A Polygon RPC endpoint that serves `eth_getLogs` over the whole range. Public
   endpoints cap that call, so we run our own node on a Slurm cluster. [`polygon_node/`](polygon_node)
-  explains how: a Linux x86-64 node with 64 cores and 200 GB of memory, about 7 TB of disk, and
-  the standard Linux tools `curl`, `tar`, `ar` and coreutils.
+  explains how: a Linux x86-64 node with 64 cores and 200 GB of memory, about 7 TB of disk (11 TB
+  during the monthly snapshot refresh, which holds two copies of the 3.8 TB part), and the standard
+  Linux tools `curl`, `tar`, `ar` and coreutils.
 - **The full run.** A node with up to 400 GB of memory (what our jobs request) and about 400 GB of
-  disk for the data. The sample jobs in [`slurm/`](slurm) need Slurm; the code itself runs anywhere.
+  disk for the data, growing each month. The sample jobs in [`slurm/`](slurm) need Slurm; the code itself runs anywhere.
 
 ### A small trial run
 
 January 2023, the first and quietest month, in a scratch folder. It takes a few minutes and checks
 that the commands work; with only the markets ending in January, most accounts have too few
-events for the test.
+events for the test. `RPC` is an endpoint reachable from where you run the commands. With our
+node, whose RPC listens on its own host only, run the two RPC downloads inside the node job
+(`srun --jobid=<node job id> --overlap -n1 -c32 uv run pmskills ...`, as in
+[`slurm/node_downloads.sh`](slurm/node_downloads.sh)) and keep `D` on a file system that the
+node and the login host share.
 
 ```bash
 git clone https://github.com/theisij/prediction-market-skills.git
 cd prediction-market-skills
 uv sync
 
-D=/tmp/pmskills-trial
-RPC=http://127.0.0.1:8545     # your Polygon node or provider
+D=$HOME/pmskills-trial        # shared with the node's host, if you use our node
+RPC=http://127.0.0.1:8545     # your Polygon RPC endpoint
 uv run pmskills --data-dir $D download markets --end-date-min 2023-01-01 --end-date-max 2023-02-01
 uv run pmskills --data-dir $D download trades-v1 --rpc $RPC --last-month 2023-01-01
 uv run pmskills --data-dir $D download fee-refunds --rpc $RPC --last-month 2023-01-01
