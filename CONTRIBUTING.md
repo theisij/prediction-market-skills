@@ -1,8 +1,8 @@
 # Contributing
 
 This document explains what each part of the repository is, and how a change goes from an issue to `main`.
-The goal of the project, the skill test and the to-do list are in [README.md](README.md); how to run the
-pipeline is in [docs/guide.md](docs/guide.md).
+What the project does, the data and the skill test are in [README.md](README.md); how to run the
+pipeline is in [docs/guide.md](docs/guide.md). Open work is tracked in the GitHub issues.
 
 ## What is where
 
@@ -10,12 +10,12 @@ pipeline is in [docs/guide.md](docs/guide.md).
 
 | File | What it is |
 |---|---|
-| `README.md` | The goal, the target output, the skill test, the to-do list and the decisions taken. Read it first. |
+| `README.md` | What the project does, the data and its columns, the skill test, a quickstart and links to the code. Read it first. |
 | `CONTRIBUTING.md` | This file: the repository map and the development process. |
 | `LICENSE` | The MIT license of the code. |
 | `DATA_LICENSE` | The CC BY-NC 4.0 license of the classification files. |
 | `CITATION.cff` | How to cite the project (the paper); GitHub's "Cite this repository" button reads it. |
-| `CLAUDE.md` | The conventions for Claude Code sessions: commands, pipeline, settled decisions, legacy details worth porting. Also the most complete list of the project's rules, so worth reading by hand. |
+| `CLAUDE.md` | The conventions for Claude Code sessions: commands, pipeline, settled decisions, details of the paper's code worth keeping. Also the most complete list of the project's rules, so worth reading by hand. |
 | `CHANGELOG.md` | Changes to the code, by semantic version (below). |
 | `CHANGELOG_DATA.md` | Changes to the classification files: coverage, columns, and anything that changes existing files. |
 | `pyproject.toml`, `uv.lock`, `.python-version` | The package, its pinned environment, and the ruff, pytest, coverage and pyright settings. |
@@ -27,7 +27,9 @@ pipeline is in [docs/guide.md](docs/guide.md).
 |---|---|
 | `src/pmskills/` | The package, one module per pipeline stage (below). |
 | `tests/` | The tests, mirroring the package: `unit/` (fast, synthetic data) and `regression/` (the paper's classification, on the full data). |
-| `docs/guide.md` | The user guide: install, API key, every command, the output columns, troubleshooting. |
+| `docs/guide.md` | The user guide: install, every command, the output columns, the full run on a Slurm cluster, troubleshooting. |
+| `polygon_node/` | The Polygon node the fills come from: setup, the checks of its data and their integrity report. |
+| `slurm/` | Sample Slurm jobs for the node and the pipeline; site-specific settings go in `slurm/site.sh` (git-ignored). |
 | `documentation/figures/` | Figures used by the README. |
 | `data/raw/`, `data/interim/`, `data/processed/` | Written by the pipeline, never committed. |
 
@@ -72,10 +74,10 @@ Run everything through `uv run`, so the project's environment is used rather tha
    uv run pytest
    ```
 5. **Run it on real data** when the change touches the output. Full-data runs (the trades download, the
-   processing, the monthly files and the regression test) run as batch jobs on the Yale cluster, not on a
-   laptop. For a quick check, use a small window into a scratch folder:
+   processing, the monthly files and the regression test) run as batch jobs on a Slurm cluster
+   (`slurm/`), not on a laptop. For a quick check, use a small window into a scratch folder:
    `uv run pmskills --data-dir <scratch> download markets --end-date-min ... --end-date-max ...`.
-6. **Update the docs in the same pull request**: tick the README to-do item, update `docs/guide.md` for a
+6. **Update the docs in the same pull request**: update `docs/guide.md` for a
    user-facing change, `CLAUDE.md` for a new convention or decision, and the changelogs (see "Where to record a change").
 7. **Open a pull request** to `main` that says what changed and how it was checked, with `Closes #<n>`
    when it finishes the issue.
@@ -94,8 +96,8 @@ Run everything through `uv run`, so the project's environment is used rather tha
   than restate the code.
 - **Small and modular.** One module per stage, small functions with one job. Before adding code, check
   whether existing code already does it.
-- **Settled decisions stay settled.** The decisions that differ from the legacy code (README, "Decisions
-  taken"; `CLAUDE.md`) are not reopened in a pull request; open an issue to discuss them.
+- **Settled decisions stay settled.** The decisions that differ from the paper's code (`CLAUDE.md`,
+  "Decisions that differ from the legacy code") are not reopened in a pull request; open an issue to discuss them.
 - **Stage code reports progress through `ui.progress`**, never by printing.
 
 ## Where to record a change
@@ -106,7 +108,7 @@ Each record has one reader, and a change goes in every record whose reader it af
 |---|---|---|
 | `CHANGELOG.md` | Someone who runs or imports the code | Every change to what the code does: new commands or options, changed behaviour, fixes. Not refactors, tests or docs that change nothing for a user. |
 | `CHANGELOG_DATA.md` | Someone who uses the classification files | Every change to what the files contain, other than a new month-end: new data sources, new or changed columns, a change to the test or the classes, a fix that changes existing files. |
-| `README.md` | Someone deciding whether to use the project | The to-do list (tick the item, with the result in one sentence), and the goal, test and decisions taken when they change. |
+| `README.md` | Someone deciding whether to use the project | The data, the output columns, the test and the quickstart, when they change. |
 | `docs/guide.md` | Someone running the pipeline | Any change to a command, option, output column or required setup. |
 | `CLAUDE.md` | Anyone writing code here (and Claude Code) | A new convention, a settled decision, or a fact about a data source that cost time to find. |
 | The issue | The project's history | The closing comment: what was done, the files touched, the results of any check on real data. |
