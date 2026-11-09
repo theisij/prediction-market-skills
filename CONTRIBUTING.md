@@ -71,6 +71,7 @@ Run everything through `uv run`, so the project's environment is used rather tha
    uv run ruff check src/ tests/
    uv run ruff format --check src/ tests/
    uv run pyright src/
+   uv run vulture
    uv run pytest
    ```
 5. **Run it on real data** when the change touches the output. Full-data runs (the trades download, the

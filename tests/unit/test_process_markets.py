@@ -183,28 +183,6 @@ def test_position_ids_are_more_tokens_of_the_outcome(table: pl.DataFrame) -> Non
 
 
 @pytest.mark.unit
-def test_token_coverage(table: pl.DataFrame, tmp_path: Path) -> None:
-    """Fills on a token of no market count as unmatched, by number and by USDC volume."""
-
-    def fill(maker_asset: str, taker_asset: str, maker_amt: int, taker_amt: int) -> dict[str, Any]:
-        """A fill record with its two assets and amounts."""
-        return {
-            "makerAssetId": maker_asset,
-            "takerAssetId": taker_asset,
-            "makerAmountFilled": str(maker_amt),
-            "takerAmountFilled": str(taker_amt),
-        }
-
-    trades = tmp_path / "it's data" / "trades"  # a quote in the path must not break the SQL
-    write(trades / "2024-01" / "trades_2024-01-02.jsonl.gz", [fill("0", "11", 30, 60)])
-    write(trades / "2024-01" / "trades_2024-01-03.jsonl.gz", [fill("22", "0", 50, 10)])
-    write(trades / "2024-02" / "trades_2024-02-01.jsonl.gz", [fill("99", "0", 10, 10)])
-    shares = markets.token_coverage(table.lazy(), trades)
-    assert shares["fills"] == pytest.approx(1 / 3)
-    assert shares["volume"] == pytest.approx(10 / 50)
-
-
-@pytest.mark.unit
 def test_market_table_is_rebuilt_only_after_a_new_download(
     table: pl.DataFrame, tmp_path: Path
 ) -> None:

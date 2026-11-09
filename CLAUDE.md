@@ -16,6 +16,7 @@ uv sync                                    # install, test and lint groups inclu
 uv run ruff check src/ tests/              # lint
 uv run ruff format --check src/ tests/     # format check
 uv run pyright src/                        # type check
+uv run vulture                             # dead code in src/pmskills and polygon_node (config in pyproject.toml)
 uv run pytest                              # tests with coverage
 uv run pytest tests/unit/test_skill.py::test_name --no-cov   # one test
 uv run pytest -m unit                      # by marker: unit, integration, regression
@@ -23,7 +24,7 @@ PMSKILLS_REFERENCE_DIR=~/ReferenceFilesForFernando uv run pytest -m regression -
 uv run pmskills --help                     # the pipeline: download markets|trades-v1|trades-v2|fee-refunds, process, classify, run, status
 ```
 
-CI (`.github/workflows/ci.yml`) runs `uv lock --check` and the four checks above on every push and
+CI (`.github/workflows/ci.yml`) runs `uv lock --check` and the five checks above on every push and
 pull request to `main`.
 
 Always go through `uv run`: conda `base` is active on the dev machine, so bare `python`, `pytest` and

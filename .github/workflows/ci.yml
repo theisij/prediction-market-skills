@@ -41,3 +41,6 @@ jobs:
 
       - name: Tests
         run: uv run pytest
+
+      - name: Dead code check (vulture)
+        run: uv run vulture
