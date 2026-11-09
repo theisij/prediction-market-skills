@@ -17,9 +17,7 @@ sys.path.insert(0, os.path.join(NODE_DIR, "validation"))
 
 def load_node_fetch() -> ModuleType:
     """polygon_node/fetch.py, imported by path: its folder is not on sys.path."""
-    spec = importlib.util.spec_from_file_location(
-        "node_fetch", os.path.join(NODE_DIR, "fetch.py")
-    )
+    spec = importlib.util.spec_from_file_location("node_fetch", os.path.join(NODE_DIR, "fetch.py"))
     assert spec and spec.loader
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
