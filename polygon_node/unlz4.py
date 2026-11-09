@@ -6,13 +6,14 @@ Concatenated frames are decompressed one after another, as the lz4 command does.
 """
 
 import sys
+from typing import BinaryIO
 
 import lz4.frame
 
 READ_BYTES = 1 << 22
 
 
-def unlz4(src, dst) -> int:
+def unlz4(src: BinaryIO, dst: BinaryIO) -> int:
     """Decompress the LZ4 frames read from `src` into `dst`; return the bytes written. A stream that
     ends inside a frame raises ValueError, so a cut-off download never passes for a whole one."""
     d = None

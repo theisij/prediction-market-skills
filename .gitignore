@@ -18,3 +18,5 @@ data/processed/*
 
 # site-specific settings of the sample Slurm scripts
 slurm/site.sh
+# their logs, written where they are submitted (the repo root)
+*.log

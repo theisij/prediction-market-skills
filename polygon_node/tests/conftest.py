@@ -17,7 +17,7 @@ sys.path.insert(0, NODE_DIR)  # unlz4.py
 
 
 def load_node_fetch() -> ModuleType:
-    """polygon_node/fetch.py, imported by path: its folder is not on sys.path."""
+    """polygon_node/fetch.py, imported by path in a subprocess, which lacks this sys.path."""
     spec = importlib.util.spec_from_file_location("node_fetch", os.path.join(NODE_DIR, "fetch.py"))
     assert spec and spec.loader
     mod = importlib.util.module_from_spec(spec)

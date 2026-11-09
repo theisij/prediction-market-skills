@@ -9,5 +9,5 @@ source slurm/env.sh
 JOB=${1:?id of the node job}; shift
 [ $# -gt 0 ] || set -- trades-v1 fee-refunds trades-v2
 for what in "$@"; do
-  srun --jobid="$JOB" --overlap -n1 -c32 uv run --no-sync pmskills download "$what"
+  srun --jobid="$JOB" --overlap -n1 -c32 uv run --no-sync pmskills download "$what" --workers 32
 done

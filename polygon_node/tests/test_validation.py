@@ -231,7 +231,7 @@ def test_unlz4_reads_concatenated_frames_and_refuses_a_cut_stream(monkeypatch):
     frame = pytest.importorskip("lz4.frame")
     import unlz4
 
-    monkeypatch.setattr(unlz4, "READ_BYTES", 4096)
+    monkeypatch.setattr(unlz4, "READ_BYTES", 1000)
     a, b = os.urandom(3000) * 50, b"x" * 100_000
     stream = frame.compress(a) + frame.compress(b)
     out = io.BytesIO()
