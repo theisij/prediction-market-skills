@@ -6,8 +6,8 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 Monthly skill classification of Polymarket accounts, using the skill test of Gómez-Cram, Guo,
 Jensen and Kung (2026), "Prediction Market Accuracy: Crowd Wisdom or Informed Minority?".
-`README.md` holds the goal, the target output, the skill test and the to-do list; read it first.
-Each code to-do item is a GitHub issue (`gh issue view <n>`) with the definition of done.
+`README.md` holds the data, the output columns, the skill test and the quickstart; read it first.
+Open work is in the GitHub issues (`gh issue view <n>`), each with its definition of done.
 
 ## Commands
 
@@ -69,7 +69,7 @@ Four stages, one module each, each reading only the previous stage's folder:
 
 ## Decisions that differ from the legacy code
 
-These are settled (README, "Decisions taken"); do not reintroduce the legacy behaviour.
+These are settled; do not reintroduce the legacy behaviour.
 
 - Each file applies the paper's market rule at its own month-end (#32): an event enters on its
   markets resolved by that date, and markets still open are left out. The account-event table has

@@ -17,7 +17,7 @@ time.
 ## 1. Install
 
 ```bash
-git clone git@github.com:theisij/prediction-market-skills.git
+git clone https://github.com/theisij/prediction-market-skills.git
 cd prediction-market-skills
 uv sync
 uv run pmskills --help
