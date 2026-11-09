@@ -17,7 +17,7 @@ time.
 ## 1. Install
 
 ```bash
-git clone git@github.com:theisij/prediction-market-skills.git
+git clone https://github.com/theisij/prediction-market-skills.git
 cd prediction-market-skills
 uv sync
 uv run pmskills --help
@@ -226,7 +226,7 @@ a few minutes. The fills and fee refunds come from the Polygon node, so those tw
 its allocation.
 
 ```bash
-D=/tmp/pmskills-trial
+D=$HOME/pmskills-trial   # a folder the node's host shares, not /tmp
 uv run pmskills --data-dir $D download markets --end-date-min 2023-01-01 --end-date-max 2023-02-01
 srun --jobid=<node job> --overlap -n1 -c32 uv run --no-sync pmskills --data-dir $D download trades-v1 --last-month 2023-01-01
 srun --jobid=<node job> --overlap -n1 -c32 uv run --no-sync pmskills --data-dir $D download fee-refunds --last-month 2023-01-01
