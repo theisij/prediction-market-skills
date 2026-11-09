@@ -66,9 +66,8 @@ def snapshot(name: str, job: int) -> dict:
     path = next((p for p in logs if p.exists()), None)
     log = path.read_text() if path else ""
     prefix = re.escape(logs[path]) if path else ""
-    if not re.search(rf"^{prefix}DONE ", log, re.M):
-        prefix = ""  # a snapshot.sbatch log from before its fetch lines carried the name
-    done = re.search(rf"^{prefix}DONE ([\d.]+) GB in (\d+) s", log, re.M)
+    start = rf"^{prefix}" if prefix and re.search(rf"^{prefix}DONE ", log, re.M) else ""
+    done = re.search(rf"{start}DONE ([\d.]+) GB in (\d+) s", log, re.M)
     return {
         "url": f"https://snapshots.publicnode.com/{name}.tar.lz4",
         "bytes": size,
@@ -79,7 +78,7 @@ def snapshot(name: str, job: int) -> dict:
         "lz4_content_checksum": bool(flg & 0x04),
         "download_gb_logged": float(done[1]) if done else None,
         "download_s": int(done[2]) if done else None,
-        "download_retries": len(re.findall(rf"^{prefix}retry ", log, re.M)) if done else None,
+        "download_retries": len(re.findall(rf"{start}retry ", log, re.M)) if done else None,
         "download_log": str(path) if path else None,
         "slurm_job": job,
         "slurm_state": run(["sacct", "-j", str(job), "-X", "-n", "-o", "State,ExitCode"]),
@@ -186,7 +185,11 @@ def main() -> None:
                 for k, v in res.items()
                 if isinstance(v, dict) and "pass" in v
             }
-    logged = all(s["download_gb_logged"] is not None for s in out["snapshots"].values())
+    # DONE is logged when the last byte enters the pipe; the job must also have finished its extraction
+    logged = all(
+        s["download_gb_logged"] is not None and s["slurm_state"].startswith("COMPLETED")
+        for s in out["snapshots"].values()
+    )
     out["validation"]["snapshot_downloads"] = "PASS" if logged else "NOT VERIFIED"
     print(json.dumps(out, indent=1))
 

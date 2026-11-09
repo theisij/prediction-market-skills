@@ -260,7 +260,8 @@ The first full run: the snapshot (about 3 hours for each of its two files), the 
 (91 GB; 64 workers were slower, as the node is bound by its disk reads), `download fee-refunds`
 about 30 minutes, and a month of `download trades-v2` a few minutes. Then `pipeline.sbatch`.
 Follow a job with `tail -f <name>_<jobid>.log`. If a job hits its time limit, submit it again:
-it resumes.
+it resumes. A node queued behind a snapshot job that failed never starts: `scancel` it and submit
+both again.
 
 Each month: stop the node (`scancel`), fetch the new part with `snapshot.sbatch`, start the node once that job has finished,
 run `node_downloads.sh <node job> trades-v2`, stop the node, then `pipeline.sbatch`. A full

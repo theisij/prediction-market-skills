@@ -15,12 +15,14 @@
 # a node on network storage cannot keep up with the chain, so a new snapshot extends it instead.
 # To sync from peers, submit with HEIMDALL_URL= BOR_ARGS= (both empty) and --export=ALL.
 source slurm/env.sh
-if [ -n "$(squeue -h -u "$USER" -n snapshot -t R -o %i)" ]; then echo "wait for the snapshot job to finish"; exit 1; fi
+if running snapshot R; then echo "wait for the snapshot job to finish"; exit 1; fi
 HEIMDALL_URL=${HEIMDALL_URL-https://polygon-heimdall-rest.publicnode.com}
 BOR_ARGS=${BOR_ARGS-"--maxpeers 0 --nodiscover --history.logs.disable"}
-# Offline, Bor serves only the chain on disk: a whole one, not one a snapshot job left mid-swap.
-if [ -n "$HEIMDALL_URL" ] && { [ -e "$NODE/bor.new.ready" ] || [ ! -d "$NODE/bor" ]; }; then
-  echo "no complete chain in $NODE/bor: run or resubmit slurm/snapshot.sbatch"; exit 1
+if [ -e "$NODE/bor.new.ready" ]; then  # snapshot.sbatch's marker of a swap it has not finished
+  echo "a snapshot job was cut off mid-swap: resubmit slurm/snapshot.sbatch to finish it"; exit 1
+fi
+if [ -n "$HEIMDALL_URL" ] && [ ! -d "$NODE/bor" ]; then  # offline, Bor serves only the chain on disk
+  echo "no chain in $NODE/bor: run slurm/snapshot.sbatch first"; exit 1
 fi
 B=$NODE/bin; L=$NODE/logs; mkdir -p "$L"
 echo "host $(hostname) start $(date -u +%FT%TZ)"

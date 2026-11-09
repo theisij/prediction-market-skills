@@ -15,22 +15,24 @@
 # A later run fetches only the new part, hard-links the base files over from $NODE/bor and deletes
 # the old part, so it needs room for two parts at once. Each part took about 3 h at 340 MB/s. The
 # current $NODE/bor stays whole until the final swap, so an interrupted run can simply be resubmitted:
-# one cut off inside the swap finishes it in seconds, and a first run whose part failed keeps its base.
+# a part or base already downloaded is kept, and a swap cut off midway is finished in seconds.
 set -euo pipefail
 source slurm/env.sh
 PART=${1:?name of the part snapshot, polygon-bor-part-75817089-<head>}
 [[ $PART == polygon-bor-part-75817089-* ]] || { echo "not a part snapshot: $PART"; exit 1; }
-# a running node only: one queued behind this job (--dependency) is what the docs ask for
-if [ -n "$(squeue -h -u "$USER" -n node -t R -o %i)" ]; then echo "stop the node job first"; exit 1; fi
+# a running or stopping node; one queued behind this job (--dependency) is what the docs ask for
+if running node R,CG; then echo "stop the node job first"; exit 1; fi
+if running snapshot R; then echo "another snapshot job is running"; exit 1; fi
 BASE=polygon-bor-base-0-75817088
 NEW=$NODE/bor.new
 READY=$NODE/bor.new.ready  # bor.new is complete: holds its part's name from the last base link to the swap
+GOT=$NODE/bor.new.got      # bor.new holds the whole part: its name, from the end of its download to the swap
 swap() {  # bor.new becomes bor; safe to rerun from any point at which an earlier swap was cut off
   if [ -d "$NEW" ]; then
     if [ -e "$NODE/bor" ]; then rm -rf "$NODE/bor.old"; mv "$NODE/bor" "$NODE/bor.old"; fi
     mv "$NEW" "$NODE/bor"
   fi
-  rm -rf "$NODE/bor.old" "$NODE/bor.base"; rm "$READY"
+  rm -rf "$NODE/bor.old" "$NODE/bor.base"; rm -f "$READY" "$GOT"
 }
 if [ -e "$READY" ]; then  # a run cut off inside the swap: finish it, then fetch PART if it was another
   DONE_PART=$(cat "$READY"); swap
@@ -39,7 +41,12 @@ if [ -e "$READY" ]; then  # a run cut off inside the swap: finish it, then fetch
 fi
 # No bor but a bor.old: a swap cut off by a version of this job without the marker; bor.old is whole.
 if [ ! -e "$NODE/bor" ] && [ -d "$NODE/bor.old" ]; then mv "$NODE/bor.old" "$NODE/bor"; fi
-rm -rf "$NODE/bor.old" "$NEW"; mkdir -p "$NEW"  # bor.old here is left over from a cut-off cleanup
+rm -rf "$NODE/bor.old"  # left over from a cut-off cleanup
+if [ -d "$NEW" ] && [ "$(cat "$GOT" 2>/dev/null)" = "$PART" ]; then
+  echo "$(date -u +%FT%TZ) $PART is already in $NEW, from an interrupted run"
+else
+  rm -f "$GOT"; rm -rf "$NEW"; mkdir -p "$NEW"
+fi
 
 # get NAME DIR LIST: stream one snapshot into DIR and write the paths of its files to LIST. The
 # fetch's progress lines carry NAME, so the base's and the part's are told apart in the one log.
@@ -51,17 +58,25 @@ get() {
       | tee "$3" | wc -l) || return  # explicit: set -e does not apply inside `get ... || P=$?`
   echo "$(date -u +%FT%TZ) done $1: $n files"
 }
+fetch_part() {  # the part into bor.new, unless an interrupted run already got it
+  if [ ! -e "$GOT" ]; then get "$PART" "$NEW" /dev/null || return; echo "$PART" > "$GOT"; fi
+}
 
+SRC=
 if [ -s "$NODE/base.files" ] && [ -d "$NODE/bor" ]; then
-  SRC=$NODE/bor                                   # refresh: the base files sit in the current folder
-  get "$PART" "$NEW" /dev/null
+  SRC=$NODE/bor          # refresh: the base files sit in the current folder
 elif [ -s "$NODE/base.files" ] && [ -d "$NODE/bor.base" ]; then
-  SRC=$NODE/bor.base                              # a first run whose part failed: its base is whole
-  get "$PART" "$NEW" /dev/null
+  SRC=$NODE/bor.base     # a first run whose part failed: its base is whole
+fi
+if [ -n "$SRC" ]; then
+  # every base file must be there to be linked: find out now, not after the part's 3 hours
+  missing=$(while read -r f; do [ -e "$SRC/$f" ] || echo "$f"; done < "$NODE/base.files" | wc -l)
+  [ "$missing" -eq 0 ] || { echo "$missing base files missing from $SRC"; exit 1; }
+  fetch_part
 else
   SRC=$NODE/bor.base; rm -rf "$SRC"; mkdir -p "$SRC"
   get "$BASE" "$SRC" "$NODE/base.files.tmp" & B=$!
-  P=0; get "$PART" "$NEW" /dev/null || P=$?
+  P=0; fetch_part || P=$?
   wait $B; mv "$NODE/base.files.tmp" "$NODE/base.files"  # kept even when the part failed
   [ "$P" -eq 0 ] || exit "$P"
 fi
