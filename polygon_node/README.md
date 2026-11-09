@@ -27,8 +27,8 @@ works instead: pass it to the downloads with `--rpc URL`.
 From the repo root:
 
 ```bash
-sbatch slurm/snapshot.sbatch polygon-bor-part-75817089-<head>   # once, then once a month
-sbatch slurm/node.sbatch                                         # installs Bor and Heimdall-v2 on first start
+J=$(sbatch --parsable slurm/snapshot.sbatch polygon-bor-part-75817089-<head>)  # once, then monthly
+sbatch --dependency=afterok:$J slurm/node.sbatch    # after the snapshot; installs Bor and Heimdall-v2
 bash slurm/node_downloads.sh <node job id>                       # trades-v1, fee-refunds, trades-v2
 scancel <node job id>
 ```
@@ -37,10 +37,13 @@ scancel <node job id>
    (`polygon-bor-part-75817089-<head>`). The first run streams the base and the part in parallel
    into `$NODE/bor`, about 3 hours each at 340 MB/s.
 2. **Node.** `node.sbatch` runs `setup.sh` (Bor 2.10.3 and Heimdall-v2 0.12.2 from their
-   release packages, checked against the published checksums, and Heimdall's 4 GB mainnet genesis),
-   then starts both, with RPC on `127.0.0.1:8545`. Bor runs offline from the stored chain: a
-   node on network storage cannot keep up with the chain, so it ends at the snapshot's head, and
-   the next month's snapshot extends it.
+   release packages, checked against the published checksums), then starts Bor with RPC on
+   `127.0.0.1:8545`. Bor runs offline from the stored chain and asks PublicNode's Heimdall for
+   spans: a node on network storage cannot keep up with the chain, so it ends at the snapshot's
+   head, and the next month's snapshot extends it. Only with `HEIMDALL_URL=` (empty, to sync from
+   peers) does it fetch Heimdall's 4 GB mainnet genesis and run a local Heimdall. If the snapshot
+   job fails or times out, the node queued behind it never starts: `scancel` it, then submit both
+   again; the snapshot job keeps whatever it had already downloaded.
 3. **Downloads.** The RPC listens on the node's host only, so the downloads run inside the node
    job's allocation (`srun --jobid --overlap`); `node_downloads.sh` does that, from a login node
    in tmux or screen. The full `trades-v1` took about 2.5 hours (1.2 billion fills, 91 GB),

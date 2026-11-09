@@ -39,7 +39,8 @@ sed -i -e 's#tcp://0.0.0.0:1317#tcp://127.0.0.1:1317#' -e 's#localhost:9090#127.
 # an interrupted download from genesis.json.done. A file that fails the check is removed, so the
 # next run downloads it afresh.
 G=https://storage.googleapis.com/mainnet-heimdallv2-genesis/migrated_dump-genesis.json
-if [ ! -f "$H/config/genesis.sha512.ok" ]; then
+# Skipped when Bor uses a remote Heimdall (HEIMDALL_URL set), as node.sbatch then runs no local one.
+if [ -z "${HEIMDALL_URL:-}" ] && [ ! -f "$H/config/genesis.sha512.ok" ]; then
   uv run --no-sync --project "$HERE/.." python "$HERE/fetch.py" "$G" "$H/config/genesis.json" --conns 32 | tail -1
   curl -sSfL "$G.sha512" | awk "{print \$1\"  $H/config/genesis.json\"}" | sha512sum -c - \
     || { rm -f "$H/config/genesis.json" "$H/config/genesis.json.done"; echo "genesis checksum failed"; exit 1; }

@@ -1,7 +1,7 @@
 """Download one large file over many parallel HTTP range requests.
 
 Usage: python fetch.py URL OUT [--conns 64] [--chunk-mb 256]
-       python fetch.py URL - [--conns 64] [--chunk-mb 64] | python unlz4.py | tar x -C DIR
+       python fetch.py URL - [--conns 64] [--chunk-mb 64] | uv run --with lz4 python unlz4.py | tar x -C DIR
 
 To a file, each chunk is written in place with pwrite and finished chunks are recorded in
 OUT.done, so a killed run resumes. With OUT = "-" the file is streamed to stdout in order (at most
@@ -75,8 +75,10 @@ def stream(url: str, size: int, chunk: int, conns: int) -> None:
             slots.acquire()
             ex.submit(work, i)
 
-    out, t0, done = sys.stdout.buffer, time.time(), 0
-    with ThreadPoolExecutor(conns) as ex:
+    # A buffered handle: its write always writes every byte, while sys.stdout.buffer under
+    # PYTHONUNBUFFERED (slurm/env.sh) is a raw file whose write may write fewer.
+    t0, done = time.time(), 0
+    with open(sys.stdout.fileno(), "wb", closefd=False) as out, ThreadPoolExecutor(conns) as ex:
         threading.Thread(target=submit, args=(ex,), daemon=True).start()
         for i in range(len(starts)):
             with cond:
@@ -91,7 +93,6 @@ def stream(url: str, size: int, chunk: int, conns: int) -> None:
                     file=sys.stderr,
                     flush=True,
                 )
-    out.flush()
     dt = time.time() - t0
     print(
         f"DONE {size / 1e9:.1f} GB in {dt:.0f} s, {size / dt / 1e6:.1f} MB/s",

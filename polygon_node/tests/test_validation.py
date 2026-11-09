@@ -223,9 +223,11 @@ def test_compare_month_sorts_differences(tmp_path):
         assert compare_month(con, tmp_path / "subgraph", tmp_path / "subgraph")["pass"]
 
 
-def test_unlz4_reads_concatenated_frames_and_refuses_a_cut_stream(monkeypatch):
+def test_unlz4_reads_concatenated_frames_and_refuses_a_cut_stream(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     """Two concatenated frames, read in pieces smaller than a frame, decompress to both payloads;
-    a stream cut inside a frame raises instead of passing for a whole one."""
+    a stream cut inside a frame, or empty, raises instead of passing for a whole one."""
     import io
 
     frame = pytest.importorskip("lz4.frame")
@@ -237,5 +239,6 @@ def test_unlz4_reads_concatenated_frames_and_refuses_a_cut_stream(monkeypatch):
     out = io.BytesIO()
     assert unlz4.unlz4(io.BytesIO(stream), out) == len(a) + len(b)
     assert out.getvalue() == a + b
-    with pytest.raises(ValueError):
-        unlz4.unlz4(io.BytesIO(stream[:-10]), io.BytesIO())
+    for cut in (stream[:-10], b""):  # cut inside a frame, or no frame at all
+        with pytest.raises(ValueError):
+            unlz4.unlz4(io.BytesIO(cut), io.BytesIO())

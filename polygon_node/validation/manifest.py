@@ -56,10 +56,18 @@ def snapshot(name: str, job: int) -> dict:
         modified = r.headers.get("Last-Modified")
         checksum_headers = {k: v for k, v in r.headers.items() if "checksum" in k.lower()}
     flg = head[4]  # lz4 frame: magic 0x184D2204, then FLG
-    logs = [Path(JOB_LOGS, f"{x}_{job}.log") for x in ("snapshot", f"full_{name.split('-')[2]}")]
-    # the log of slurm/snapshot.sbatch, or of the POC's snapshot jobs
-    log = next((p.read_text() for p in logs if p.exists()), "")
-    done = re.search(r"DONE ([\d.]+) GB in (\d+) s", log)
+    # The log of slurm/snapshot.sbatch, whose fetch lines start with the snapshot's name (it may
+    # fetch base and part at once), or of the POC's jobs, one per snapshot.
+    logs = {
+        Path(JOB_LOGS, f"snapshot_{job}.log"): f"{name} ",
+        Path(JOB_LOGS, f"full_{name.split('-')[2]}_{job}.log"): "",
+    }
+    # A missing log (it stays with the cluster that ran the job) makes the download NOT VERIFIED.
+    path = next((p for p in logs if p.exists()), None)
+    log = path.read_text() if path else ""
+    prefix = re.escape(logs[path]) if path else ""
+    start = rf"^{prefix}" if prefix and re.search(rf"^{prefix}DONE ", log, re.M) else ""
+    done = re.search(rf"{start}DONE ([\d.]+) GB in (\d+) s", log, re.M)
     return {
         "url": f"https://snapshots.publicnode.com/{name}.tar.lz4",
         "bytes": size,
@@ -70,7 +78,8 @@ def snapshot(name: str, job: int) -> dict:
         "lz4_content_checksum": bool(flg & 0x04),
         "download_gb_logged": float(done[1]) if done else None,
         "download_s": int(done[2]) if done else None,
-        "download_retries": log.count("retry "),
+        "download_retries": len(re.findall(rf"{start}retry ", log, re.M)) if done else None,
+        "download_log": str(path) if path else None,
         "slurm_job": job,
         "slurm_state": run(["sacct", "-j", str(job), "-X", "-n", "-o", "State,ExitCode"]),
     }
@@ -176,6 +185,12 @@ def main() -> None:
                 for k, v in res.items()
                 if isinstance(v, dict) and "pass" in v
             }
+    # DONE is logged when the last byte enters the pipe; the job must also have finished its extraction
+    logged = all(
+        s["download_gb_logged"] is not None and s["slurm_state"].startswith("COMPLETED")
+        for s in out["snapshots"].values()
+    )
+    out["validation"]["snapshot_downloads"] = "PASS" if logged else "NOT VERIFIED"
     print(json.dumps(out, indent=1))
 
 
