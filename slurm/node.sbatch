@@ -4,19 +4,24 @@
 #SBATCH --mem=200G
 #SBATCH -t 7-00:00:00
 #SBATCH -o %x_%j.log
-# Heimdall-v2 + Bor on one node, all RPC on 127.0.0.1, serving the chain stored by
-# slurm/snapshot.sbatch, so it refuses to start while a snapshot job runs. Restartable: both resume
-# from their databases under $NODE. Writes a resource log (sync height, RSS, disk, P2P bytes) every
-# minute. Submit from the repo root, after the snapshot job if one is queued:
+# Bor on one node, RPC on 127.0.0.1, serving the chain stored by slurm/snapshot.sbatch, so it
+# refuses to start while a snapshot job runs or the chain is incomplete. A local Heimdall-v2 runs
+# only when HEIMDALL_URL is empty. Restartable: each resumes from its database under $NODE. Writes a
+# resource log (sync height, RSS, disk, P2P bytes) every minute. Submit from the repo root, after
+# the snapshot job if one is queued:
 #   sbatch [--dependency=afterok:<snapshot job>] slurm/node.sbatch
 # then run slurm/node_downloads.sh with this job's id. By default Bor runs offline, with no peers
 # and no log indexer (which slows eth_getLogs about 10x), and asks PublicNode's Heimdall for spans:
 # a node on network storage cannot keep up with the chain, so a new snapshot extends it instead.
 # To sync from peers, submit with HEIMDALL_URL= BOR_ARGS= (both empty) and --export=ALL.
 source slurm/env.sh
-if [ -n "$(squeue -h -u "$USER" -n snapshot -o %i)" ]; then echo "wait for the snapshot job to finish"; exit 1; fi
+if [ -n "$(squeue -h -u "$USER" -n snapshot -t R -o %i)" ]; then echo "wait for the snapshot job to finish"; exit 1; fi
 HEIMDALL_URL=${HEIMDALL_URL-https://polygon-heimdall-rest.publicnode.com}
 BOR_ARGS=${BOR_ARGS-"--maxpeers 0 --nodiscover --history.logs.disable"}
+# Offline, Bor serves only the chain on disk: a whole one, not one a snapshot job left mid-swap.
+if [ -n "$HEIMDALL_URL" ] && { [ -e "$NODE/bor.new.ready" ] || [ ! -d "$NODE/bor" ]; }; then
+  echo "no complete chain in $NODE/bor: run or resubmit slurm/snapshot.sbatch"; exit 1
+fi
 B=$NODE/bin; L=$NODE/logs; mkdir -p "$L"
 echo "host $(hostname) start $(date -u +%FT%TZ)"
 HEIMDALL_URL=$HEIMDALL_URL bash polygon_node/setup.sh || exit 1   # idempotent; verifies binaries and genesis

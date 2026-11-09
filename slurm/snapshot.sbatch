@@ -14,16 +14,17 @@
 # The first run fetches base and part in parallel and records the base's files in $NODE/base.files.
 # A later run fetches only the new part, hard-links the base files over from $NODE/bor and deletes
 # the old part, so it needs room for two parts at once. Each part took about 3 h at 340 MB/s. The
-# current $NODE/bor stays whole until the final swap, so an interrupted run can simply be resubmitted;
-# one cut off inside the swap is finished in seconds.
+# current $NODE/bor stays whole until the final swap, so an interrupted run can simply be resubmitted:
+# one cut off inside the swap finishes it in seconds, and a first run whose part failed keeps its base.
 set -euo pipefail
 source slurm/env.sh
 PART=${1:?name of the part snapshot, polygon-bor-part-75817089-<head>}
 [[ $PART == polygon-bor-part-75817089-* ]] || { echo "not a part snapshot: $PART"; exit 1; }
-if [ -n "$(squeue -h -u "$USER" -n node -o %i)" ]; then echo "stop the node job first"; exit 1; fi
+# a running node only: one queued behind this job (--dependency) is what the docs ask for
+if [ -n "$(squeue -h -u "$USER" -n node -t R -o %i)" ]; then echo "stop the node job first"; exit 1; fi
 BASE=polygon-bor-base-0-75817088
 NEW=$NODE/bor.new
-READY=$NODE/bor.new.ready  # bor.new is complete: written after the last base link, gone after the swap
+READY=$NODE/bor.new.ready  # bor.new is complete: holds its part's name from the last base link to the swap
 swap() {  # bor.new becomes bor; safe to rerun from any point at which an earlier swap was cut off
   if [ -d "$NEW" ]; then
     if [ -e "$NODE/bor" ]; then rm -rf "$NODE/bor.old"; mv "$NODE/bor" "$NODE/bor.old"; fi
@@ -31,7 +32,13 @@ swap() {  # bor.new becomes bor; safe to rerun from any point at which an earlie
   fi
   rm -rf "$NODE/bor.old" "$NODE/bor.base"; rm "$READY"
 }
-if [ -e "$READY" ]; then swap; echo "$(date -u +%FT%TZ) finished the swap of an interrupted run"; exit 0; fi
+if [ -e "$READY" ]; then  # a run cut off inside the swap: finish it, then fetch PART if it was another
+  DONE_PART=$(cat "$READY"); swap
+  echo "$(date -u +%FT%TZ) finished the swap of an interrupted run of $DONE_PART"
+  [ "$DONE_PART" != "$PART" ] || exit 0
+fi
+# No bor but a bor.old: a swap cut off by a version of this job without the marker; bor.old is whole.
+if [ ! -e "$NODE/bor" ] && [ -d "$NODE/bor.old" ]; then mv "$NODE/bor.old" "$NODE/bor"; fi
 rm -rf "$NODE/bor.old" "$NEW"; mkdir -p "$NEW"  # bor.old here is left over from a cut-off cleanup
 
 # get NAME DIR LIST: stream one snapshot into DIR and write the paths of its files to LIST. The
@@ -41,22 +48,26 @@ get() {
   n=$($PY polygon_node/fetch.py "https://snapshots.publicnode.com/$1.tar.lz4" - --conns 64 --chunk-mb 64 \
         2> >(sed -u "s/^/$1 /" >&2) \
       | uv run --no-sync --with lz4 python polygon_node/unlz4.py | tar xv -C "$2" | grep -v '/$' \
-      | tee "$3" | wc -l)
+      | tee "$3" | wc -l) || return  # explicit: set -e does not apply inside `get ... || P=$?`
   echo "$(date -u +%FT%TZ) done $1: $n files"
 }
 
 if [ -s "$NODE/base.files" ] && [ -d "$NODE/bor" ]; then
   SRC=$NODE/bor                                   # refresh: the base files sit in the current folder
   get "$PART" "$NEW" /dev/null
+elif [ -s "$NODE/base.files" ] && [ -d "$NODE/bor.base" ]; then
+  SRC=$NODE/bor.base                              # a first run whose part failed: its base is whole
+  get "$PART" "$NEW" /dev/null
 else
   SRC=$NODE/bor.base; rm -rf "$SRC"; mkdir -p "$SRC"
   get "$BASE" "$SRC" "$NODE/base.files.tmp" & B=$!
-  get "$PART" "$NEW" /dev/null
-  wait $B; mv "$NODE/base.files.tmp" "$NODE/base.files"
+  P=0; get "$PART" "$NEW" /dev/null || P=$?
+  wait $B; mv "$NODE/base.files.tmp" "$NODE/base.files"  # kept even when the part failed
+  [ "$P" -eq 0 ] || exit "$P"
 fi
 while read -r f; do  # set -e stops the job on a base file that cannot be linked
   if [ ! -e "$NEW/$f" ]; then mkdir -p "$(dirname "$NEW/$f")"; ln "$SRC/$f" "$NEW/$f"; fi
 done < "$NODE/base.files"
-touch "$READY"
+echo "$PART" > "$READY"
 swap
 echo "$(date -u +%FT%TZ) $NODE/bor holds $BASE and $PART"; du -s --block-size=1G "$NODE/bor"
