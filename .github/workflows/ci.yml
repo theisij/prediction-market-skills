@@ -36,11 +36,11 @@ jobs:
       - name: Ruff format check
         run: uv run ruff format --check src/ tests/
 
-      - name: Dead code check (vulture)
-        run: uv run vulture
-
       - name: Type check (pyright)
         run: uv run pyright src/
 
       - name: Tests
         run: uv run pytest
+
+      - name: Dead code check (vulture)
+        run: uv run vulture

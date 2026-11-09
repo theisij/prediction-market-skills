@@ -7,7 +7,7 @@ from pmskills.skill import (
     GOLDEN,
     MASK,
     _true_divide,
-    draw_sign,
+    _u64,
     pvalue,
     skill_test,
     with_draw_bits,
@@ -20,6 +20,13 @@ def result(rows: list[tuple[str, int, float]]) -> dict[str, dict]:
     """The skill test of `rows`, by account."""
     out = skill_test(table(rows))
     return {r["account"]: r for r in out.iter_rows(named=True)}
+
+
+def draw_sign(b: int) -> pl.Expr:
+    """The sign of draw b (0-based), 1 (keep) or -1 (flip): bit b mod 64 of `bits_{b // 64}`. The
+    definition `skill._counts` implements."""
+    keep = (pl.col(f"bits_{b // 64}") & _u64(1 << (b % 64))) != 0
+    return pl.when(keep).then(1).otherwise(-1)
 
 
 def signs(rows: list[tuple[str, int, float]], n: int = N) -> pl.DataFrame:

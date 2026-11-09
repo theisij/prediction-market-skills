@@ -16,7 +16,7 @@ uv sync                                    # install, test and lint groups inclu
 uv run ruff check src/ tests/              # lint
 uv run ruff format --check src/ tests/     # format check
 uv run pyright src/                        # type check
-uv run vulture                             # dead code in src/pmskills (config in pyproject.toml)
+uv run vulture                             # dead code in src/pmskills and polygon_node (config in pyproject.toml)
 uv run pytest                              # tests with coverage
 uv run pytest tests/unit/test_skill.py::test_name --no-cov   # one test
 uv run pytest -m unit                      # by marker: unit, integration, regression

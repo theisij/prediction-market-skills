@@ -83,13 +83,6 @@ def with_draw_bits(account_events: pl.LazyFrame, n_draws: int = N_DRAWS) -> pl.L
     )
 
 
-def draw_sign(b: int) -> pl.Expr:
-    """The sign of draw b (0-based), 1 (keep) or -1 (flip): bit b mod 64 of `bits_{b // 64}`. The
-    definition `_counts` implements."""
-    keep = (pl.col(f"bits_{b // 64}") & _u64(1 << (b % 64))) != 0
-    return pl.when(keep).then(1).otherwise(-1)
-
-
 def _true_divide(series: Sequence[pl.Series]) -> pl.Series:
     """The quotients of two integer series, each correctly rounded (numpy's division)."""
     return pl.Series(np.true_divide(series[0].to_numpy(), series[1].to_numpy()))

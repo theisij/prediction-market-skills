@@ -107,14 +107,11 @@ reportMissingImports = true
 reportMissingTypeStubs = false
 
 [tool.vulture]
-# Dead-code check of the package, as in jkp-data. Tests are not scanned (pytest false positives);
-# names used only outside the package are listed below.
-paths = ["src/pmskills"]
-min_confidence = 60
-ignore_decorators = ["@app.command", "@app.callback", "@download_app.command", "@process_app.command", "@process_app.callback"]  # Typer commands, called through the decorator
+# Dead-code check of the package and the node scripts, as in jkp-data; run from the repo root.
+# Tests are not scanned (pytest false positives); names used only from outside are listed below.
+paths = ["src/pmskills", "polygon_node"]
+exclude = ["polygon_node/tests"]
+ignore_decorators = ["@*.command", "@*.callback"]  # Typer commands, called through the decorator
 ignore_names = [
     "list_commands",        # cli.PipelineOrder: click calls it for --help
-    "ORDER_FILLED_V2_SIG",  # the node's validation scripts (manifest.py)
-    "token_coverage",       # process.markets, used by the tests
-    "draw_sign",            # skill.py, the reference draw the tests check the kernel against
 ]

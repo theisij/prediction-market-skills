@@ -15,11 +15,10 @@ they link to the market too; on markets created on Protocol V2 they equal `clobT
 
 from pathlib import Path
 
-import duckdb
 import polars as pl
 
 from pmskills.config import SAMPLE_START, TAGS_MAIN
-from pmskills.paths import DataPaths, is_current, sql_path, start_rebuild
+from pmskills.paths import DataPaths, is_current, start_rebuild
 
 # The fields read from the raw files; the rest of each record is skipped by the parser.
 MARKET_SCHEMA: dict[str, pl.DataType] = {
@@ -199,32 +198,6 @@ def market_tokens(markets: pl.LazyFrame) -> pl.LazyFrame:
             ("position", markets.filter(pl.col(f"position_{side}") != pl.col(f"token_{side}"))),
         )
     )
-
-
-def token_coverage(markets: pl.LazyFrame, trades_dir: Path) -> dict[str, float]:
-    """Share of fills, and of their USDC volume, whose token is in no market of the table.
-
-    Reads every `trades_*.jsonl.gz` under `trades_dir` with DuckDB. A fill exchanges a token for
-    USDC (asset id "0"); the token is the other asset.
-    """
-    tokens = market_tokens(markets).select("token_id").collect()  # noqa: F841 (read by DuckDB)
-    files = sql_path(trades_dir / "**" / "trades_*.jsonl.gz")
-    shares = duckdb.sql(f"""
-        with fills as (
-            select
-                if(makerAssetId = '0', takerAssetId, makerAssetId) as token,
-                if(makerAssetId = '0', makerAmountFilled, takerAmountFilled)::double as usdc
-            from read_ndjson({files}, columns = {{
-                makerAssetId: 'VARCHAR', takerAssetId: 'VARCHAR',
-                makerAmountFilled: 'VARCHAR', takerAmountFilled: 'VARCHAR'}})
-        )
-        select
-            avg((t.token_id is null)::double) as fills,
-            sum(if(t.token_id is null, usdc, 0)) / sum(usdc) as volume
-        from fills left join (select distinct token_id from tokens) t on fills.token = t.token_id
-    """).fetchone()
-    assert shares is not None
-    return {"fills": shares[0], "volume": shares[1]}
 
 
 def process_markets(paths: DataPaths) -> Path:
