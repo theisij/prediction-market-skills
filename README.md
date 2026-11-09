@@ -118,13 +118,15 @@ correlate at 0.998
 
 ### Prerequisites
 
-- [uv](https://docs.astral.sh/uv/getting-started/installation/), which installs Python 3.12 and
-  the pinned dependencies.
-- For the fills: a Polygon RPC endpoint that serves `eth_getLogs` over the whole range. Public
-  endpoints cap that call, so we run our own node on a Slurm cluster; [`polygon_node/`](polygon_node)
-  explains how to run it (about 7 TB of disk).
-- For the full run: a node with up to 400 GB of memory (what our jobs request) and about 400 GB
-  of disk for the data.
+- **Software.** Linux or macOS, `git`, and [uv](https://docs.astral.sh/uv/getting-started/installation/),
+  which installs Python 3.12 and every pinned dependency (`uv sync`): Polars, DuckDB, numba, typer
+  and rich, among others. Nothing needs root or conda, and no data source needs a key.
+- **The fills.** A Polygon RPC endpoint that serves `eth_getLogs` over the whole range. Public
+  endpoints cap that call, so we run our own node on a Slurm cluster. [`polygon_node/`](polygon_node)
+  explains how: a Linux x86-64 node with 64 cores and 200 GB of memory, about 7 TB of disk, and
+  the standard Linux tools `curl`, `tar`, `ar` and coreutils.
+- **The full run.** A node with up to 400 GB of memory (what our jobs request) and about 400 GB of
+  disk for the data. The sample jobs in [`slurm/`](slurm) need Slurm; the code itself runs anywhere.
 
 ### A small trial run
 
