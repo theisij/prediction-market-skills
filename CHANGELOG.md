@@ -14,8 +14,8 @@ and each release is tagged `vX.Y.Z`.
   month-end, in its own file; `--last 2025-12-31` gives the paper's sample (#30).
 - `pmskills download trades-v1` and `trades-v2`: exchange V1 fills (2023-01 to the 2026-04-28 cutover, #44)
   and exchange V2 fills (from 2026-04, #13) from a Polygon node's `eth_getLogs`, one folder per month in
-  `raw/trades_v1/` and `raw/trades_v2/`, with the collector and checks of the Polygon POC
-  (`pmskills.download.logs`, `polygon_poc/`). `trades-v1` and `fee-refunds` take `--last-month`.
+  `raw/trades_v1/` and `raw/trades_v2/` (`pmskills.download.logs`), with the node's setup and checks in
+  `polygon_node/`. `trades-v1` and `fee-refunds` take `--last-month`.
 - `pmskills download fee-refunds`: the fee modules' `FeeRefunded` logs, 2023-01 to 2026-04, from the same node,
   in `raw/fee_refunds/` (#40).
 - `process trades` decodes each raw exchange V1 and V2 unit once, into `interim/trades_v1/` and
@@ -29,6 +29,10 @@ and each release is tagged `vX.Y.Z`.
 - Fills on a market's Protocol V2 `positionIds` link to the market, so a migrated market keeps its fills (#39).
 
 ### Changed
+- `polygon_poc/` is now `polygon_node/` (the node's setup and the checks of its data) and `slurm/`, sample
+  Slurm jobs with no site-specific paths: the node snapshot, the node, the node downloads, the pipeline and
+  the checks (#55). The node job runs offline by default. The proof of concept's benchmark and the
+  `setoffset` tool of the abandoned pruned snapshot are gone.
 - The account-event table has one row per account, event and month in which some of the event's markets
   resolved, and each classification file counts an event on its markets resolved by its date, as the paper's
   sample does (#32). Before, an event was left out until every one of its markets had resolved. The skill

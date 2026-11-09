@@ -1,7 +1,6 @@
 .env
 __pycache__/
 *.pyc
-.ipynb_checkpoints/
 # data is generated, never committed; keep the folder skeleton
 data/*
 !data/raw/
@@ -16,3 +15,8 @@ data/processed/*
 .coverage*
 .pytest_cache/
 .ruff_cache/
+
+# site-specific settings of the sample Slurm scripts
+slurm/site.sh
+# their logs, written where they are submitted (the repo root)
+*.log

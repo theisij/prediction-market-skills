@@ -1,7 +1,7 @@
 """The four account classes from the skill test: skilled, anti-skilled, lucky and unlucky.
 
 Reproduces legacy `skill_flags` (with `exact=True`) and `label_groups`
-(legacy_code/skill_test/pmlib/classify.py), without the market-maker class: every account goes
+(pmlib/classify.py in the paper's code), without the market-maker class: every account goes
 through the test.
 """
 

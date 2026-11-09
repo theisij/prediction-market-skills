@@ -1,7 +1,7 @@
 """The trade table: data/interim/trades/YYYY-MM.parquet, one row per exchange fill.
 
 Exchange V1 fills reproduce legacy `load_trades`, `link_trades` and the taker flag of
-`add_trade_columns` (legacy_code/skill_test/pmlib/data.py) from the node's logs in
+`add_trade_columns` (pmlib/data.py in the paper's code) from the node's logs in
 data/raw/trades_v1/YYYY-MM/, net of the fee refunds in data/raw/fee_refunds/YYYY-MM/; exchange V2
 fills come from the node's logs in data/raw/trades_v2/YYYY-MM/. April 2026, the month of the
 cutover, has both. Each raw log unit is converted once (fills.py) into interim/trades_v1|v2/, and

@@ -1,7 +1,7 @@
 """The market table: data/interim/markets.parquet, one row per binary market.
 
 Reproduces legacy `load_markets`, `load_event_tags` and `build_market_tokens`
-(legacy_code/skill_test/pmlib/data.py) from the Gamma jsonl.gz files in data/raw/markets/. Each
+(pmlib/data.py in the paper's code) from the Gamma jsonl.gz files in data/raw/markets/. Each
 download run writes new files, so a market can appear in several; its latest `updatedAt` wins.
 
 As in legacy, the first token of `clobTokenIds` is the first outcome, and a token's payoff is its
@@ -83,7 +83,7 @@ def json_list(col: str) -> pl.Expr:
 
 def event_tags(events: pl.LazyFrame) -> pl.LazyFrame:
     """Event -> tag labels, one 0/1 flag per main tag, and topic: the last main tag in
-    `TAGS_MAIN` order the event carries (legacy `load_event_tags`, notebook cells 30-32).
+    `TAGS_MAIN` order the event carries (legacy `pmlib/data.py` `load_event_tags`).
 
     As in legacy, only events starting on or after SAMPLE_START with an end date are tagged,
     labels are sorted by tag id, and an event without tags gets the labels [null]. Legacy's upper
@@ -120,7 +120,7 @@ def event_tags(events: pl.LazyFrame) -> pl.LazyFrame:
 def build_markets(markets: pl.LazyFrame, tags: pl.LazyFrame) -> pl.LazyFrame:
     """The market table from deduplicated raw markets and `event_tags`.
 
-    Markets created before SAMPLE_START are dropped (legacy l.39). Markets per event are counted
+    Markets created before SAMPLE_START are dropped (legacy `load_markets`). Markets per event are counted
     before the binary filter and only among closed markets, as legacy counts them on all markets
     it keeps (created from SAMPLE_START and closed); null for markets without an event.
     """

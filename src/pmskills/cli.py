@@ -307,7 +307,7 @@ def download_trades_v1_command(
     """Exchange V1 fills (2023-01 to the 2026-04-28 cutover) from a Polygon node into
     **raw/trades_v1/**, one folder per month, one file per unit of blocks.
 
-    Needs a node that serves eth_getLogs back to 2023 (see polygon_poc/). Finished units are never
+    Needs a node that serves eth_getLogs back to 2023 (see polygon_node/). Finished units are never
     requested again.
     """
     run_download_trades_v1(ctx.obj, rpc, workers, last_month)
@@ -322,7 +322,7 @@ def download_trades_v2_command(
     """Exchange V2 fills (from 2026-04) from a Polygon node into **raw/trades_v2/**, one folder
     per month, one file per unit of blocks, up to the node's finalized block.
 
-    Needs a node that serves eth_getLogs over the whole range (see polygon_poc/); public
+    Needs a node that serves eth_getLogs over the whole range (see polygon_node/); public
     endpoints cap it. Finished units are never requested again.
     """
     run_download_trades_v2(ctx.obj, rpc, workers)
@@ -339,7 +339,7 @@ def download_fee_refunds_command(
     one folder per month of exchange V1 fills, one file per unit of blocks. `process trades` nets
     them out of the exchange V1 fees.
 
-    Needs a node that serves eth_getLogs back to 2023 (see polygon_poc/). Finished units are never
+    Needs a node that serves eth_getLogs back to 2023 (see polygon_node/). Finished units are never
     requested again.
     """
     run_download_fee_refunds(ctx.obj, rpc, workers, last_month)

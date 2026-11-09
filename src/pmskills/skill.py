@@ -1,7 +1,7 @@
 """The skill test by sign randomization on the account-event table: the draws are hashed in Polars,
 the random PnLs summed and counted in a numba kernel.
 
-Reproduces legacy `flip_test` and `pvalues` (legacy_code/skill_test/pmlib/skill.py). Under the null
+Reproduces legacy `flip_test` and `pvalues` (pmlib/skill.py in the paper's code). Under the null
 of no skill each event's PnL is equally likely to have either sign; each draw keeps or flips every
 event's sign, and an account's random PnL is the sum of its signed event PnLs.
 

@@ -2,7 +2,7 @@
 month in which some of the event's markets resolved.
 
 Reproduces the maker PnL of legacy `link_trades` and `account_event_table`
-(legacy_code/skill_test/pmlib/data.py) from the trade and market tables. A fill's PnL is
+(pmlib/data.py in the paper's code) from the trade and market tables. A fill's PnL is
 `direction × shares × (payoff − price)` and a row's PnL is the sum over the account's fills in the
 event's markets that resolved in that month. Each fill's PnL is rounded to 1 / PNL_SCALE dollars and
 summed as an integer, so the sum does not depend on the order DuckDB adds in, which varies between

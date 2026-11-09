@@ -19,7 +19,6 @@ pipeline is in [docs/guide.md](docs/guide.md).
 | `CHANGELOG.md` | Changes to the code, by semantic version (below). |
 | `CHANGELOG_DATA.md` | Changes to the classification files: coverage, columns, and anything that changes existing files. |
 | `pyproject.toml`, `uv.lock`, `.python-version` | The package, its pinned environment, and the ruff, pytest, coverage and pyright settings. |
-| `.env.example` | The environment variables the code reads. Copy to `.env` (git-ignored) and fill in. |
 | `.github/workflows/ci.yml` | The checks run on every push and pull request to `main`. |
 
 ### Folders
@@ -30,7 +29,6 @@ pipeline is in [docs/guide.md](docs/guide.md).
 | `tests/` | The tests, mirroring the package: `unit/` (fast, synthetic data) and `regression/` (the paper's classification, on the full data). |
 | `docs/guide.md` | The user guide: install, API key, every command, the output columns, troubleshooting. |
 | `documentation/figures/` | Figures used by the README. |
-| `legacy_code/` | The paper's research code that the package reproduces. A read-only reference: never imported, never modified. |
 | `data/raw/`, `data/interim/`, `data/processed/` | Written by the pipeline, never committed. |
 
 ### The package
@@ -91,7 +89,7 @@ Run everything through `uv run`, so the project's environment is used rather tha
 - **Type hints and a docstring** on every function.
 - **Paths come from `DataPaths`**: no relative path strings, no `os.chdir`. A path goes into DuckDB SQL
   through `paths.sql_path`, never quoted by hand.
-- **Secrets come from environment variables only** (`.env.example`). Nothing in the repo, a job script or a
+- **Secrets come from environment variables only.** Nothing in the repo, a job script or a
   log ever holds a key.
 - **Every new function comes with a unit test**, and tests should catch a real error in the output rather
   than restate the code.
