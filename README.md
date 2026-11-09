@@ -138,7 +138,7 @@ The Polygon node documented here runs on Linux x86-64 with **64 cores**, **200 G
 
 ### Small trial: January 2023
 
-This example runs the earliest, least active month in a separate scratch directory. It takes a few minutes and verifies the pipeline commands. Because few events had resolved by then, most accounts cannot qualify for a skilled or anti-skilled label.
+This example runs the earliest, least active month in a separate scratch directory. It takes a few minutes and verifies the pipeline commands. Because the trial covers only markets ending in January 2023, most accounts have too few events for a skilled or anti-skilled label.
 
 ```bash
 git clone https://github.com/theisij/prediction-market-skills.git
@@ -173,7 +173,7 @@ uv run pmskills classify
 uv run pmskills status
 ```
 
-The three trade and refund download commands require the Polygon node and run inside its Slurm job in our setup. Run `trades-v1` and `fee-refunds` for the initial historical download, then `trades-v2` for monthly updates.
+The three trade and refund download commands require the Polygon node and run inside its Slurm job in our setup. `trades-v1` and `fee-refunds` run once, since exchange V1 stopped in April 2026; `trades-v2` runs on the first run and every month after.
 
 Each stage reports its inputs, progress, outputs, and execution time; repeated runs resume from where processing stopped. `pmskills run` executes the stages **except** the three node-based downloads. Classification output is written to `data/processed/classification_YYYY-MM-DD.parquet`; `pmskills status` reports completed and stale work.
 
