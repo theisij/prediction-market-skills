@@ -1,11 +1,11 @@
-# Bor full node for the POC: PBSS + pebble (matches the PublicNode full snapshot, base + part),
-# RPC on localhost only. Paths are filled in by run_node.sbatch ($NODE).
+# Bor full node: PBSS + pebble (matches the PublicNode full snapshot, base + part),
+# RPC on localhost only. setup.sh fills in the paths ($NODE).
 chain = "mainnet"
 datadir = "NODE/bor"
 "db.engine" = "pebble"
 "state.scheme" = "path"
 # Full sync: every block is executed against local state. (The PublicNode pruned snapshot
-# is from a stateless node, holds partial state and cannot sync in this mode; see node_setup.md.)
+# is from a stateless node, holds partial state and cannot sync in this mode.)
 syncmode = "full"
 gcmode = "full"
 

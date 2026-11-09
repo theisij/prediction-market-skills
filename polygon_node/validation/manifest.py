@@ -31,7 +31,7 @@ SNAPSHOTS = {  # name -> Slurm job that streamed it into lz4 | tar
     "polygon-bor-base-0-75817088": 3822121,
     "polygon-bor-part-75817089-96120696": 3822120,
 }
-JOB_LOGS = os.path.expanduser("~/pmskills_jobs/polygon_poc")
+JOB_LOGS = os.environ.get("JOB_LOGS", os.getcwd())  # the Slurm logs of the snapshot and node jobs
 
 
 def run(cmd: list[str]) -> str:

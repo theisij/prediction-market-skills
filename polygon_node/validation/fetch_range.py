@@ -1,6 +1,6 @@
 """Fetch every missing unit of a block range of exchange OrderFilled logs from the node, with
 `pmskills.download.logs.fetch_range`; print a progress line every 100 units and the run's
-summary as JSON. The POC's collector (run_week.sbatch, benchmarks/scale.sh); the pipeline fetches
+summary as JSON. Extracts the validation week (slurm/extract_week.sbatch); the pipeline fetches
 through `pmskills download`.
 
     python fetch_range.py --rpc http://127.0.0.1:8545 --start 95900000 --end 96200000 --out RAW --workers 8

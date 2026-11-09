@@ -1,12 +1,12 @@
 #!/bin/bash
 # File checks (files.py) and the wzsg comparison for every month folder that
 # `pmskills download trades-v2` wrote, in chunks of CHUNK units (about the size of the
-# POC's week, which the checks hold in memory). No RPC; run it in its own job:
-#   sbatch validate_months.sbatch RAW_DIR OUT_DIR [MONTH ...]
+# validation week, which the checks hold in memory). No RPC; run it in its own job:
+#   sbatch slurm/validate_months.sbatch RAW_DIR OUT_DIR [MONTH ...]
 # A chunk is a folder of links to its unit files with the manifest records of those units, so
 # files.py checks it as one extraction; the chunks of a month tile it. Each chunk is decoded to a
 # temporary Parquet (deleted afterwards); results go to OUT_DIR/<month>_<first block>_{files,wzsg}.json.
-# wzsg (~/polygon_poc_data/wzsg) starts at its first event, block 86,127,122, and ends at the last
+# wzsg ($WZSG) starts at its first event, block 86,127,122, and ends at the last
 # block it has scanned, so its comparison covers the overlap; our events before its first block
 # are counted separately. Exits non-zero, after cleaning up, if a command or a check failed.
 set -u
@@ -14,8 +14,8 @@ FAIL=0
 RAW=$1; OUT=$2; shift 2
 CHUNK=${CHUNK:-250}
 HERE=$(cd "$(dirname "$0")" && pwd); cd "$HERE"
-PY="$HOME/.local/bin/uv run --no-sync --project $HERE/../.. --with eth-abi --with pycryptodome --with rlp --with trie python"
-WZ=$HOME/polygon_poc_data/wzsg; TMP=$HOME/polygon_node/v2_check; mkdir -p "$OUT"
+PY="uv run --no-sync --project $HERE/../.. --with eth-abi --with pycryptodome --with rlp --with trie python"
+WZ=${WZSG:?set WZSG to the wzsg dataset folder}; TMP=${NODE:-$HOME/polygon_node}/v2_check; mkdir -p "$OUT"
 WZ_FIRST=86127122
 WZ_LAST=$($PY -c "import polars as pl; print(pl.scan_parquet('$WZ/**/*.parquet').select(pl.col('block_number').max()).collect().item())")
 for d in $(if [ $# -gt 0 ]; then printf "$RAW/%s\n" "$@"; else ls -d "$RAW"/20*; fi); do

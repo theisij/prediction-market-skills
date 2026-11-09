@@ -15,7 +15,7 @@ import pytest
 from chain import bloom_bits, in_bloom, keccak256, receipts_root
 from compare_subgraph_v1 import compare_month
 from compare_wzsg import FIELDS, field_mismatches
-from conftest import FIXTURES, POC
+from conftest import FIXTURES, NODE_DIR
 from files import latest_records, manifest_coverage
 from manifest import extraction
 from sync_check import block_hash
@@ -167,7 +167,7 @@ def test_stream_download_exits_on_a_dead_chunk():
         "m.fetch_chunk = dead\n"
         "m.stream('http://x', 10, 4, 2)\n"
     )
-    tests = os.path.join(POC, "tests")
+    tests = os.path.join(NODE_DIR, "tests")
     r = subprocess.run(
         [sys.executable, "-c", code, tests], capture_output=True, text=True, timeout=60
     )

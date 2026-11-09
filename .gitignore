@@ -16,3 +16,6 @@ data/processed/*
 .coverage*
 .pytest_cache/
 .ruff_cache/
+
+# site-specific settings of the sample Slurm scripts
+slurm/site.sh

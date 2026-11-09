@@ -1,8 +1,8 @@
-"""Put the POC script folders on sys.path; the scripts import their siblings by bare name.
+"""Put the validation scripts on sys.path; the scripts import their siblings by bare name.
 
 Run from the repo root (extra dependencies, not in CI):
     uv run --with eth-abi --with pycryptodome --with rlp --with trie \
-        pytest polygon_poc/tests --no-cov -p no:cacheprovider
+        pytest polygon_node/tests --no-cov -p no:cacheprovider
 """
 
 import importlib.util
@@ -10,15 +10,15 @@ import os
 import sys
 from types import ModuleType
 
-POC = os.path.join(os.path.dirname(__file__), "..")
+NODE_DIR = os.path.join(os.path.dirname(__file__), "..")
 FIXTURES = os.path.join(os.path.dirname(__file__), "fixtures")
-sys.path.insert(0, os.path.join(POC, "validation"))
+sys.path.insert(0, os.path.join(NODE_DIR, "validation"))
 
 
 def load_node_fetch() -> ModuleType:
-    """node/fetch.py, imported by path: node/ is not on sys.path."""
+    """polygon_node/fetch.py, imported by path: its folder is not on sys.path."""
     spec = importlib.util.spec_from_file_location(
-        "node_fetch", os.path.join(POC, "node", "fetch.py")
+        "node_fetch", os.path.join(NODE_DIR, "fetch.py")
     )
     assert spec and spec.loader
     mod = importlib.util.module_from_spec(spec)

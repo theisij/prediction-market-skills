@@ -1,6 +1,6 @@
 """Decode a folder of raw OrderFilled unit files into one typed Parquet table, with the package's
-`decode` and `finish`; print the row count and timings as JSON. Used by the POC's collector and
-validation scripts; the pipeline decodes unit by unit in `process trades`.
+`decode` and `finish`; print the row count and timings as JSON. Used by the validation scripts;
+the pipeline decodes unit by unit in `process trades`.
 
     python decode_dir.py RAW OUT.parquet
 """
