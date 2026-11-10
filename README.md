@@ -136,28 +136,6 @@ The underlying test is implemented in [`src/pmskills/skill.py`](src/pmskills/ski
 
 The Polygon node documented here runs on Linux x86-64 with **64 cores**, **200 GB RAM**, and approximately **7 TB of disk**. Snapshot refreshes need approximately **11 TB** because they temporarily retain two copies of the 3.8 TB snapshot component. The setup uses standard tools: `curl`, `tar`, `ar`, and coreutils. No data source requires an API key.
 
-### Small trial: January 2023
-
-This example runs the earliest, least active month in a separate scratch directory. It takes a few minutes and verifies the pipeline commands. Because few events had resolved by then, most accounts cannot qualify for a skilled or anti-skilled label.
-
-```bash
-git clone https://github.com/theisij/prediction-market-skills.git
-cd prediction-market-skills
-uv sync
-
-D=$HOME/pmskills-trial         # shared storage if using the cluster node
-RPC=http://127.0.0.1:8545     # replace with your reachable Polygon RPC endpoint
-
-uv run pmskills --data-dir $D download markets --end-date-min 2023-01-01 --end-date-max 2023-02-01
-uv run pmskills --data-dir $D download trades-v1 --rpc $RPC --last-month 2023-01-01
-uv run pmskills --data-dir $D download fee-refunds --rpc $RPC --last-month 2023-01-01
-uv run pmskills --data-dir $D process
-uv run pmskills --data-dir $D classify --last 2023-01-31
-uv run pmskills --data-dir $D status
-```
-
-**Self-hosted node note:** In our Slurm setup, the RPC listens only on the node host. Run the two RPC download commands inside that job, for example with `srun --jobid=<node job id> --overlap -n1 -c32 uv run pmskills ...`, as illustrated in [`slurm/node_downloads.sh`](slurm/node_downloads.sh). Keep `D` on storage visible to both the node and login host.
-
 ## Running the full pipeline
 
 From the repository root, the processing stages are:
@@ -178,7 +156,7 @@ The three trade and refund download commands require the Polygon node and run in
 
 Each stage reports its inputs, progress, outputs, and execution time; repeated runs resume from where processing stopped. `pmskills run` executes the stages **except** the three node-based downloads. Classification output is written to `data/processed/classification_YYYY-MM-DD.parquet`; `pmskills validate` checks every layer and exits non-zero on a failure ([guide](docs/guide.md#validate)); `pmskills status` reports completed and stale work and the last validation.
 
-See [`docs/guide.md`](docs/guide.md) for all CLI options, data sources, a trial run, a complete Slurm workflow, and troubleshooting.
+See [`docs/guide.md`](docs/guide.md) for all CLI options, data sources, a complete Slurm workflow, and troubleshooting.
 
 ### Slurm deployment
 
@@ -198,7 +176,7 @@ bash slurm/node_downloads.sh <node job id>
 sbatch slurm/pipeline.sbatch
 ```
 
-**Observed runtimes on our cluster:** Snapshot acquisition took approximately **3 hours**; the full `trades-v1` download, **2.5 hours**; and `fee-refunds`, **30 minutes**. A monthly refresh takes approximately **4 hours**, mostly for the new snapshot. These are observed timings, not hardware-independent guarantees.
+**Observed runtimes on our cluster:** Snapshot acquisition took approximately **3 hours**; the full `trades-v1` download, **2.5 hours**; and `fee-refunds`, **30 minutes**. The first full `download markets` (every Gamma id, 1 CPU) took **82 minutes**; a later run that fetched 12 days of updates took **26 minutes**, and one a day after the previous run about **8 minutes**. A monthly refresh takes approximately **4 hours**, mostly for the new snapshot. These are observed timings, not hardware-independent guarantees.
 
 ## Repository guide
 

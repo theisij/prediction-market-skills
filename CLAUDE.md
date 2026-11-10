@@ -21,8 +21,35 @@ uv run pytest                              # tests with coverage
 uv run pytest tests/unit/test_skill.py::test_name --no-cov   # one test
 uv run pytest -m unit                      # by marker: unit, integration, regression
 PMSKILLS_REFERENCE_DIR=~/ReferenceFilesForFernando uv run pytest -m regression --no-cov   # #11, Yale: paper's reference files, full data
-uv run pmskills --help                     # the pipeline: download markets|trades-v1|trades-v2|fee-refunds, process, classify, run, validate, status
+uv run pmskills --help                     # the pipeline: download markets|trades-v1|trades-v2|fee-refunds|all-data, process, classify, run, validate, status
+uv run pmskills validate                   # production pass/fail checks of every layer; exits 1 on failure; reports in data/validation/
+uv run pmskills download all-data --rpc URL --workers N --connections N   # markets, trades-v1, fee-refunds, trades-v2 in order; inside the node's Slurm job
 ```
+
+`download all-data` (added in its own PR) is the one-command form of the four downloads; the single
+`download <source>` commands remain for one source. `run` leaves out the node downloads.
+
+## How to run things
+
+- Small checks and unit tests run locally through `uv run`. Full-data builds, benchmarks and the
+  node run as Slurm jobs from `slurm/`; nothing heavy on a login node.
+- Partitions and accounts are site-specific: pass `sbatch -p/-A`, or put module loads and the like
+  in the git-ignored `slurm/site.sh` (sourced by `slurm/env.sh`); never write them into the repo.
+- Order of the jobs: `snapshot.sbatch`, then `node.sbatch`, then the node downloads
+  (`bash slurm/node_downloads.sh <node job>`, which runs `srun --jobid --overlap` inside the node's
+  allocation; only RPC clients belong in the node job), then `slurm/pipeline.sbatch`, which runs
+  `pmskills run` and then `pmskills validate`.
+- No multi-TB downloads without the user's approval. Secrets come from environment variables only.
+
+### Parallelism knobs
+
+- Node downloads: `--workers` (default `config.NODE_WORKERS`, 16; `node_downloads.sh` passes 32).
+  The full `trades-v1` took about 2.5 h with 32; 64 was slower, as the node is bound by its disk
+  reads (`docs/guide.md`).
+- `download markets`: `--connections` (default `config.GAMMA_CONNECTIONS`, 32; the first, full
+  download only; added in the `all-data` PR). The per-endpoint rate cap (`config.GAMMA_RATE`) stays.
+- Processing: DuckDB and Polars use every core of the allocation, so size `-c` in the sbatch
+  scripts (`pipeline.sbatch` asks for 32; a full rebuild of the trade table wants `-c 64`).
 
 CI (`.github/workflows/ci.yml`) runs `uv lock --check` and the five checks above on every push and
 pull request to `main`.

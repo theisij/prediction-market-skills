@@ -103,7 +103,7 @@ the range the run set out to fetch, so the units an interrupted run never reache
 failed too.
 
 The node ([`polygon_node/`](../polygon_node), about 7 TB) runs as a Slurm job and its RPC listens
-on its host only, so the downloads run inside the node job's allocation (section 5):
+on its host only, so the downloads run inside the node job's allocation (section 4):
 
 ```bash
 sbatch slurm/node.sbatch
@@ -210,7 +210,7 @@ assessment of a person.
 ### `run`
 
 The whole pipeline but the node downloads in one command: `download markets`, `process` and
-`classify`, with their options. Run the node downloads first, in the node's allocation (section 5).
+`classify`, with their options. Run the node downloads first, in the node's allocation (section 4).
 
 ### `validate`
 
@@ -254,27 +254,7 @@ by month, each file against its own raw files and the market table, as `process 
 what to rebuild. A last line gives the last `validate` run: PASS or FAIL, when, and `stale`
 when a classification file is newer.
 
-## 4. A small trial run
-
-January 2023, the first and quietest month, with the markets ending in it, in a scratch folder:
-a few minutes. The fills and fee refunds come from the Polygon node, so those two commands run in
-its allocation.
-
-```bash
-D=$HOME/pmskills-trial   # a folder the node's host shares, not /tmp
-uv run pmskills --data-dir $D download markets --end-date-min 2023-01-01 --end-date-max 2023-02-01
-srun --jobid=<node job> --overlap -n1 -c32 uv run --no-sync pmskills --data-dir $D download trades-v1 --last-month 2023-01-01
-srun --jobid=<node job> --overlap -n1 -c32 uv run --no-sync pmskills --data-dir $D download fee-refunds --last-month 2023-01-01
-uv run pmskills --data-dir $D process
-uv run pmskills --data-dir $D classify --last 2023-01-31
-uv run pmskills --data-dir $D status
-```
-
-Only markets ending in the window are in the market table, so most fills match no market and
-most accounts have fewer than 10 events, which makes them `lucky` or `unlucky`. The trial checks
-that the commands work, not the classification.
-
-## 5. The full run on a Slurm cluster
+## 4. The full run on a Slurm cluster
 
 [`slurm/`](../slurm) holds sample jobs; submit them from the repo root. They carry their cores,
 memory and time but no partition or account: add `-p` and `-A` on the `sbatch` line, or
@@ -292,7 +272,8 @@ memory and time but no partition or account: add `-p` and `-A` on the `sbatch` l
 The first full run: the snapshot (about 3 hours for each of its two files), the node, then
 `node_downloads.sh`. The full `download trades-v1` took about 2.5 hours with `--workers 32`
 (91 GB; 64 workers were slower, as the node is bound by its disk reads), `download fee-refunds`
-about 30 minutes, and a month of `download trades-v2` a few minutes. Then `pipeline.sbatch`.
+about 30 minutes, the first full `download markets` 82 minutes (a later run, 12 days of updates, 26 minutes; one a day later, 8), and a month of `download trades-v2` a few minutes.
+Then `pipeline.sbatch`.
 Follow a job with `tail -f <name>_<jobid>.log`. If a job hits its time limit, submit it again:
 it resumes. A node queued behind a snapshot job that failed never starts: `scancel` it and submit
 both again.
@@ -302,7 +283,7 @@ run `node_downloads.sh <node job> trades-v2`, stop the node, then `pipeline.sbat
 rebuild of the trade table, the account-event table and the classification files takes about
 12 minutes; building the market table peaked at 25 GB.
 
-## 6. Troubleshooting
+## 5. Troubleshooting
 
 - **A stage stopped half-way.** Run the same command again. Downloads resume from their
   checkpoints, and process and classify write to a temporary file renamed at the end, so no
