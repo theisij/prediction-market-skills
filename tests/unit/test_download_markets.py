@@ -45,6 +45,9 @@ class FakeSession:
         self.calls.append((url, dict(params)))
         return FakeResponse(self.route(url, params))
 
+    def mount(self, prefix: str, adapter: Any) -> None:
+        """Ignore the adapter: there is no HTTP here."""
+
 
 def gamma(db: dict[str, list[dict[str, Any]]]) -> Callable[[str, dict[str, Any]], Any]:
     """A fake Gamma API serving `db`: offset tags; keyset events/markets by id list, or open or
@@ -218,6 +221,26 @@ def test_second_run_fetches_only_changes(tmp_path: Path) -> None:
 
 
 @pytest.mark.unit
+def test_download_markets_passes_connections_to_scan_ids(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The first download scans ids over `connections` threads (scan_ids itself runs)."""
+    seen: list[int] = []
+    real = markets.scan_ids
+
+    def spy(session: Any, name: str, top: int, connections: int) -> Any:
+        """Record `connections`, then scan as usual."""
+        seen.append(connections)
+        return real(session, name, top, connections)
+
+    monkeypatch.setattr(markets, "scan_ids", spy)
+    rows = [record(1, T0), record(2, T0, closed=False)]
+    db = {"events": rows, "markets": rows, "tags": []}
+    markets.download_markets(DataPaths(tmp_path), FakeSession(gamma(db)), T0, connections=3)  # type: ignore[arg-type]
+    assert seen == [3, 3]
+
+
+@pytest.mark.unit
 def test_session_retries_rate_limits() -> None:
     """HTTPS requests retry on 429 with the configured number of attempts."""
     retry = markets.make_session().get_adapter("https://").max_retries  # type: ignore[attr-defined]
@@ -269,12 +292,11 @@ def test_rate_limiter_caps_rate_across_threads(monkeypatch: pytest.MonkeyPatch) 
 
 
 @pytest.mark.unit
-def test_scan_ids_bounds_blocks_in_flight(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_scan_ids_bounds_blocks_in_flight() -> None:
     """Blocks are fetched only a few ahead of the reader, so a slow writer cannot fill memory."""
-    monkeypatch.setattr(markets, "GAMMA_CONNECTIONS", 2)
     rows = [record(i, T0) for i in range(40)]
     session = FakeSession(gamma({"markets": rows}))
-    stream = markets.scan_ids(session, "markets", 39)  # type: ignore[arg-type]
+    stream = markets.scan_ids(session, "markets", 39, connections=2)  # type: ignore[arg-type]
     next(stream)
     assert len(session.calls) <= 2 * 2 + 1
     assert len(list(stream)) == 39
