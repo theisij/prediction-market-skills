@@ -69,6 +69,8 @@ class FakeNode:
         n = int(params[0], 16)
         if method == "eth_getBlockReceipts":
             return self.receipts(n)
+        if method == "debug_getRawReceipts":
+            return ["0x" + chain.encode_receipt(r).hex() for r in self.receipts(n)]
         assert method == "eth_getHeaderByNumber"
         self.headers += 1
         return {
@@ -158,7 +160,9 @@ def test_blocks_of_a_month_as_downloaded_pass(paths: DataPaths) -> None:
     assert chain.stored_keys(sorted((paths.raw_dir / SCOPE).glob("*.parquet"))) == {
         (ORDER_FILLED_V1, CTF)
     }
-    assert chain.block_keys(115) == {(ORDER_FILLED_V1, CTF)} and chain.block_keys(116) == set()
+    both = {(ORDER_FILLED_V1, CTF), (ORDER_FILLED_V1, NEGRISK)}
+    assert chain.block_keys(115, both) == {(ORDER_FILLED_V1, CTF)}
+    assert chain.block_keys(116, both) == set()
 
 
 @pytest.mark.unit
@@ -251,3 +255,22 @@ def test_sample_has_the_ends_the_busiest_blocks_and_a_seeded_spread(tmp_path: Pa
     assert {0, 99_999, 5000, 7} <= set(blocks) and len(blocks) == chain.RANDOM_BLOCKS + 4
     assert blocks == chain.sample_blocks([f], 0, 99_999, SCOPE)
     assert blocks != chain.sample_blocks([f], 0, 99_999, "trades_v1/2024-02")
+
+
+@pytest.mark.unit
+def test_raw_receipts_give_the_keys_of_their_logs(block: dict) -> None:
+    """The raw receipts of a real block (typed and state-sync) give the same keys as its JSON
+    receipts; a key of a contract with no log in the block, or of another topic, is not found."""
+    raw = ["0x" + chain.encode_receipt(r).hex() for r in block["receipts"]]
+    logs = [lg for r in block["receipts"] for lg in r["logs"] if lg["topics"]]
+    keys = {(lg["topics"][0], lg["address"]) for lg in logs}
+    other = {(ORDER_FILLED_V1, CTF), ("0x" + "ab" * 32, logs[0]["address"])} - keys
+    assert other and chain.receipt_keys(raw, keys | other) == keys
+
+
+@pytest.mark.unit
+def test_a_block_without_receipts_raises(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A node that returns no receipts for a block whose bloom shows a key lacks them."""
+    monkeypatch.setattr(chain, "node", lambda: type("N", (), {"call": lambda *_: []})())
+    with pytest.raises(chain.RPCError):
+        chain.block_keys(5, {(ORDER_FILLED_V1, CTF)})

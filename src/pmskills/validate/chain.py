@@ -10,8 +10,9 @@ FeeRefunded (`KEYS`, plus any other pair stored in the month).
   read once), unit by unit: the headers of the month's range are contiguous and each parentHash
   is the previous block's hash; every log's block hash and timestamp are its header's; every block
   with a log of a key has the key's topic and contract in its logsBloom; and every block whose
-  logsBloom shows a key with no log of it stored is read again with eth_getBlockReceipts (which
-  fails on a block whose receipts the node lacks), which must show none. A bloom never misses a
+  logsBloom shows a key with no log of it stored is read again, as raw receipts
+  (debug_getRawReceipts), which must show none; a block with a bloom has logs, so an answer with
+  no receipts, as from a node that lacks them, raises. A bloom never misses a
   log, so no block lost all of a key's logs. For a key with no log in the month (a contract not yet
   deployed), whose bloom matches are all chance ones, a seeded sample of INACTIVE_SAMPLE of them
   is read: a month whose logs of the key were all lost has them in most of its matches.
@@ -43,7 +44,7 @@ from pmskills.contracts import (
     ORDER_FILLED_V2,
 )
 from pmskills.download.logs import unit_name, units
-from pmskills.download.rpc import RPC
+from pmskills.download.rpc import RPC, RPCError
 from pmskills.paths import DataPaths, sql_path
 from pmskills.validate.core import MAX_EXAMPLES, Outcome
 from pmskills.validate.raw import LAYERS, folder, month_scopes
@@ -207,10 +208,31 @@ def check_unit(files: list[Path], first: int, last: int, keys: list[Key]) -> dic
     return out
 
 
-def block_keys(n: int) -> set[Key]:
-    """The keys of every log in block n, from its receipts."""
-    receipts = node().call("eth_getBlockReceipts", [hex(n)])
-    return {(lg["topics"][0], lg["address"]) for r in receipts for lg in r["logs"] if lg["topics"]}
+def receipt_keys(receipts: list[str], keys: set[Key]) -> set[Key]:
+    """The keys of `keys` with a log in a block's raw receipts (hex consensus encodings, as
+    debug_getRawReceipts gives them). A log holds its contract's address, so only a receipt whose
+    hex holds a key's contract is decoded."""
+    import rlp
+
+    out: set[Key] = set()
+    for r in receipts:
+        wanted = {k for k in keys - out if k[1][2:] in r}
+        if wanted:
+            b = bytes.fromhex(r[2:])
+            logs = rlp.decode(b[1:] if b[0] < 0x80 else b)[3]  # typed envelope: a type byte first
+            out |= wanted & {("0x" + lg[1][0].hex(), "0x" + lg[0].hex()) for lg in logs if lg[1]}
+    return out
+
+
+def block_keys(n: int, keys: set[Key]) -> set[Key]:
+    """The keys of `keys` with a log in block n, from its raw receipts: a third of
+    eth_getBlockReceipts' bytes and no JSON fields to parse, so a process reads three times as
+    many blocks a second. Raises when the node returns no receipts, as for a block it lacks them
+    of: block n's bloom shows a key, so it has logs."""
+    receipts = node().call("debug_getRawReceipts", [hex(n)])
+    if not receipts:
+        raise RPCError(f"block {n}: the node returned no receipts")
+    return receipt_keys(receipts, keys)
 
 
 def month_range(paths: DataPaths, scope: str) -> tuple[Path, dict]:
@@ -284,7 +306,9 @@ def check_blocks(paths: DataPaths, scope: str) -> Outcome:
         for n in blocks:
             recheck.setdefault(n, set()).add(k)
     with ThreadPoolExecutor(NODE_WORKERS) as pool:
-        found = dict(zip(recheck, pool.map(block_keys, recheck), strict=True))
+        found = dict(
+            zip(recheck, pool.map(lambda n: block_keys(n, recheck[n]), recheck), strict=True)
+        )
     hidden = sorted(n for n, ks in recheck.items() if found[n] & ks)
     observed = {
         "layers": rng["layers"], "blocks": rng["last"] - rng["first"] + 1, "units": len(grid),
