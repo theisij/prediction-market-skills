@@ -3,6 +3,8 @@
 import hashlib
 import json
 import os
+import threading
+import time
 from pathlib import Path
 
 import pytest
@@ -193,6 +195,24 @@ def test_a_classification_file_changed_during_the_run_fails(tmp_path: Path) -> N
     report, results = run_checks(paths, [Check("t.ok", "error", lambda p: {"all": []}, rewrite)])
     assert report["status"] == "FAIL"
     assert results[-1].check == "run.outputs" and results[-1].examples == [f.name]
+
+
+@pytest.mark.unit
+def test_scopes_are_checked_at_once_and_reported_in_order(tmp_path: Path) -> None:
+    """With three workers, a check's three scopes run at the same time, and the results keep the
+    order of the scopes, not the order they finished in."""
+    barrier, done = threading.Barrier(3, timeout=10), []
+
+    def run(paths: DataPaths, scope: str) -> Outcome:
+        barrier.wait()  # passes only once all three scopes are running
+        time.sleep({"a": 0.4, "b": 0.2, "c": 0.0}[scope])
+        done.append(scope)
+        return Outcome(True, scope)
+
+    check = Check("t.slow", "error", lambda p: {s: [] for s in "abc"}, run)
+    _, results = run_checks(DataPaths(tmp_path), [check], workers=3)
+    assert done == ["c", "b", "a"]
+    assert [(r.scope, r.status) for r in results] == [("a", "PASS"), ("b", "PASS"), ("c", "PASS")]
 
 
 @pytest.mark.unit

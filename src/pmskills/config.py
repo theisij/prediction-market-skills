@@ -97,6 +97,8 @@ UNMATCHED_MAX_RISE: float = 0.001
 TAKER_ABOVE_ONE_MAX: int = 100
 DRIFT_MIN_ACCOUNTS: int = 100_000
 DRIFT_MAX_CHANGE: float = 0.05
+# Scopes `pmskills validate` checks at once (the deep checks: one at a time).
+VALIDATE_WORKERS: int = 8
 
 # Version of the code that builds each interim layer, recorded in interim/_versions/<layer> when
 # a rebuild of the layer starts (`paths.start_rebuild`). A code change that alters a layer's output bumps its number here, and `process`

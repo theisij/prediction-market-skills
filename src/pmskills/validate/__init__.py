@@ -7,9 +7,9 @@ from pmskills.validate import deep, outputs, raw, trades
 from pmskills.validate.core import Check
 
 CHECKS: list[Check] = [
-    Check("raw.units", "error", raw.month_scopes, raw.check_units),
-    Check("raw.logs", "error", raw.month_scopes, raw.check_logs),
-    Check("raw.months", "error", raw.range_scopes, raw.check_months),
+    Check("raw.units", "error", raw.month_scopes, raw.check_units, raw.CODE),
+    Check("raw.logs", "error", raw.month_scopes, raw.check_logs, raw.CODE),
+    Check("raw.months", "error", raw.range_scopes, raw.check_months, raw.CODE),
     Check("raw.deep", "error", deep.gate_scopes, deep.check_gate),
     Check("trades.reconcile", "error", trades.reconcile_scopes, trades.check_reconcile),
     Check("trades.rows", "error", trades.file_scopes, trades.check_rows),

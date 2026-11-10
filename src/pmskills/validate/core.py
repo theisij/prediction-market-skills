@@ -12,9 +12,9 @@ the scope's input files are unchanged (names, sizes and modification times; the 
 files, such as a folder's _range.json and manifest) and the package's code is the same, so a
 monthly run checks only what changed; `rerun` checks everything again. A check can name the
 modules its result depends on (`Check.code`), so that a change elsewhere keeps its passes: the
-deep checks, which take hours on the node, do. A PASS whose numbers hold `"recheck": true` is not
-kept: it verified what it could for now (deep.canonical's blocks past Ethereum's newest checkpoint)
-and is checked again next run.
+deep checks, which take hours on the node, and the raw checks, which read every raw file, do. A
+PASS whose numbers hold `"recheck": true` is not kept: it verified what it could for now
+(deep.canonical's blocks past Ethereum's newest checkpoint) and is checked again next run.
 
 Each run writes validation/<run id>.json (but for a deep run that only kept passes) and, but for a
 deep run, validation/latest.json: the run, its status, the
@@ -31,6 +31,7 @@ import os
 import subprocess
 import time
 from collections.abc import Callable, Sequence
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import asdict, dataclass, field
 from datetime import UTC, datetime
 from functools import cache
@@ -39,6 +40,7 @@ from pathlib import Path
 from typing import Literal, get_args
 
 from pmskills import ui
+from pmskills.config import VALIDATE_WORKERS
 from pmskills.download.logs import sha256
 from pmskills.paths import DataPaths
 
@@ -135,6 +137,26 @@ def run_one(paths: DataPaths, check: Check, scope: str, fp: str) -> Result:
         check.id, scope, check.severity, "PASS" if out.ok else "FAIL", out.detail, out.observed,
         out.examples[:MAX_EXAMPLES], time.perf_counter() - t0, fp,
     )  # fmt: skip
+
+
+def run_task(
+    paths: DataPaths,
+    check: Check,
+    scope: str,
+    files: list[Path],
+    kept: dict[tuple[str, str], Result],
+) -> Result:
+    """`check` on `scope`: its kept PASS when its inputs and code are unchanged and it need not be
+    checked again, else a new run."""
+    try:
+        fp = fingerprint(files, check.code)
+    except OSError as e:  # an input vanished, as when a download runs at the same time
+        return Result(check.id, scope, check.severity, "FAIL",
+                      f"reading the inputs raised {e!r}", {}, [], 0.0, "")  # fmt: skip
+    old = kept.get((check.id, scope))
+    if old is not None and old.fingerprint == fp and not old.observed.get("recheck"):
+        return Result(**{**asdict(old), "cached": True, "seconds": 0.0})
+    return run_one(paths, check, scope, fp)
 
 
 def read_report(path: Path) -> dict | None:
@@ -270,13 +292,14 @@ def run_checks(
     accept: Sequence[str] = (),
     month: str | None = None,
     latest: bool = True,
+    workers: int = VALIDATE_WORKERS,
 ) -> tuple[dict, list[Result]]:
     """Run every check on every scope, or on the scopes of `month` (`layer/YYYY-MM`), reusing the
     newest PASS of a scope whose inputs are unchanged unless `rerun`; failures of the check ids in
     `accept` do not block. Write the report and return it with the results. `latest` also writes
     latest.json, the production run that `status` and `publish` read, with the classification
     files; a deep run, which checks the raw folders only, does neither, and writes no report when
-    it kept every result."""
+    it kept every result. `workers` scopes are checked at once."""
     started = datetime.now(UTC)
     unknown = {a.split(":")[0] for a in accept} - {c.id for c in checks}
     if unknown:
@@ -295,22 +318,16 @@ def run_checks(
         except Exception as e:  # noqa: BLE001 - fail closed, as in run_one
             results.append(Result(c.id, "*", c.severity, "FAIL", f"listing the scopes raised {e!r}",
                                   {}, [], 0.0, ""))  # fmt: skip
-    with ui.progress(len(tasks), "checks") as advance:
-        for check, scope, files in tasks:
-            try:
-                fp = fingerprint(files, check.code)
-            except OSError as e:  # an input vanished, as when a download runs at the same time
-                fp = ""
-                result = Result(check.id, scope, check.severity, "FAIL",
-                                f"reading the inputs raised {e!r}", {}, [], 0.0, fp)  # fmt: skip
-            else:
-                old = kept.get((check.id, scope))
-                if old is not None and old.fingerprint == fp and not old.observed.get("recheck"):
-                    result = Result(**{**asdict(old), "cached": True, "seconds": 0.0})
-                else:
-                    result = run_one(paths, check, scope, fp)
-            results.append(result)
-            advance(info=f"{check.id} {scope}")
+    pool = ThreadPoolExecutor(workers)
+    try:
+        with ui.progress(len(tasks), "checks") as advance:
+            futures = {pool.submit(run_task, paths, c, s, fs, kept): f"{c.id} {s}"
+                       for c, s, fs in tasks}  # fmt: skip
+            for f in as_completed(futures):
+                advance(info=futures[f])
+        results += [f.result() for f in futures]  # in the order of the checks and their scopes
+    finally:
+        pool.shutdown(cancel_futures=True)  # on Ctrl-C, start no more checks
     outputs = output_files(paths, before) if latest else {}
     if outputs != before:  # the report would pair a PASS with a file that was not checked
         changed = sorted(k for k in {*outputs, *before} if outputs.get(k) != before.get(k))

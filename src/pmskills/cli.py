@@ -547,7 +547,10 @@ def validate_command(
             return
         failed = []
         for m in [month] if month else known:
-            report, results = run_checks(paths, DEEP_CHECKS, rerun, accept or [], m, latest=False)
+            # one scope at a time: deep.blocks takes every CPU, deep.canonical calls public RPCs
+            report, results = run_checks(
+                paths, DEEP_CHECKS, rerun, accept or [], m, latest=False, workers=1
+            )
             out = paths.validation_dir / f"{report['run_id']}.json"
             run.outputs += [out] if out.exists() else []  # none when every result was kept
             print_results(report, results)
