@@ -76,7 +76,10 @@ def v1_fills_sql(files: list[Path], old: bool) -> str:
     when those fees are all 0, which no month has: there is nothing to split by). That split reads
     the fills twice, which makes DuckDB keep a copy of the month in memory, so it is left out of
     months with no old refunds. A refund can exceed the charged fee (18 taker sells in 2026-02 to
-    2026-04, $2.90 in all): the fee is then negative, the cash the account received."""
+    2026-04, $2.90 in all): the fee is then negative, the cash the account received. The new module
+    does not read back the fee charged: it refunds a fee it recomputes from the amounts the operator
+    passes, less the operator's fee, while the exchange charges no fee at a price above 1, which a
+    taker sell shows when the exchange sweeps USDC it held to the taker (15 of the 18; #67)."""
     paths = ", ".join(sql_path(f) for f in files)
     old_cte = """, old as (
             select r.transaction_hash, r.account, r.asset_id, any_value(r.refund) / nullif(sum(charged), 0)
