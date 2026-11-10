@@ -86,6 +86,8 @@ NODE_WORKERS: int = 16
 # accounts may move by more than DRIFT_MAX_CHANGE.
 UNMATCHED_MAX_SHARE: float = 0.0005
 UNMATCHED_MAX_RISE: float = 0.001
+# A month may have this many taker-order records priced above 1 (at most 10 a month to 2026-11).
+TAKER_ABOVE_ONE_MAX: int = 100
 DRIFT_MIN_ACCOUNTS: int = 100_000
 DRIFT_MAX_CHANGE: float = 0.05
 

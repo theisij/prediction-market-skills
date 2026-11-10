@@ -245,11 +245,11 @@ after `run` fails instead of leaving bad files to publish. Each check tests one 
 |---|---|
 | `raw.units` | a unit is missing, off its month's grid, failed, or differs from its manifest record (rows, SHA-256) |
 | `raw.logs` | a log is of another event or contract, malformed, outside its unit, removed, or repeated; a null field counts as breaking the rule |
-| `raw.months` | a month is missing or extra (exchange V2 fills are due up to the current month, so a node download that stopped fails), a month does not start where the last ended, or the layers cover different blocks |
+| `raw.months` | a month is missing or extra (exchange V2 fills are due up to the current month, counted from a day ago, so a node download that stopped fails), a month does not start where the last ended, or the layers cover different blocks |
 | `trades.reconcile` | the trade table month does not hold every raw fill but the parlays, or a unit is not converted |
-| `trades.rows` | a fill has a null key, a bad direction, amount, price or address, or a time outside its month |
+| `trades.rows` | a fill has a null key, a bad direction, amount, price or address, or a time outside its month; a maker fill's price is at most 1, and at most `TAKER_ABOVE_ONE_MAX` (100) taker-order records a month may be above it (23 in all now, whose USDC is what the account got) |
 | `trades.unmatched` | more than `UNMATCHED_MAX_SHARE` (0.05%) of all fills match no market (0.011% now; up to 58% in a month of 2023) |
-| `trades.unmatched_rise` | a month's share of fills of no market rises more than `UNMATCHED_MAX_RISE` (0.1 pp) over its last passing or accepted run |
+| `trades.unmatched_rise` | a month's share of fills of no market rises more than `UNMATCHED_MAX_RISE` (0.1 pp) over its newest accepted run, else its first passing one, so small rises add up |
 | `outputs.files` | a complete month-end has no file, a file is not of a complete month-end, or a file's columns differ |
 | `outputs.rows` | a row breaks a rule of the test: repeated account, counts, p outside its bounds, a class its numbers do not give |
 | `outputs.monotone` | an account of a file is not in the next, or has fewer fills or events there |
@@ -257,11 +257,14 @@ after `run` fails instead of leaving bad files to publish. Each check tests one 
 
 Every check is an `error` check; a `warn` check would be reported without failing the run. A check
 that raises, or whose inputs cannot be listed or read, fails. A PASS is kept while the scope's
-input files (names, sizes, modification times) and the package's code are unchanged: a monthly
+input files (names, sizes and modification times; the content of files under 64 KiB, such as a
+folder's `_range.json`) and the package's code are unchanged: a monthly
 run checks the new raw months again, and the trade table and classification files, which the
 pipeline rebuilds (about 5 minutes); a first run, or one after a code change, takes about 40.
-`--all` checks everything again. `--accept ID` (repeatable) passes a run despite failures of check `ID`, after you have
-looked at them; the report records it.
+`--all` checks everything again. `--accept CHECK` or `--accept CHECK:SCOPE` (repeatable) passes a
+run despite those failures, after you have looked at them; the report records it, and a later run
+that finds the same failure (same detail and numbers) keeps it accepted. A classification file
+that changes while the checks run fails the run (`run.outputs`).
 
 Each run writes `validation/<run id>.json` and `validation/latest.json`: the status, the commit
 (and whether the checkout had changes), the hash of the code that ran, every result with its

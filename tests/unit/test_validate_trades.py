@@ -117,3 +117,17 @@ def test_scopes_list_every_input(paths: DataPaths) -> None:
     assert month == [raw_v1, paths.unit_file(raw_v1), trades.month_file(paths, "2024-01")]
     assert trades.file_scopes(paths)["2024-05"] == [trades.month_file(paths, "2024-05")]
     assert len(trades.all_scope(paths)["all"]) == 2
+
+
+@pytest.mark.unit
+def test_taker_records_above_1_are_bounded(
+    paths: DataPaths, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A few taker records priced above 1 pass; more than TAKER_ABOVE_ONE_MAX in a month fail, as
+    a decoding error on taker records would."""
+    f = trades.month_file(paths, "2024-01")
+    pl.read_parquet(f).with_columns(price=pl.lit(1.5)).filter("is_taker").write_parquet(f)
+    out = trades.check_rows(paths, "2024-01")
+    assert out.ok and out.observed["taker_price_above_1"] >= 1
+    monkeypatch.setattr(trades, "TAKER_ABOVE_ONE_MAX", 0)
+    assert not trades.check_rows(paths, "2024-01").ok

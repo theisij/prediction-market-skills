@@ -68,6 +68,7 @@ then `sbatch slurm/pipeline.sbatch`.
 
 - `pmskills validate` checks every downloaded and built file in production (see
   [the guide](../docs/guide.md#validate)); the chain checks above are run by hand until they move into `pmskills validate --deep` (#66).
+  `chain.py --decoded` reads decoded fills that no remaining script builds; #66 gives it its input.
 - The tests:
 
   ```bash

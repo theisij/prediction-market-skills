@@ -4,9 +4,10 @@
   manifest record; no file is off the grid; each file has the manifest's row count and SHA-256.
 - raw.logs, per month folder: every log is of the source's event and contracts, in its unit's
   blocks, well-formed and not removed, and no (transaction, log index) repeats. A null field breaks
-  every rule it is in.
+  every rule it is in, but `removed`, which a node may leave out of a log that was not removed.
 - raw.months, once: each layer has every month it should, exchange V2 fills up to the current
-  month (so a node download that stopped fails), each month starts on the block after the previous
+  month from its second day (a month's first unit can take an hour; a node download that stopped
+  fails), each month starts on the block after the previous
   one ends (so every month but the last is whole), and a month that two layers both have covers
   the same blocks in both, but for the latest month, which may still be growing.
 
@@ -16,7 +17,7 @@ is for the chain checks (polygon_node/validation/), which move into `validate --
 
 import json
 from concurrent.futures import ThreadPoolExecutor
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 
 import duckdb
@@ -49,7 +50,11 @@ HASH_WORKERS = 16
 
 def layer_dir(paths: DataPaths, layer: str) -> Path:
     """The raw folder of `layer`."""
-    return paths.raw_dir / layer
+    return {
+        "trades_v1": paths.raw_trades_v1_dir,
+        "trades_v2": paths.raw_trades_v2_dir,
+        "fee_refunds": paths.raw_fee_refunds_dir,
+    }[layer]
 
 
 def month_dirs(paths: DataPaths, layer: str) -> dict[str, Path]:
@@ -178,8 +183,8 @@ def check_logs(paths: DataPaths, scope: str) -> Outcome:
 
 
 def this_month() -> date:
-    """The first day of the current UTC month."""
-    return datetime.now(UTC).date().replace(day=1)
+    """The first day of the UTC month of a day ago: the latest month whose first unit must be in."""
+    return (datetime.now(UTC) - timedelta(days=1)).date().replace(day=1)
 
 
 def expected_months(layer: str) -> list[str]:

@@ -495,7 +495,9 @@ def print_results(report: dict, results: list[Result]) -> None:
 Accept = Annotated[
     list[str] | None,
     typer.Option(
-        "--accept", help="A check id whose failures do not stop the run (recorded in the report)."
+        "--accept",
+        help="CHECK, or CHECK:SCOPE for one scope, whose failures do not stop the run (recorded in "
+        "the report; a later run that finds the same failure keeps it accepted).",
     ),
 ]
 

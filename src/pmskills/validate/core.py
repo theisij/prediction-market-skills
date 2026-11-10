@@ -1,12 +1,15 @@
 """The check runner: each check tests one rule on one scope and gives PASS or FAIL with its numbers.
 
 A check has an id, a severity and, for each scope (a month folder, a month, a file), the input
-files the scope reads. A FAIL of an `error` check blocks the pipeline, unless the run accepts it by
-id (`--accept`), which the report records; a FAIL of a `warn` check is reported only. A check that
+files the scope reads. A FAIL of an `error` check blocks the pipeline, unless the run accepts it
+(`--accept CHECK` or `--accept CHECK:SCOPE`), which the report records; a later run that finds the
+same failure (same detail and numbers) keeps it accepted, so an accepted failure does not block
+every later run. A FAIL of a `warn` check is reported only. A check that
 raises fails, so a crash never passes for a PASS.
 
 A PASS is kept for its scope while the scope's input files are unchanged (names, sizes and
-modification times) and the package's code is the same, so a monthly run checks only what
+modification times; the content of small files, such as a folder's _range.json and manifest) and
+the package's code is the same, so a monthly run checks only what
 changed; `rerun` checks everything again.
 
 Each run writes validation/<run id>.json and validation/latest.json: the run, its status, the
@@ -34,6 +37,7 @@ from pmskills.download.logs import sha256
 from pmskills.paths import DataPaths
 
 MAX_EXAMPLES = 10
+SMALL_FILE = 1 << 16  # bytes; a scope's smaller inputs are fingerprinted by their content
 Severity = Literal["error", "warn"]
 
 
@@ -97,12 +101,16 @@ def code_hash() -> str:
 
 
 def fingerprint(files: Sequence[Path]) -> str:
-    """SHA-256 of the names, sizes and modification times of `files` and of the package's code: a
-    scope's PASS is kept while this is unchanged."""
+    """SHA-256 of the package's code and of `files`: the name, size and modification time of each,
+    or its content when it is a file under SMALL_FILE bytes, so rewriting a small control file
+    unchanged keeps the scope's PASS. A scope's PASS is kept while this is unchanged."""
     h = hashlib.sha256(code_hash().encode())
     for f in sorted(files):
         st = f.stat()
-        h.update(f"{f}\0{st.st_size}\0{st.st_mtime_ns}\n".encode())
+        if f.is_file() and st.st_size < SMALL_FILE:
+            h.update(f"{f}\0".encode() + hashlib.sha256(f.read_bytes()).digest() + b"\n")
+        else:
+            h.update(f"{f}\0{st.st_size}\0{st.st_mtime_ns}\n".encode())
     return h.hexdigest()
 
 
@@ -141,16 +149,53 @@ def previous_passes(paths: DataPaths) -> dict[tuple[str, str], Result]:
         return {}
 
 
+@cache
+def load_reports(files: tuple[tuple[str, int], ...]) -> list[dict]:
+    """The readable reports among `files` (path, modification time), in that order."""
+    return [r for f, _ in files if (r := read_report(Path(f))) is not None]
+
+
+def history(paths: DataPaths) -> list[dict]:
+    """Every run's report, newest first; each is read once while it is unchanged."""
+    files = sorted(paths.validation_dir.glob("2*.json"), reverse=True)
+    return load_reports(tuple((str(f), f.stat().st_mtime_ns) for f in files))
+
+
+def results_of(paths: DataPaths, check: str, scope: str) -> list[dict]:
+    """Every result of `check` on `scope` in the reports, newest first."""
+    return [
+        r
+        for report in history(paths)
+        for r in report.get("results", [])
+        if (r.get("check"), r.get("scope")) == (check, scope)
+    ]
+
+
 def baseline(paths: DataPaths, check: str, scope: str) -> dict | None:
-    """The numbers of the newest PASS or accepted result of `check` on `scope` in the reports, or
-    None when there is none: what a check that compares with the past compares with."""
-    for f in sorted(paths.validation_dir.glob("2*.json"), reverse=True):
-        for r in (read_report(f) or {}).get("results", []):
-            if (r["check"], r["scope"]) == (check, scope) and (
-                r["status"] == "PASS" or r["accepted"]
-            ):
-                return r["observed"]
-    return None
+    """What a check that compares with the past compares with: the numbers of the newest accepted
+    result of `check` on `scope`, else of its oldest PASS, so a rise in small steps that each pass
+    still adds up; None before any."""
+    oldest = None
+    for r in results_of(paths, check, scope):
+        if r.get("accepted"):
+            return r["observed"]
+        if r.get("status") == "PASS":
+            oldest = r["observed"]
+    return oldest
+
+
+def accepted_before(paths: DataPaths, result: Result) -> bool:
+    """Whether the newest accepted failure of the result's check and scope is this same failure:
+    the same detail and numbers."""
+    for r in results_of(paths, result.check, result.scope):
+        if r.get("accepted"):
+            return (r.get("detail"), r.get("observed")) == (result.detail, result.observed)
+    return False
+
+
+def accepts(accept: Sequence[str], result: Result) -> bool:
+    """Whether `--accept` entries (CHECK or CHECK:SCOPE) accept a failed `result`."""
+    return any(a == result.check or a == f"{result.check}:{result.scope}" for a in accept)
 
 
 def git(*args: str) -> str | None:
@@ -194,9 +239,11 @@ def run_checks(
     unchanged unless `rerun`; failures of the check ids in `accept` do not block. Write the report
     and return it with the results."""
     started = datetime.now(UTC)
-    unknown = set(accept) - {c.id for c in checks}
+    unknown = {a.split(":")[0] for a in accept} - {c.id for c in checks}
     if unknown:
         raise ValueError(f"--accept: no check {sorted(unknown)[0]!r}")
+    last = read_report(paths.validation_dir / "latest.json") or {}
+    before = output_files(paths, last.get("outputs", {}))
     kept = {} if rerun else previous_passes(paths)
     results, tasks = [], []
     for c in checks:
@@ -221,12 +268,16 @@ def run_checks(
                     result = run_one(paths, check, scope, fp)
             results.append(result)
             advance(info=f"{check.id} {scope}")
+    outputs = output_files(paths, before)
+    if outputs != before:  # the report would pair a PASS with a file that was not checked
+        changed = sorted(k for k in {*outputs, *before} if outputs.get(k) != before.get(k))
+        results.append(Result("run.outputs", "*", "error", "FAIL",
+                              "classification files changed during the run: run validate again",
+                              {"changed": len(changed)}, changed[:MAX_EXAMPLES], 0.0, ""))  # fmt: skip
     for r in results:
-        r.accepted = r.status == "FAIL" and r.check in accept
-    last = read_report(paths.validation_dir / "latest.json") or {}
-    outputs = output_files(paths, last.get("outputs", {}))
+        r.accepted = r.status == "FAIL" and (accepts(accept, r) or accepted_before(paths, r))
     finished = datetime.now(UTC)
-    run_id = started.strftime("%Y%m%dT%H%M%SZ")
+    run_id = started.strftime("%Y%m%dT%H%M%S%fZ")
     report = {
         "run_id": run_id,
         "status": "FAIL" if any(r.blocking for r in results) else "PASS",
