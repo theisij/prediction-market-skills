@@ -12,7 +12,6 @@ from pathlib import Path
 from typing import Annotated
 
 import typer
-from huggingface_hub import HfApi
 from rich.table import Table
 from typer.core import TyperGroup
 
@@ -40,7 +39,6 @@ from pmskills.process.trades import (
     process_trades,
     stale,
 )
-from pmskills.publish import PublishError, publish
 from pmskills.validate import CHECKS
 from pmskills.validate.core import Result, run_checks
 
@@ -531,20 +529,28 @@ def publish_command(
     dry_run: Annotated[
         bool, typer.Option("--dry-run", help="List what would be uploaded; send nothing.")
     ] = False,
+    repo: Annotated[
+        str, typer.Option("--repo", help="The Hugging Face dataset to publish to.")
+    ] = "FFRDLL/prediction-market-skills",
 ) -> None:
     """Upload the classification files that are new or changed to the Hugging Face dataset, and
     bring its card up to date. Refuses unless the last `validate` is a PASS that recorded each
     file's SHA-256. The token is the Hugging Face login or `HF_TOKEN`. A rerun with nothing new
     uploads nothing."""
+    from huggingface_hub import HfApi  # slow to import: only this command needs it
+
+    from pmskills.publish import PublishError, publish
+
     paths: DataPaths = ctx.obj
     with ui.stage("publish", paths.base_dir) as run:
         try:
-            sent = publish(paths, HfApi(), dry_run)
+            sent, card = publish(paths, HfApi(), repo, dry_run)
         except PublishError as e:
             ui.console.print(f"[bold red]refused:[/] {e}")
             raise typer.Exit(1) from e
         run.outputs = [paths.processed_dir / n for n in sent]
-        ui.console.print(f"{'would upload' if dry_run else 'uploaded'} {len(sent)} file(s)")
+        verb = "would upload" if dry_run else "uploaded"
+        ui.console.print(f"{verb} {len(sent)} file(s); card {'changes' if card else 'unchanged'}")
 
 
 def validation_line(paths: DataPaths) -> str:

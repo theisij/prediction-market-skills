@@ -437,7 +437,7 @@ def test_publish_refused_exits_1(tmp_path: Path, monkeypatch: pytest.MonkeyPatch
         """Refuse, as a failed validation does."""
         raise pub.PublishError("the last validation is not a PASS")
 
-    monkeypatch.setattr(cli, "publish", refuse)
+    monkeypatch.setattr(pub, "publish", refuse)
     result = runner.invoke(cli.app, ["--data-dir", str(tmp_path), "publish"])
     assert result.exit_code == 1
     assert "not a PASS" in result.output

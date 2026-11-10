@@ -276,11 +276,15 @@ classification file. `status` shows the last run, and `stale` once a classificat
 
 Uploads the classification files that are new or changed to the Hugging Face dataset
 `FFRDLL/prediction-market-skills`, with its card, in one commit. The token is the Hugging Face login
-(`hf auth login`) or `HF_TOKEN`; nothing else holds a key. `--dry-run` lists what would go up and
-sends nothing.
+(`hf auth login`) or `HF_TOKEN`; nothing else holds a key. `--repo OWNER/NAME` is the dataset
+(default `FFRDLL/prediction-market-skills`; use your own when you run the pipeline yourself, with a
+card of the same layout already there). `--dry-run` lists what would go up, says whether the card
+changes, and sends nothing. The commit is made on the hub revision the card was read at, so an edit
+made on the hub meanwhile makes it fail instead of being overwritten.
 
 It refuses (exit 1) unless the last `validate` is a PASS that recorded each file to upload with the
-SHA-256 the file has now: a file changed, or added, after the checks has to be validated first.
+SHA-256 the file has now, for every classification file in `processed/` (the card counts their
+accounts), not only the ones uploaded: a file changed, or added, after the checks has to be validated first.
 New or changed is decided against the hub, from the SHA-256 it keeps for each file, not from local
 state, so a rerun with nothing new uploads nothing. The card is the one on the hub; only its
 configurations (one per month-end, the latest the default), the example dates, the end of the

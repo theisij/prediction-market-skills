@@ -20,6 +20,10 @@ configs:
   default: true
 - config_name: '2026-09-30'
   data_files: classification_2026-09-30.parquet
+task_categories:
+- tabular-classification
+size_categories:
+- 1M<n<10M
 ---
 
 # Title
@@ -73,6 +77,7 @@ def test_update_card_changes_only_the_dynamic_parts() -> None:
     assert "Resolved through December 31, 2025." in new
     assert "| 2025-12-31 | 1,727,593 |\n| 2026-11-30 | 3,300,000 |\n\n## Next" in new
     assert new.split("# Title")[1].count("2026-10-31") == 0
+    assert "task_categories:\n- tabular-classification\nsize_categories:\n- 1M<n<10M\n---" in new
     assert pub.update_card(new, ends, {"2026-11-30": 3_300_000}) == new
 
 
@@ -81,6 +86,9 @@ def test_update_card_refuses_a_card_without_its_parts() -> None:
     """A card that lost the table is not guessed at."""
     with pytest.raises(pub.PublishError):
         pub.update_card(CARD.replace("| Month-end | Accounts |", "| x |"), ["2026-10-31"], {})
+    for bad in ["no front matter", CARD.replace("\n", "\r\n")]:
+        with pytest.raises(pub.PublishError):
+            pub.update_card(bad, ["2026-10-31"], {})
 
 
 @pytest.mark.unit
@@ -91,7 +99,7 @@ def test_hub_hashes_reads_the_lfs_sha(tmp_path: Path) -> None:
         SimpleNamespace(path="classification_2026-10-31.parquet", lfs=SimpleNamespace(sha256="ab")),
         SimpleNamespace(path="README.md", lfs=None),
     ]
-    assert pub.hub_hashes(api) == {"classification_2026-10-31.parquet": "ab"}
+    assert pub.hub_hashes(api, "o/r", "rev") == {"classification_2026-10-31.parquet": "ab"}
 
 
 @pytest.mark.unit
@@ -137,9 +145,15 @@ def test_publish_uploads_the_missing_file_and_the_card(tmp_path: Path) -> None:
             lfs=SimpleNamespace(sha256=sha["classification_2026-09-30.parquet"]),
         )
     ]
-    assert pub.publish(paths, api) == ["classification_2026-10-31.parquet"]
-    ops = api.create_commit.call_args.args[1]
-    assert [o.path_in_repo for o in ops] == ["classification_2026-10-31.parquet", "README.md"]
+    sent, card = pub.publish(paths, api, "o/r")
+    assert sent == ["classification_2026-10-31.parquet"] and not card
+    call = api.create_commit.call_args
+    assert call.args[0] == "o/r"
+    assert [o.path_in_repo for o in call.args[1]] == [
+        "classification_2026-10-31.parquet",
+        "README.md",
+    ]
+    assert call.kwargs["parent_commit"] == api.repo_info.return_value.sha
 
 
 @pytest.mark.unit
@@ -149,7 +163,7 @@ def test_publish_with_nothing_new_uploads_nothing(tmp_path: Path) -> None:
     api.list_repo_tree.return_value = [
         SimpleNamespace(path=n, lfs=SimpleNamespace(sha256=s)) for n, s in sha.items()
     ]
-    assert pub.publish(paths, api) == []
+    assert pub.publish(paths, api) == ([], False)
     api.create_commit.assert_not_called()
 
 
@@ -157,8 +171,26 @@ def test_publish_with_nothing_new_uploads_nothing(tmp_path: Path) -> None:
 def test_publish_dry_run_sends_nothing(tmp_path: Path) -> None:
     """`dry_run` returns the files to upload without a commit."""
     paths, api, _ = setup(tmp_path)
-    assert len(pub.publish(paths, api, dry_run=True)) == 2
+    card_file = Path(api.hf_hub_download.return_value)
+    card_file.write_text(card_file.read_text().replace("| 10 |", "| 7 |"))  # the hub's is stale
+    sent, card = pub.publish(paths, api, dry_run=True)
+    assert len(sent) == 2 and card
     api.create_commit.assert_not_called()
+
+
+@pytest.mark.unit
+def test_publish_checks_files_already_on_the_hub(tmp_path: Path) -> None:
+    """A local file that differs from the validated one blocks the run even if the hub has it,
+    since the card counts its accounts."""
+    paths, api, sha = setup(tmp_path)
+    api.list_repo_tree.return_value = [
+        SimpleNamespace(path=n, lfs=SimpleNamespace(sha256=s)) for n, s in sha.items()
+    ]
+    pl.DataFrame({"a": [9, 9]}).write_parquet(
+        paths.processed_dir / "classification_2026-09-30.parquet"
+    )
+    with pytest.raises(pub.PublishError, match="not the file validated"):
+        pub.publish(paths, api)
 
 
 @pytest.mark.unit
