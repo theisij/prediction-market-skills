@@ -23,7 +23,7 @@ uv run pytest -m unit                      # by marker: unit, integration, regre
 PMSKILLS_REFERENCE_DIR=<folder of the paper's reference files> uv run pytest -m regression --no-cov   # #11, full data
 uv run pmskills --help                     # the pipeline: download markets|trades-v1|trades-v2|fee-refunds|all-data, process, classify, run, validate, status
 uv run pmskills validate                   # production pass/fail checks of every layer; exits 1 on failure; reports in data/validation/
-srun --jobid=<node job> --overlap -n1 -c32 uv run --no-sync pmskills download all-data --workers 32 --connections 32   # markets, trades-v1, fee-refunds, trades-v2 in order, inside the node's allocation
+srun --jobid=<node job> --overlap -n1 -c32 uv run --no-sync pmskills download all-data --workers 32 --connections 32   # trades-v1, fee-refunds, trades-v2, then markets, inside the node's allocation
 ```
 
 CI (`.github/workflows/ci.yml`) runs `uv lock --check` and the five checks above on every push and

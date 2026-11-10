@@ -148,10 +148,7 @@ From the repository root, the processing stages are:
 
 ```bash
 uv sync
-uv run pmskills download markets
-uv run pmskills download trades-v1
-uv run pmskills download fee-refunds
-uv run pmskills download trades-v2
+uv run pmskills download all-data  # needs the Polygon node; `download <source>` fetches one source
 uv run pmskills process
 uv run pmskills classify
 uv run pmskills validate

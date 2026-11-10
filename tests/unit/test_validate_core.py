@@ -93,7 +93,8 @@ def test_runner_fails_closed(tmp_path: Path) -> None:
 
 @pytest.mark.unit
 def test_baseline_is_the_newest_passing_or_accepted_result(tmp_path: Path) -> None:
-    """A scope's baseline skips failures that were not accepted; none before any run."""
+    """A scope's baseline is its newest accepted result, else its oldest pass; none before any
+    run."""
     paths = DataPaths(tmp_path)
     assert baseline(paths, "t.x", "a") is None
     paths.validation_dir.mkdir(parents=True)
@@ -110,7 +111,8 @@ def test_baseline_is_the_newest_passing_or_accepted_result(tmp_path: Path) -> No
 
     report("20260101T000000Z", "PASS", False, 1)
     report("20260201T000000Z", "FAIL", False, 2)
-    assert baseline(paths, "t.x", "a") == {"n": 1}
+    report("20260215T000000Z", "PASS", False, 4)
+    assert baseline(paths, "t.x", "a") == {"n": 1}  # the oldest pass: small steps add up
     report("20260301T000000Z", "FAIL", True, 3)
     assert baseline(paths, "t.x", "a") == {"n": 3}
 
@@ -130,8 +132,8 @@ def test_accepted_failures_do_not_block(tmp_path: Path) -> None:
 
 @pytest.mark.unit
 def test_pass_is_kept_while_its_inputs_are_unchanged(tmp_path: Path) -> None:
-    """A scope that passed is not checked again until an input changes or the run asks for all;
-    failures are always checked again."""
+    """A scope that passed is not checked again until an input changes (a small file by its
+    content) or the run asks for all; failures are always checked again."""
     paths = DataPaths(tmp_path)
     data = tmp_path / "input.parquet"
     data.write_bytes(b"x")
@@ -141,10 +143,51 @@ def test_pass_is_kept_while_its_inputs_are_unchanged(tmp_path: Path) -> None:
     _, results = run_checks(paths, checks([data], calls))
     assert "pass" not in calls and calls.count("fail") == 2
     assert next(r for r in results if r.check == "t.pass").cached
-    os.utime(data, (1, 1))
+    os.utime(data, (1, 1))  # a small file rewritten unchanged: kept, by its content
     calls.clear()
+    run_checks(paths, checks([data], calls))
+    assert "pass" not in calls
+    data.write_bytes(b"y")
     run_checks(paths, checks([data], calls))
     assert "pass" in calls
     calls.clear()
     run_checks(paths, checks([data], calls), rerun=True)
     assert "pass" in calls
+
+
+@pytest.mark.unit
+def test_an_accepted_failure_stays_accepted_while_it_is_the_same(tmp_path: Path) -> None:
+    """Accepting one scope leaves the check's other scopes blocking; a later run that finds the
+    same failure keeps it accepted, a different failure of that scope blocks again."""
+    paths = DataPaths(tmp_path)
+    detail = ["moved 6 pp"]
+
+    def drift(p: DataPaths, scope: str) -> Outcome:
+        return Outcome(False, detail[0] if scope == "a" else "other")
+
+    check = [Check("t.drift", "error", lambda p: {"a": [], "b": []}, drift)]
+    report, results = run_checks(paths, check, accept=["t.drift:a"])
+    assert report["status"] == "FAIL"
+    assert [r.accepted for r in results] == [True, False]
+    check = [Check("t.drift", "error", lambda p: {"a": []}, drift)]
+    assert run_checks(paths, check)[0]["status"] == "PASS"
+    detail[0] = "moved 9 pp"
+    assert run_checks(paths, check)[0]["status"] == "FAIL"
+
+
+@pytest.mark.unit
+def test_a_classification_file_changed_during_the_run_fails(tmp_path: Path) -> None:
+    """A file rewritten while the checks run fails the run, as the report would pair a PASS with
+    content no check read."""
+    paths = DataPaths(tmp_path)
+    paths.processed_dir.mkdir(parents=True)
+    f = paths.processed_dir / "classification_2024-01-31.parquet"
+    f.write_bytes(b"x")
+
+    def rewrite(p: DataPaths, scope: str) -> Outcome:
+        f.write_bytes(b"yy")
+        return Outcome(True, "fine")
+
+    report, results = run_checks(paths, [Check("t.ok", "error", lambda p: {"all": []}, rewrite)])
+    assert report["status"] == "FAIL"
+    assert results[-1].check == "run.outputs" and results[-1].examples == [f.name]

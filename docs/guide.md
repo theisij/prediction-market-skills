@@ -45,6 +45,7 @@ set. `-h` on any command shows its options.
 
 | Command | Reads | Writes |
 |---|---|---|
+| `pmskills download all-data` | Polygon node, Gamma API | the four below, in the order trades-v1, fee-refunds, trades-v2, markets |
 | `pmskills download markets` | Gamma API | `raw/markets/{events,markets,tags}_<stamp>.jsonl.gz` |
 | `pmskills download trades-v1` | Polygon node | `raw/trades_v1/YYYY-MM/<first>_<last>.parquet` |
 | `pmskills download trades-v2` | Polygon node | `raw/trades_v2/YYYY-MM/<first>_<last>.parquet` |
@@ -74,9 +75,31 @@ process`) shows them. Warnings and errors always show. Off a terminal (a Slurm l
 bars: every log line is kept, progress comes as a line per percent or once a minute, and the
 task list is printed once at the end.
 
+### `download all-data`
+
+Runs `download trades-v1`, `fee-refunds`, `trades-v2` and then `markets`, with a task list of
+the four. Markets come last so the market table is newer than the fills: a market created while
+the node downloads ran would otherwise leave its fills without a market. Each layer resumes and adds only what is new, so the same command serves the
+first download and every monthly update. It needs the Polygon node, so run it inside the node
+job's allocation (see "The full run on a Slurm cluster"); the single `download <source>` commands
+remain for one source.
+Options: `--rpc` (node URL), `--workers` (block units fetched in parallel for the three node
+downloads, default 16), `--connections` (Gamma threads for markets, default 32), `--last-month`
+(for `trades-v1` and `fee-refunds` only: `trades-v2` always runs from 2026-04 to the node's
+finalized block), and the markets window `--end-date-min` and `--end-date-max`. `pmskills run`
+takes `--connections` too. The monthly flow below stays `node_downloads.sh` and `pipeline.sbatch`;
+`all-data` is the one-command alternative when the markets download should run in the node's job.
+
+```bash
+srun --jobid=<node job> --overlap -n1 -c32 uv run --no-sync pmskills download all-data --workers 32
+```
+
 ### `download markets`
 
-The first run asks for every event and market id, 100 per request over 32 connections.
+The first run asks for every event and market id, 100 per request over `--connections` threads
+(default 32, at least 1). The per-endpoint rate cap spaces the requests, but the retries of the
+HTTP layer bypass it, so more connections can mean larger retry bursts; the default is right for
+Gamma.
 Later runs fetch only the records updated since the previous run, and
 always all tags. They make three passes, because a record updated while a pass pages jumps behind
 its cursor: the first pass takes minutes, the others about a minute each. Each run writes new files named by its start time and never touches old ones.
@@ -103,7 +126,7 @@ the range the run set out to fetch, so the units an interrupted run never reache
 failed too.
 
 The node ([`polygon_node/`](../polygon_node), about 7 TB) runs as a Slurm job and its RPC listens
-on its host only, so the downloads run inside the node job's allocation (section 4):
+on its host only, so the downloads run inside the node job's allocation ("The full run on a Slurm cluster"):
 
 ```bash
 sbatch slurm/node.sbatch
@@ -210,7 +233,7 @@ assessment of a person.
 ### `run`
 
 The whole pipeline but the node downloads in one command: `download markets`, `process` and
-`classify`, with their options. Run the node downloads first, in the node's allocation (section 4).
+`classify`, with their options. Run the node downloads first, in the node's allocation ("The full run on a Slurm cluster").
 
 ### `validate`
 
@@ -222,11 +245,11 @@ after `run` fails instead of leaving bad files to publish. Each check tests one 
 |---|---|
 | `raw.units` | a unit is missing, off its month's grid, failed, or differs from its manifest record (rows, SHA-256) |
 | `raw.logs` | a log is of another event or contract, malformed, outside its unit, removed, or repeated; a null field counts as breaking the rule |
-| `raw.months` | a month is missing or extra (exchange V2 fills are due up to the current month, so a node download that stopped fails), a month does not start where the last ended, or the layers cover different blocks |
+| `raw.months` | a month is missing or extra (exchange V2 fills are due up to the current month, counted from a day ago, so a node download that stopped fails), a month does not start where the last ended, or the layers cover different blocks |
 | `trades.reconcile` | the trade table month does not hold every raw fill but the parlays, or a unit is not converted |
-| `trades.rows` | a fill has a null key, a bad direction, amount, price or address, or a time outside its month |
+| `trades.rows` | a fill has a null key, a bad direction, amount, price or address, or a time outside its month; a maker fill's price is at most 1, and at most `TAKER_ABOVE_ONE_MAX` (100) taker-order records a month may be above it (23 in all now, whose USDC is what the account got) |
 | `trades.unmatched` | more than `UNMATCHED_MAX_SHARE` (0.05%) of all fills match no market (0.011% now; up to 58% in a month of 2023) |
-| `trades.unmatched_rise` | a month's share of fills of no market rises more than `UNMATCHED_MAX_RISE` (0.1 pp) over its last passing or accepted run |
+| `trades.unmatched_rise` | a month's share of fills of no market rises more than `UNMATCHED_MAX_RISE` (0.1 pp) over its newest accepted run, else its first passing one, so small rises add up |
 | `outputs.files` | a complete month-end has no file, a file is not of a complete month-end, or a file's columns differ |
 | `outputs.rows` | a row breaks a rule of the test: repeated account, counts, p outside its bounds, a class its numbers do not give |
 | `outputs.monotone` | an account of a file is not in the next, or has fewer fills or events there |
@@ -234,11 +257,14 @@ after `run` fails instead of leaving bad files to publish. Each check tests one 
 
 Every check is an `error` check; a `warn` check would be reported without failing the run. A check
 that raises, or whose inputs cannot be listed or read, fails. A PASS is kept while the scope's
-input files (names, sizes, modification times) and the package's code are unchanged: a monthly
+input files (names, sizes and modification times; the content of files under 64 KiB, such as a
+folder's `_range.json`) and the package's code are unchanged: a monthly
 run checks the new raw months again, and the trade table and classification files, which the
 pipeline rebuilds (about 5 minutes); a first run, or one after a code change, takes about 40.
-`--all` checks everything again. `--accept ID` (repeatable) passes a run despite failures of check `ID`, after you have
-looked at them; the report records it.
+`--all` checks everything again. `--accept CHECK` or `--accept CHECK:SCOPE` (repeatable) passes a
+run despite those failures, after you have looked at them; the report records it, and a later run
+that finds the same failure (same detail and numbers) keeps it accepted. A classification file
+that changes while the checks run fails the run (`run.outputs`).
 
 Each run writes `validation/<run id>.json` and `validation/latest.json`: the status, the commit
 (and whether the checkout had changes), the hash of the code that ran, every result with its
@@ -280,7 +306,9 @@ it resumes. A node queued behind a snapshot job that failed never starts: `scanc
 both again.
 
 Each month: stop the node (`scancel`), fetch the new part with `snapshot.sbatch`, start the node once that job has finished,
-run `node_downloads.sh <node job> trades-v2`, stop the node, then `pipeline.sbatch`. A full
+run `node_downloads.sh <node job> trades-v2`, stop the node, then `pipeline.sbatch`, whose `run`
+downloads the markets incrementally (a few minutes), after the fills. (`download all-data` inside
+the node job, then `pipeline.sbatch`, does the same and fetches the markets twice.) A full
 rebuild of the trade table, the account-event table and the classification files takes about
 12 minutes; building the market table peaked at 25 GB.
 

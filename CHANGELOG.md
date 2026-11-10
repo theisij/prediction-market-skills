@@ -10,6 +10,11 @@ and each release is tagged `vX.Y.Z`.
 
 ## [Unreleased]
 ### Added
+- `pmskills download all-data`: `download trades-v1`, `fee-refunds`, `trades-v2` and then `markets`, with `--rpc`,
+  `--workers`, `--connections`, `--last-month` (trades-v1 and fee-refunds only) and the markets window; it needs
+  the Polygon node.
+- `pmskills download markets --connections` and `pmskills run --connections`: the Gamma threads of the first
+  download (default 32).
 - `pmskills process account-events --last YYYY-MM-DD`: the account-event table of the sample ending at a
   month-end, in its own file; `--last 2025-12-31` gives the paper's sample (#30).
 - `pmskills download trades-v1` and `trades-v2`: exchange V1 fills (2023-01 to the 2026-04-28 cutover, #44)
