@@ -140,15 +140,15 @@ def check_rows(paths: DataPaths, scope: str) -> Outcome:
     )
 
 
-def pair(paths: DataPaths, scope: str) -> tuple[pl.DataFrame, pl.DataFrame]:
-    """The two files of an `<earlier>..<later>` scope."""
+def pair(paths: DataPaths, scope: str, columns: list[str]) -> tuple[pl.DataFrame, pl.DataFrame]:
+    """`columns` of the two files of an `<earlier>..<later>` scope."""
     a, b = (paths.classification_file(date.fromisoformat(d)) for d in scope.split(".."))
-    return pl.read_parquet(a), pl.read_parquet(b)
+    return pl.read_parquet(a, columns=columns), pl.read_parquet(b, columns=columns)
 
 
 def check_monotone(paths: DataPaths, scope: str) -> Outcome:
     """outputs.monotone on one pair of files."""
-    before, after = pair(paths, scope)
+    before, after = pair(paths, scope, ["account_id", "n", "n_events"])
     joined = before.join(after, on="account_id", how="left", suffix="_next")
     gone = joined.filter(pl.col("n_next").is_null())
     fewer = joined.filter(
@@ -171,7 +171,7 @@ def check_monotone(paths: DataPaths, scope: str) -> Outcome:
 
 def check_drift(paths: DataPaths, scope: str) -> Outcome:
     """outputs.drift on one pair of files."""
-    before, after = pair(paths, scope)
+    before, after = pair(paths, scope, ["class"])
     if min(before.height, after.height) < DRIFT_MIN_ACCOUNTS:
         return Outcome(True, f"fewer than {DRIFT_MIN_ACCOUNTS:,} accounts: not compared")
 

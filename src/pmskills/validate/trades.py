@@ -5,7 +5,7 @@
   file every converted fill, those of no market included.
 - trades.rows: no key field is null; directions are ±1; shares, USDC and prices are in range (a
   taker order's record can be above 1: 23 of 2.1B fills to 2026-11, whose USDC is what the account
-  got, so their PnL is right);
+  got, so their PnL is right; more than TAKER_ABOVE_ONE_MAX in a month fails);
   timestamps are in the month; addresses are well-formed.
 - trades.unmatched: at most UNMATCHED_MAX_SHARE of all fills are of no market, so a market download
   that lost markets fails. No cap applies per month: early months have up to 58% (2023-01, a small
@@ -21,7 +21,7 @@ from pathlib import Path
 import duckdb
 import polars as pl
 
-from pmskills.config import UNMATCHED_MAX_RISE, UNMATCHED_MAX_SHARE
+from pmskills.config import TAKER_ABOVE_ONE_MAX, UNMATCHED_MAX_RISE, UNMATCHED_MAX_SHARE
 from pmskills.contracts import EXCHANGE_V3, PARLAY_MODULE
 from pmskills.download.logs import next_month
 from pmskills.paths import DataPaths, sql_path
@@ -137,6 +137,7 @@ def row_problems(month: str) -> dict[str, pl.Expr]:
         "bad_direction": ~pl.col("direction").is_in([1, -1]),
         "negative_amount": (pl.col("shares") < 0) | (pl.col("usdc") < 0),
         "price_out_of_range": (pl.col("price") < 0) | ((pl.col("price") > 1) & ~pl.col("is_taker")),
+        "taker_price_above_1": (pl.col("price") > 1) & pl.col("is_taker"),
         "outside_month": (ts < pl.lit(start)) | (ts >= pl.lit(end)),
         "bad_address": ~pl.col("account").str.contains(ADDRESS)
         | ~pl.col("counterparty").str.contains(ADDRESS),
@@ -153,7 +154,8 @@ def check_rows(paths: DataPaths, scope: str) -> Outcome:
         .collect()
         .row(0, named=True)
     )
-    bad = {k: v for k, v in counts.items() if k != "rows" and v}
+    allowed = {"rows": counts["rows"], "taker_price_above_1": TAKER_ABOVE_ONE_MAX}
+    bad = {k: v for k, v in counts.items() if v > allowed.get(k, 0)}
     if not bad:
         return Outcome(True, f"{counts['rows']:,} fills, every field in range", counts)
     first = next(iter(bad))
