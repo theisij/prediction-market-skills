@@ -1,12 +1,13 @@
-"""Checks of a raw month folder (`layer/YYYY-MM`) against the Polygon node's block headers and
-receipts, for `pmskills validate --deep`; they need the node's RPC (`config.POLYGON_RPC_URL`).
+"""Checks of the raw log downloads against the Polygon node's block headers and receipts, for
+`pmskills validate --deep`; they need the node's RPC (`config.POLYGON_RPC_URL`).
 
 raw.py compares the files with the manifest the downloader wrote, so a unit written from an
 eth_getLogs answer with too few logs passes there. These compare them with the chain. A key is a
-(topic, contract) pair of the folder's source: an exchange's OrderFilled, a fee module's
-FeeRefunded (`KEYS`, plus any other pair stored in the folder).
+(topic, contract) pair of a layer's source: an exchange's OrderFilled, a fee module's
+FeeRefunded (`KEYS`, plus any other pair stored in the month).
 
-- deep.blocks, unit by unit: the headers of the folder's range are contiguous and each parentHash
+- deep.blocks, per month (`YYYY-MM`, every layer's folder of the month at once, so each header is
+  read once), unit by unit: the headers of the month's range are contiguous and each parentHash
   is the previous block's hash; every log's block hash and timestamp are its header's; every block
   with a log of a key has the key's topic and contract in its logsBloom; and every block whose
   logsBloom shows a key with no log of it stored is read again with eth_getBlockReceipts (which
@@ -14,7 +15,7 @@ FeeRefunded (`KEYS`, plus any other pair stored in the folder).
   log, so no block lost all of a key's logs. For a key with no log in the month (a contract not yet
   deployed), whose bloom matches are all chance ones, a seeded sample of INACTIVE_SAMPLE of them
   is read: a month whose logs of the key were all lost has them in most of its matches.
-- deep.receipts: for a sample of blocks (RANDOM_BLOCKS seeded random ones, the TOP_BLOCKS with the
+- deep.receipts, per month folder (`layer/YYYY-MM`): for a sample of blocks (RANDOM_BLOCKS seeded random ones, the TOP_BLOCKS with the
   most logs, the first and the last), the receipts of eth_getBlockReceipts, RLP-encoded (EIP-2718
   typed envelopes) into a Merkle-Patricia trie keyed by rlp(index), give the header's
   receiptsRoot, and the source's logs in them equal the stored ones field by field, so a block
@@ -45,7 +46,7 @@ from pmskills.download.logs import unit_name, units
 from pmskills.download.rpc import RPC
 from pmskills.paths import DataPaths, sql_path
 from pmskills.validate.core import MAX_EXAMPLES, Outcome
-from pmskills.validate.raw import LAYERS, folder
+from pmskills.validate.raw import LAYERS, folder, month_scopes
 
 Key = tuple[str, str]  # (topic, contract)
 KEYS: dict[str, list[Key]] = {
@@ -146,10 +147,13 @@ def header_map(rpc: RPC, blocks: list[int]) -> dict[int, dict]:
     }
 
 
-def unit_blocks(f: Path) -> dict[int, dict]:
-    """Per block of a raw unit file: its logs, distinct block hashes and timestamps, and keys."""
+def unit_blocks(files: list[Path]) -> dict[int, dict]:
+    """Per block of raw unit files (one unit's, of each layer): its logs, distinct block hashes and
+    timestamps, and keys."""
+    if not files:
+        return {}
     df = (
-        pl.scan_parquet(f)
+        pl.scan_parquet(files)
         .select(
             block=pl.col("blockNumber").str.slice(2).str.to_integer(base=16),
             hash="blockHash",
@@ -171,11 +175,12 @@ def unit_blocks(f: Path) -> dict[int, dict]:
     }
 
 
-def check_unit(f: Path, first: int, last: int, keys: list[Key]) -> dict:
-    """deep.blocks on one unit: its headers against its logs. Returns the numbers of the unit, the
-    blocks that break a rule, and per key the blocks whose bloom shows it with no log of it."""
+def check_unit(files: list[Path], first: int, last: int, keys: list[Key]) -> dict:
+    """deep.blocks on one unit: its headers against the logs of its files. Returns the numbers of
+    the unit, the blocks that break a rule, and per key the blocks whose bloom shows it with no log
+    of it."""
     heads = headers(node(), first, last)
-    blocks = unit_blocks(f)
+    blocks = unit_blocks(files)
     bits = {k: key_bits(k) for k in keys}
     numbers = [int(h["number"], 16) for h in heads]
     out: dict = {
@@ -214,6 +219,35 @@ def month_range(paths: DataPaths, scope: str) -> tuple[Path, dict]:
     return d, json.loads((d / "_range.json").read_text())
 
 
+def months(paths: DataPaths) -> dict[str, list[Path]]:
+    """Every month with a raw folder, as a scope `YYYY-MM`, with the files of all its folders."""
+    out: dict[str, list[Path]] = {}
+    for scope, files in month_scopes(paths).items():
+        out.setdefault(scope.split("/")[1], []).extend(files)
+    return {m: sorted(f) for m, f in sorted(out.items())}
+
+
+def month_grid(paths: DataPaths, month: str) -> tuple[dict, list[tuple[int, int, list[Path]]]]:
+    """The union of the ranges of `month`'s raw folders ({first, last, layers}) and its units,
+    each with the unit file of every folder whose range holds it. The folders of a month share
+    their first block and unit (the grid is anchored at the month's first block); the latest
+    month's may end apart. Raises ValueError when they do not share them."""
+    ranges = {}
+    for layer in LAYERS:
+        d = folder(paths, f"{layer}/{month}")
+        if d.is_dir():
+            ranges[layer] = (d, json.loads((d / "_range.json").read_text()))
+    if len({(r["first"], r["unit"]) for _, r in ranges.values()}) != 1:
+        raise ValueError(f"{month}: the folders' ranges do not share a first block and unit")
+    first, unit = next((r["first"], r["unit"]) for _, r in ranges.values())
+    last = max(r["last"] for _, r in ranges.values())
+    grid = [
+        (a, b, [d / unit_name(a, min(b, r["last"])) for d, r in ranges.values() if a <= r["last"]])
+        for a, b in units(first, last, unit)
+    ]
+    return {"first": first, "last": last, "layers": sorted(ranges)}, grid
+
+
 def stored_keys(files: list[Path]) -> set[Key]:
     """The keys of the logs in the raw unit files `files`."""
     if not files:
@@ -226,14 +260,12 @@ def stored_keys(files: list[Path]) -> set[Key]:
 
 
 def check_blocks(paths: DataPaths, scope: str) -> Outcome:
-    """deep.blocks on one month folder."""
-    layer = scope.split("/")[0]
-    d, rng = month_range(paths, scope)
-    grid = units(rng["first"], rng["last"], rng["unit"])
-    active = stored_keys(sorted(d.glob("*.parquet")))
-    keys = sorted(set(KEYS[layer]) | active)
+    """deep.blocks on one month (`YYYY-MM`)."""
+    rng, grid = month_grid(paths, scope)
+    active = stored_keys([f for _, _, files in grid for f in files])
+    keys = sorted({k for layer in rng["layers"] for k in KEYS[layer]} | active)
     with ThreadPoolExecutor(NODE_WORKERS) as pool:
-        res = list(pool.map(lambda u: check_unit(d / unit_name(*u), u[0], u[1], keys), grid))
+        res = list(pool.map(lambda u: check_unit(u[2], u[0], u[1], keys), grid))
     breaks = [n for r in res for n in r["breaks"]] + [
         u[0] for u, a, b in zip(grid[1:], res, res[1:], strict=False)
         if b["first_parent"] != a["last_hash"]
@@ -255,7 +287,7 @@ def check_blocks(paths: DataPaths, scope: str) -> Outcome:
         found = dict(zip(recheck, pool.map(block_keys, recheck), strict=True))
     hidden = sorted(n for n, ks in recheck.items() if found[n] & ks)
     observed = {
-        "blocks": rng["last"] - rng["first"] + 1, "units": len(grid),
+        "layers": rng["layers"], "blocks": rng["last"] - rng["first"] + 1, "units": len(grid),
         "logs": sum(r["logs"] for r in res),
         "blocks_with_logs": sum(r["blocks_with_logs"] for r in res),
         "keys_without_logs": sorted(" ".join(k) for k in keys if k not in active),

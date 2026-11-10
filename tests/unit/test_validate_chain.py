@@ -1,5 +1,6 @@
 """Tests of the chain checks: receipt roots and blooms on a real block, and deep.blocks and
-deep.receipts on a month folder against a fake node."""
+deep.receipts on a month against a fake node. They need the deep extra (uv sync --extra deep),
+which CI installs."""
 
 import gzip
 import json
@@ -9,15 +10,25 @@ from typing import Any
 import polars as pl
 import pytest
 
-from pmskills.contracts import EXCHANGES_V1, EXCHANGES_V2, ORDER_FILLED_V1, ORDER_FILLED_V2
+from pmskills.contracts import (
+    EXCHANGES_V1,
+    EXCHANGES_V2,
+    FEE_MODULES,
+    ORDER_FILLED_V1,
+    ORDER_FILLED_V2,
+)
 from pmskills.download.logs import RAW_SCHEMA, unit_name
 from pmskills.paths import DataPaths
 from pmskills.validate import chain
 from tests.unit.test_validate_raw import log_at, unit
 
+for _lib in ("Crypto", "rlp", "trie"):
+    pytest.importorskip(_lib)
+
 FIXTURES = Path(__file__).parents[1] / "fixtures"
 CTF, NEGRISK = list(EXCHANGES_V1)
-SCOPE = "trades_v1/2024-01"
+MONTH = "2024-01"
+SCOPE = f"trades_v1/{MONTH}"
 
 
 def block_hash(n: int) -> str:
@@ -40,7 +51,8 @@ class FakeNode:
     parentHash, `no_bloom` blocks an empty logsBloom and `bad_root` blocks a wrong receiptsRoot."""
 
     def __init__(self, logs: list[dict], broken=(), no_bloom=(), bad_root=()) -> None:
-        """Index the logs by block."""
+        """Index the logs by block; count the headers served."""
+        self.headers = 0
         self.logs: dict[int, list[dict]] = {}
         for lg in logs:
             self.logs.setdefault(int(lg["blockNumber"], 16), []).append(lg)
@@ -58,6 +70,7 @@ class FakeNode:
         if method == "eth_getBlockReceipts":
             return self.receipts(n)
         assert method == "eth_getHeaderByNumber"
+        self.headers += 1
         return {
             "number": hex(n), "hash": block_hash(n), "timestamp": hex(n),
             "parentHash": block_hash(n - (2 if n in self.broken else 1)),
@@ -138,7 +151,7 @@ def test_bloom_has_the_block_exchange_logs(block: dict) -> None:
 def test_blocks_of_a_month_as_downloaded_pass(paths: DataPaths) -> None:
     """A month folder that holds every log of the chain passes; the exchange with no fill is
     checked on a sample of its bloom matches."""
-    out = chain.check_blocks(paths, SCOPE)
+    out = chain.check_blocks(paths, MONTH)
     assert out.ok, out.examples
     assert out.observed["logs"] == 3 and out.observed["blocks_with_logs"] == 2
     assert out.observed["keys_without_logs"] == [f"{ORDER_FILLED_V1} {NEGRISK}"]
@@ -153,14 +166,41 @@ def test_a_unit_emptied_fails(paths: DataPaths) -> None:
     """A unit written from an empty eth_getLogs answer, which matches its manifest, fails: its
     block's bloom shows the exchange and the receipts hold the fill."""
     unit(paths.raw_dir / SCOPE, 110, 119, [])
-    out = chain.check_blocks(paths, SCOPE)
+    out = chain.check_blocks(paths, MONTH)
     assert not out.ok and out.observed["blocks_with_lost_logs"] == 1
     assert out.examples[0].startswith("block 115: the receipts hold")
     unit(
         paths.raw_dir / SCOPE, 100, 109, []
     )  # no fill left: the sample of bloom matches finds them
-    out = chain.check_blocks(paths, SCOPE)
+    out = chain.check_blocks(paths, MONTH)
     assert not out.ok and out.observed["blocks_with_lost_logs"] == 2
+
+
+@pytest.mark.unit
+def test_a_month_reads_its_headers_once_for_every_layer(
+    paths: DataPaths, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """deep.blocks on a month with exchange V1 fills and fee refunds reads each header once and
+    checks both folders' logs: the refunds' unit emptied fails. Folders of a month that start
+    apart are refused."""
+    module, topic = next(iter(FEE_MODULES.items()))
+    refund = fill(112, 3) | {"address": module, "topics": [topic, "0x" + "22" * 32]}
+    fees = paths.raw_dir / "fee_refunds" / MONTH
+    unit(fees, 100, 109, [])
+    unit(fees, 110, 119, [refund])
+    node = FakeNode([*fills(), refund])
+    monkeypatch.setattr(chain, "node", lambda: node)
+    assert list(chain.months(paths)) == [MONTH] and len(chain.months(paths)[MONTH]) == 8
+    out = chain.check_blocks(paths, MONTH)
+    assert out.ok, out.examples
+    assert out.observed["layers"] == ["fee_refunds", "trades_v1"] and out.observed["logs"] == 4
+    assert node.headers == 20
+    unit(fees, 110, 119, [])
+    out = chain.check_blocks(paths, MONTH)
+    assert not out.ok and out.examples[0].startswith("block 112: the receipts hold")
+    (fees / "_range.json").write_text('{"first": 101, "last": 119, "unit": 10}')
+    with pytest.raises(ValueError, match="do not share"):
+        chain.month_grid(paths, MONTH)
 
 
 @pytest.mark.unit
@@ -175,7 +215,7 @@ def test_logs_that_disagree_with_their_headers_fail(
     pl.DataFrame(other, schema=RAW_SCHEMA).write_parquet(
         paths.raw_dir / SCOPE / unit_name(100, 109)
     )
-    out = chain.check_blocks(paths, SCOPE)
+    out = chain.check_blocks(paths, MONTH)
     assert not out.ok
     assert out.observed["parent_link_breaks"] == 1 and out.observed["header_mismatches"] == 1
     assert out.observed["logs_missing_from_bloom"] == 1

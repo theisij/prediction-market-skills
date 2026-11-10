@@ -68,13 +68,13 @@ then `sbatch slurm/pipeline.sbatch`.
 - `pmskills validate` checks every downloaded and built file in production (see
   [the guide](../docs/guide.md#validate)).
 - `pmskills validate --deep` (`src/pmskills/validate/chain.py`, `canonical.py`) checks each raw
-  month folder against this node and other sources: the headers link block to block, each stored
+  month against this node and other sources: the headers link block to block, each stored
   log has its block's hash and time and is in its `logsBloom`, every block whose bloom shows a
   contract's logs that we lack is read again through its receipts, sampled blocks' receipts give
   their `receiptsRoot` and hold the stored logs, and sampled block hashes and checkpoint roots
   match two public Polygon RPCs and the roots on Ethereum. Run it after the downloads, inside the
   node's allocation: `bash slurm/node_validate.sh <node job>` (`uv sync --extra deep` once).
-  `validate` fails, and `publish` refuses, while a folder lacks its PASS.
+  `validate` fails, and `publish` refuses, while a month lacks its passes.
 - The tests of the snapshot tools:
 
   ```bash

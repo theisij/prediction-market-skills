@@ -99,9 +99,11 @@ Four stages, one module each, each reading only the previous stage's folder:
    2023-01-31. `cli.py` (typer) exposes `pmskills download | process | classify | validate | publish | run | status`;
    `validate/` holds the production checks of every layer (`pmskills validate`, PASS or FAIL,
    a JSON report in `data/validation/`), which gate a run; `validate --deep` (`validate/chain.py`,
-   `canonical.py`, `deep.py`) checks each raw month folder against the node's headers and receipts
-   and against public RPCs and the Ethereum checkpoints, and `validate` fails (`raw.deep`) while a
-   folder lacks its PASS. A deep PASS depends only on the folder's files and `deep.CODE`. `ui.py` holds the display (rich progress bars on a terminal, plain log lines in Slurm logs).
+   `canonical.py`, `deep.py`) checks each raw month (headers and checkpoints once a month, receipts
+   per folder) against the node's headers and receipts and against public RPCs and the Ethereum
+   checkpoints, and `validate` fails (`raw.deep`) while a month lacks its passes. A deep PASS
+   depends only on its scope's files and `deep.CODE`; one with `recheck` (blocks past the newest
+   checkpoint) is run again by the next deep run. `ui.py` holds the display (rich progress bars on a terminal, plain log lines in Slurm logs).
    Stage code reports progress through `ui.progress`, never by printing.
 
 ## Decisions that differ from the legacy code

@@ -12,9 +12,12 @@ the scope's input files are unchanged (names, sizes and modification times; the 
 files, such as a folder's _range.json and manifest) and the package's code is the same, so a
 monthly run checks only what changed; `rerun` checks everything again. A check can name the
 modules its result depends on (`Check.code`), so that a change elsewhere keeps its passes: the
-deep checks, which take hours on the node, do.
+deep checks, which take hours on the node, do. A PASS whose numbers hold `"recheck": true` is not
+kept: it verified what it could for now (deep.canonical's blocks past Ethereum's newest checkpoint)
+and is checked again next run.
 
-Each run writes validation/<run id>.json and, but for a deep run, validation/latest.json: the run, its status, the
+Each run writes validation/<run id>.json (but for a deep run that only kept passes) and, but for a
+deep run, validation/latest.json: the run, its status, the
 commit and code hash it ran, every result, and the SHA-256, size and modification time of every
 classification file, so a later publish can tell whether a file changed after its check. A check
 that compares with the past reads the newest passing or accepted result of its scope in these
@@ -147,16 +150,11 @@ def previous_passes(paths: DataPaths) -> dict[tuple[str, str], Result]:
     PASS this code can read (not after a change to Result; the code hash then reruns every check
     anyway). Reading every report, not only the last, keeps the passes of the deep runs, which
     check one month each, and of the production runs apart."""
-    seen, out = set(), {}
-    for report in history(paths):
-        for r in report.get("results", []):
-            key = (r.get("check"), r.get("scope"))
-            if key in seen:
-                continue
-            seen.add(key)
-            if r.get("status") == "PASS":
-                with contextlib.suppress(TypeError):
-                    out[key] = Result(**r)
+    out = {}
+    for key, r in newest_results(paths).items():
+        if r.get("status") == "PASS":
+            with contextlib.suppress(TypeError):
+                out[key] = Result(**r)
     return out
 
 
@@ -166,11 +164,32 @@ def load_report(version: tuple[str, int]) -> dict | None:
     return read_report(Path(version[0]))
 
 
+def report_versions(paths: DataPaths) -> tuple[tuple[str, int], ...]:
+    """Every run's report as (path, modification time), newest first."""
+    files = sorted(paths.validation_dir.glob("2*.json"), reverse=True)
+    return tuple((str(f), f.stat().st_mtime_ns) for f in files)
+
+
 def history(paths: DataPaths) -> list[dict]:
     """Every run's report, newest first; each is read once while it is unchanged."""
-    files = sorted(paths.validation_dir.glob("2*.json"), reverse=True)
-    reports = (load_report((str(f), f.stat().st_mtime_ns)) for f in files)
+    reports = (load_report(v) for v in report_versions(paths))
     return [r for r in reports if r is not None]
+
+
+@cache
+def result_index(versions: tuple[tuple[str, int], ...]) -> dict[tuple[str, str], dict]:
+    """The newest result of each (check, scope) in the reports `versions` (newest first), in one
+    pass over them; built once while the reports are unchanged."""
+    out: dict[tuple[str, str], dict] = {}
+    for v in versions:
+        for r in (load_report(v) or {}).get("results", []):
+            out.setdefault((r.get("check"), r.get("scope")), r)
+    return out
+
+
+def newest_results(paths: DataPaths) -> dict[tuple[str, str], dict]:
+    """The newest result of each (check, scope) in the reports."""
+    return result_index(report_versions(paths))
 
 
 def results_of(paths: DataPaths, check: str, scope: str) -> list[dict]:
@@ -256,7 +275,8 @@ def run_checks(
     newest PASS of a scope whose inputs are unchanged unless `rerun`; failures of the check ids in
     `accept` do not block. Write the report and return it with the results. `latest` also writes
     latest.json, the production run that `status` and `publish` read, with the classification
-    files; a deep run, which checks the raw folders only, does neither."""
+    files; a deep run, which checks the raw folders only, does neither, and writes no report when
+    it kept every result."""
     started = datetime.now(UTC)
     unknown = {a.split(":")[0] for a in accept} - {c.id for c in checks}
     if unknown:
@@ -285,7 +305,7 @@ def run_checks(
                                 f"reading the inputs raised {e!r}", {}, [], 0.0, fp)  # fmt: skip
             else:
                 old = kept.get((check.id, scope))
-                if old is not None and old.fingerprint == fp:
+                if old is not None and old.fingerprint == fp and not old.observed.get("recheck"):
                     result = Result(**{**asdict(old), "cached": True, "seconds": 0.0})
                 else:
                     result = run_one(paths, check, scope, fp)
@@ -317,6 +337,8 @@ def run_checks(
         "outputs": outputs,
         "results": [asdict(r) for r in results],
     }
+    if not latest and all(r.cached for r in results):
+        return report, results  # a deep run that only kept passes: nothing new to record
     paths.validation_dir.mkdir(parents=True, exist_ok=True)
     write_json(paths.validation_dir / f"{run_id}.json", report)
     if latest:

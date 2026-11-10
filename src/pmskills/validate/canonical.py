@@ -1,7 +1,8 @@
-"""deep.canonical: a raw month folder's blocks are on the canonical chain, checked against sources
-other than the node and its snapshot provider (`pmskills validate --deep`).
+"""deep.canonical: a raw month's blocks (the union of its folders' ranges, `chain.month_grid`) are
+on the canonical chain, checked against sources other than the node and its snapshot provider
+(`pmskills validate --deep`).
 
-- External RPCs: for EXTERNAL_BLOCKS blocks of the folder's range (seeded by the scope; the first
+- External RPCs: for EXTERNAL_BLOCKS blocks of the month's range (seeded by the scope; the first
   and last included), the block hash and receiptsRoot from two public Polygon RPCs equal the
   node's. With deep.blocks' parent links, the last block's hash fixes every header of the month.
 - Ethereum checkpoints: Polygon's validators commit every block range to Ethereum; the RootChain
@@ -9,9 +10,14 @@ other than the node and its snapshot provider (`pmskills validate --deep`).
   transactionsRoot, receiptsRoot) over its blocks (Bor consensus/bor/api.go GetRootHash). The
   checkpoints of the first and last blocks and CHECKPOINTS - 2 more of the range, read from two
   Ethereum RPCs, must equal the roots recomputed from the node's headers, here and with the node's
-  bor_getRootHash.
+  bor_getRootHash. Blocks past Ethereum's newest checkpoint (the tail of the month being
+  downloaded, or of a month that ended less than a checkpoint ago) are not checkpointed yet: the
+  checkpoints verify the blocks up to it (PENDING when the whole range is past it), the external
+  RPCs and the parent links the tail, and the PASS is marked `recheck`, so the next deep run checks
+  the month again rather than keeping it; the gate (raw.deep) accepts it meanwhile, so the current
+  month does not block the pipeline.
 
-Public endpoints are called one at a time, PUBLIC_INTERVAL apart, about 60 calls a folder. A
+Public endpoints are called one at a time, PUBLIC_INTERVAL apart, about 60 calls a month. A
 source that cannot be reached makes the check fail as not verified, so a later run tries again.
 """
 
@@ -24,7 +30,7 @@ import polars as pl
 
 from pmskills.download.rpc import RPC
 from pmskills.paths import DataPaths
-from pmskills.validate.chain import SEED, header_map, headers, keccak256, month_range, node
+from pmskills.validate.chain import SEED, header_map, headers, keccak256, month_grid, node
 from pmskills.validate.core import Outcome
 
 POLYGON_RPCS = ["https://polygon.drpc.org", "https://polygon.gateway.tenderly.co"]
@@ -123,10 +129,15 @@ def first_answering(eths: list[RPC]) -> tuple[RPC, int]:
     raise RuntimeError("no Ethereum RPC answered")
 
 
-def first_ending_at(block_of: Callable[[int], tuple[str, int, int]], current: int, n: int) -> int:
+def first_ending_at(
+    block_of: Callable[[int], tuple[str, int, int]], current: int, n: int
+) -> int | None:
     """The smallest checkpoint id whose end block is at least n, by binary search over the ids up
-    to `current`; `block_of(id)` reads a checkpoint."""
+    to `current`, or None when the newest ends before n (n is not checkpointed yet);
+    `block_of(id)` reads a checkpoint."""
     lo, hi = 1, current // CHECKPOINT_STEP
+    if block_of(hi * CHECKPOINT_STEP)[2] < n:
+        return None
     while lo < hi:
         mid = (lo + hi) // 2
         if block_of(mid * CHECKPOINT_STEP)[2] >= n:
@@ -149,11 +160,19 @@ def local_root_rows(rpc: RPC, a: int, b: int) -> pl.DataFrame:
 
 def ethereum_checkpoints(a: int, b: int, rng: random.Random) -> dict:
     """Read the checkpoints of blocks a and b and CHECKPOINTS - 2 between them from two Ethereum
-    RPCs, and compare their roots with those of the node's headers: status PASS, FAIL or NOT
-    VERIFIED (fewer than two sources served them)."""
+    RPCs, and compare their roots with those of the node's headers: status PASS, FAIL, NOT
+    VERIFIED (fewer than two sources served them) or PENDING (no block of [a, b] is checkpointed
+    yet). Blocks past the newest checkpoint are left out, as `not_checkpointed` [from, to]."""
     eths = [RPC(u, timeout=30) for u in ETH_RPCS]
     first, current = first_answering(eths)
-    lo, hi = (first_ending_at(lambda i: header_block(first, i), current, n) for n in (a, b))
+    lo = first_ending_at(lambda i: header_block(first, i), current, a)
+    if lo is None:
+        return {"status": "PENDING", "not_checkpointed": [a, b]}
+    hi = first_ending_at(lambda i: header_block(first, i), current, b)
+    tail = {}
+    if hi is None:
+        hi = current // CHECKPOINT_STEP
+        tail = {"not_checkpointed": [header_block(first, current)[2] + 1, b]}
     middle = list(range(lo + 1, hi))
     ids = sorted({lo, hi, *rng.sample(middle, min(len(middle), CHECKPOINTS - 2))})
     got, used = [], []
@@ -183,12 +202,13 @@ def ethereum_checkpoints(a: int, b: int, rng: random.Random) -> dict:
         "checkpoints": ids,
         "root_mismatches": fails,
         "sources_disagree": disagree,
+        **tail,
     }
 
 
 def check_canonical(paths: DataPaths, scope: str) -> Outcome:
-    """deep.canonical on one month folder."""
-    _, r = month_range(paths, scope)
+    """deep.canonical on one month (`YYYY-MM`)."""
+    r, _ = month_grid(paths, scope)
     a, b = r["first"], r["last"]
     rng = random.Random(f"{SEED} {scope}")
     blocks = sorted({a, b, *rng.sample(range(a, b + 1), min(EXTERNAL_BLOCKS - 2, b - a + 1))})
@@ -205,6 +225,10 @@ def check_canonical(paths: DataPaths, scope: str) -> Outcome:
             observed[name] = {"status": "NOT VERIFIED", "error": repr(e)}
     status = {name: o["status"] for name, o in observed.items()}
     detail = ", ".join(f"{name} {s}" for name, s in status.items())
-    if all(s == "PASS" for s in status.values()):
+    tail = observed["ethereum_checkpoints"].get("not_checkpointed")
+    if status["external_rpc"] == "PASS" and status["ethereum_checkpoints"] in ("PASS", "PENDING"):
+        if tail:
+            observed["recheck"] = True
+            detail += f"; blocks {tail[0]:,}-{tail[1]:,} not checkpointed yet, checked next run"
         return Outcome(True, f"blocks {a:,}-{b:,}: {detail}", observed)
     return Outcome(False, f"blocks {a:,}-{b:,}: {detail}", observed)

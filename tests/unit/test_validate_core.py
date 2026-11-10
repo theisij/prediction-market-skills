@@ -224,3 +224,24 @@ def test_runs_of_a_month_keep_each_others_passes(tmp_path: Path) -> None:
     calls.clear()
     _, results = run_checks(paths, deep, latest=False)
     assert calls == ["v1/2024-02"] and results[0].cached
+
+
+@pytest.mark.unit
+def test_a_pass_to_recheck_runs_again_and_the_index_holds_the_newest(tmp_path: Path) -> None:
+    """A PASS whose numbers say `recheck` is not kept; the index of the reports holds each check
+    and scope's newest result."""
+    paths = DataPaths(tmp_path)
+    calls: list[str] = []
+
+    def run(p: DataPaths, scope: str) -> Outcome:
+        calls.append(scope)
+        return Outcome(True, "for now", {"recheck": len(calls) == 1})
+
+    c = [Check("t.tail", "error", lambda p: {"2024-01": []}, run)]
+    run_checks(paths, c, latest=False)
+    assert core.newest_results(paths)[("t.tail", "2024-01")]["observed"] == {"recheck": True}
+    _, results = run_checks(paths, c, latest=False)
+    assert len(calls) == 2 and not results[0].cached
+    assert core.newest_results(paths)[("t.tail", "2024-01")]["observed"] == {"recheck": False}
+    _, results = run_checks(paths, c, latest=False)
+    assert len(calls) == 2 and results[0].cached

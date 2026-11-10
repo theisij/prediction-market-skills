@@ -534,6 +534,9 @@ def validate_command(
         raise typer.BadParameter("--month needs --deep")
     if deep and any(find_spec(m) is None for m in ("Crypto", "rlp", "trie")):
         raise typer.BadParameter("--deep needs the deep extra: uv sync --extra deep")
+    known = sorted({s[-7:] for s in raw.month_scopes(paths)}) if deep else []
+    if month is not None and month not in known:
+        raise typer.BadParameter(f"--month {month}: no raw month folder")
     with ui.stage("validate", paths.base_dir) as run:
         if not deep:
             report, results = run_checks(paths, CHECKS, rerun, accept or [])
@@ -542,11 +545,11 @@ def validate_command(
             if report["status"] != "PASS":
                 raise typer.Exit(1)
             return
-        months = [month] if month else sorted({s[-7:] for s in raw.month_scopes(paths)})
         failed = []
-        for m in months:
+        for m in [month] if month else known:
             report, results = run_checks(paths, DEEP_CHECKS, rerun, accept or [], m, latest=False)
-            run.outputs.append(paths.validation_dir / f"{report['run_id']}.json")
+            out = paths.validation_dir / f"{report['run_id']}.json"
+            run.outputs += [out] if out.exists() else []  # none when every result was kept
             print_results(report, results)
             if report["status"] != "PASS":
                 failed.append(m)
@@ -607,14 +610,19 @@ def validation_line(paths: DataPaths) -> str:
 
 
 def deep_line(paths: DataPaths) -> str:
-    """How many raw month folders lack a PASS of the deep checks on their current files, which
-    fails the next `validate`."""
-    scopes = raw.month_scopes(paths)
-    missing = [s for s in scopes if lacking(paths, s)]
+    """How many raw months lack a PASS of the deep checks on their current files, which fails the
+    next `validate`."""
+    try:
+        months = lacking(paths)
+    except OSError:  # a file vanished, as when a download runs at the same time
+        return "deep checks: [yellow]unknown[/], a raw file changed while reading: run status again"
+    if not months:
+        return "deep checks: none, no raw month folders"
+    missing = [m for m, why in months.items() if why]
     if not missing:
-        return f"deep checks: [green]PASS[/] on all {len(scopes)} raw month folders"
+        return f"deep checks: [green]PASS[/] on all {len(months)} raw months"
     return (
-        f"deep checks: [red]{len(missing)} of {len(scopes)} raw month folders lack a PASS[/] "
+        f"deep checks: [red]{len(missing)} of {len(months)} raw months lack a PASS[/] "
         f"(pmskills validate --deep): {', '.join(missing[:3])}{', ...' if len(missing) > 3 else ''}"
     )
 

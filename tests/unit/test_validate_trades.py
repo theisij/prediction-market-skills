@@ -143,4 +143,6 @@ def test_a_fill_swapped_in_conversion_fails(paths: DataPaths) -> None:
     out = trades.check_reconcile(paths, "2024-01")
     assert not out.ok and out.observed["converted_v1"] == out.observed["raw_v1"] == 3
     assert (out.observed["lost_v1"], out.observed["extra_v1"]) == (1, 1)
-    assert trades.key_differences([], []) == (0, 0)
+    assert trades.reconcile_counts([], []) == dict.fromkeys(
+        ["raw", "skipped", "converted", "lost", "extra"], 0
+    )

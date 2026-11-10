@@ -251,7 +251,7 @@ after `run` fails instead of leaving bad files to publish. Each check tests one 
 | `raw.units` | a unit is missing, off its month's grid, failed, or differs from its manifest record (rows, SHA-256) |
 | `raw.logs` | a log is of another event or contract, malformed, outside its unit, removed, or repeated; a null field counts as breaking the rule |
 | `raw.months` | a month is missing or extra (exchange V2 fills are due up to the current month, counted from a day ago, so a node download that stopped fails), a month does not start where the last ended, or the layers cover different blocks |
-| `raw.deep` | a raw month folder has no PASS of the deep checks (below) on its current files |
+| `raw.deep` | a raw month lacks a PASS of a deep check (below) on its current files |
 | `trades.reconcile` | the converted units do not hold every raw fill but the parlays, by the log's key (block number, log index), so a fill dropped and another repeated fails too; the trade table month has another number of rows; or a unit is not converted |
 | `trades.rows` | a fill has a null key, a bad direction, amount, price or address, or a time outside its month; a maker fill's price is at most 1, and at most `TAKER_ABOVE_ONE_MAX` (100) taker-order records a month may be above it (23 in all now, whose USDC is what the account got) |
 | `trades.unmatched` | more than `UNMATCHED_MAX_SHARE` (0.05%) of all fills match no market (0.011% now; up to 58% in a month of 2023) |
@@ -276,17 +276,19 @@ that changes while the checks run fails the run (`run.outputs`).
 
 The checks above compare the raw files with the manifest the downloader wrote, so a unit written
 from an `eth_getLogs` answer with too few logs passes them. The deep checks compare each raw month
-folder with the chain. They need the node's RPC, so they run inside the node's allocation
+with the chain. They need the node's RPC, so they run inside the node's allocation
 (`slurm/node_validate.sh <node job>`), one month at a time, each month in its own report; `--month
-YYYY-MM` checks one. A folder whose files and deep-check code (`validate/deep.py` `CODE`) are
-unchanged keeps its PASS, so a monthly run checks the new exchange V2 folder only. Until every
-folder has a PASS, `validate` fails (`raw.deep`) and `publish` refuses.
+YYYY-MM` checks one. `deep.blocks` and `deep.canonical` check a month (all its layers' folders at
+once, so each header and public call is made once); `deep.receipts` checks each folder. A scope
+whose files and deep-check code (`validate/deep.py` `CODE`) are unchanged keeps its PASS, so a
+monthly run checks the new exchange V2 month only, and a run that keeps every PASS writes no
+report. Until every month has its passes, `validate` fails (`raw.deep`) and `publish` refuses.
 
 | Check | Fails when |
 |---|---|
-| `deep.blocks` | a header of the folder's range is missing or its `parentHash` is not the previous block's hash; a stored log's block hash or timestamp is not its header's; a stored log's topic and contract are not in its block's `logsBloom`; or a block whose `logsBloom` shows a key (topic and contract: an exchange's `OrderFilled`, a fee module's `FeeRefunded`) with no stored log of it holds one in its receipts (`eth_getBlockReceipts`, which also fails on a block whose receipts the node lacks). Every such block is read for the keys with logs in the month; for a key with none (a contract not deployed yet), a seeded sample of 200 |
+| `deep.blocks` | a header of the month's range (the union of its folders') is missing or its `parentHash` is not the previous block's hash; a stored log's block hash or timestamp is not its header's; a stored log's topic and contract are not in its block's `logsBloom`; or a block whose `logsBloom` shows a key (topic and contract: an exchange's `OrderFilled`, a fee module's `FeeRefunded`) with no stored log of it holds one in its receipts (`eth_getBlockReceipts`, which also fails on a block whose receipts the node lacks). Every such block is read for the keys with logs in the month; for a key with none (a contract not deployed yet), a seeded sample of 200 |
 | `deep.receipts` | on 250 sampled blocks (seeded random ones, the 50 with the most logs, the first and the last), the receipts do not give the header's `receiptsRoot`, or their logs of the source differ from the stored ones |
-| `deep.canonical` | the block hash and `receiptsRoot` of 10 sampled blocks (first and last included) differ from those of two public Polygon RPCs, or 4 checkpoints of the range (those of the first and last blocks included), read from two Ethereum RPCs, differ from the roots of the node's headers; a source that does not answer leaves it not verified, a failure the next run checks again. Public endpoints get one call at a time, a quarter second apart, about 60 a folder |
+| `deep.canonical` | the block hash and `receiptsRoot` of 10 sampled blocks (first and last included) differ from those of two public Polygon RPCs, or 4 checkpoints of the range (those of the first and last blocks included), read from two Ethereum RPCs, differ from the roots of the node's headers; a source that does not answer leaves it not verified, a failure the next run checks again. Blocks past Ethereum's newest checkpoint (the tail of the month being downloaded) are verified by the public RPCs and the parent links only: the check passes, names them, and is run again by the next deep run instead of being kept, so the current month does not block the pipeline and gets its checkpoints later. Public endpoints get one call at a time, a quarter second apart, about 60 a month |
 
 What they prove: every stored log sits in a block of the node's chain with its header's hash and
 time; that chain, linked block to block, has the hashes the public RPCs and Polygon's validators
@@ -328,8 +330,8 @@ a state: `ok`, `missing`, `stale` (an input changed after the output was built: 
 stage). Rows of the raw node layers come from their manifests. The trade table is judged month
 by month, each file against its own raw files and the market table, as `process trades` decides
 what to rebuild. A line gives the last `validate` run: PASS or FAIL, when, and `stale`
-when a classification file is newer; the last line, the raw month folders that lack a PASS of
-the deep checks.
+when a classification file is newer; the last line, the raw months that lack a PASS of the deep
+checks.
 
 ## 4. The full run on a Slurm cluster
 
