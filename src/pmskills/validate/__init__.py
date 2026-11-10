@@ -11,7 +11,7 @@ CHECKS: list[Check] = [
     Check("raw.months", "error", raw.range_scopes, raw.check_months),
     Check("trades.reconcile", "error", trades.reconcile_scopes, trades.check_reconcile),
     Check("trades.rows", "error", trades.file_scopes, trades.check_rows),
-    Check("trades.unmatched", "warn", trades.file_scopes, trades.check_unmatched),
+    Check("trades.unmatched", "error", trades.all_scope, trades.check_unmatched),
     Check("outputs.files", "error", outputs.all_scope, outputs.check_files),
     Check("outputs.rows", "error", outputs.file_scopes, outputs.check_rows),
     Check("outputs.monotone", "error", outputs.pair_scopes, outputs.check_monotone),

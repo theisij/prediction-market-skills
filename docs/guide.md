@@ -224,14 +224,15 @@ after `run` fails instead of leaving bad files to publish. Each check tests one 
 | `raw.logs` | a log is of another event or contract, malformed, outside its unit, removed, or repeated |
 | `raw.months` | a month is missing or extra, a month does not start where the last ended, or the layers cover different blocks |
 | `trades.reconcile` | the trade table month does not hold every raw fill but the parlays, or a unit is not converted |
-| `trades.rows` | a fill has a null key, a bad direction, amount, price or address, or a time outside its month |
-| `trades.unmatched` (warn) | more than `UNMATCHED_MAX_SHARE` of a month's fills match no market |
+| `trades.rows` | a fill has a null key, a bad direction, amount, price or address, a time outside its month, or an event but no market |
+| `trades.unmatched` | more than `UNMATCHED_MAX_SHARE` (0.05%) of all fills match no market (0.011% now; up to 58% in a month of 2023) |
 | `outputs.files` | a complete month-end has no file, a file is not of a complete month-end, or a file's columns differ |
 | `outputs.rows` | a row breaks a rule of the test: repeated account, counts, p outside its bounds, a class its numbers do not give |
 | `outputs.monotone` | an account of a file is not in the next, or has fewer fills or events there |
 | `outputs.drift` | a class share moves by more than `DRIFT_MAX_CHANGE` between consecutive files |
 
-A failure of a `warn` check is reported but passes the run. A check that raises fails. A PASS is
+Every check is an `error` check; a `warn` check would be reported without failing the run. A check
+that raises fails. A PASS is
 kept while the scope's input files (names, sizes, modification times) and the package's code are
 unchanged, so a monthly run checks only the new and changed files; `--all` checks everything
 again. `--accept ID` (repeatable) passes a run despite failures of check `ID`, after you have

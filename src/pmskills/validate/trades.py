@@ -1,12 +1,14 @@
-"""Checks of the trade table, interim/trades/YYYY-MM.parquet, each per month.
+"""Checks of the trade table, interim/trades/YYYY-MM.parquet.
 
 - trades.reconcile: the fills add up from raw to the table. The converted exchange V1 units hold
   every raw V1 log; the converted V2 units every raw V2 log but the parlay fills (#40); the month
   file every converted fill, those of no market included.
 - trades.rows: no key field is null; directions are ±1; shares, USDC and prices are in range;
-  timestamps are in the month; addresses are well-formed; a fill has a market id exactly when it
-  has an event id.
-- trades.unmatched (warn): at most UNMATCHED_MAX_SHARE of the month's fills are of no market.
+  timestamps are in the month; addresses are well-formed; a fill with an event id has a market id
+  (Gamma has markets in no event, which the account-event table leaves out).
+- trades.unmatched: at most UNMATCHED_MAX_SHARE of all fills are of no market, so a market download
+  that lost markets fails. It is checked on the whole table, not per month: early months have up to
+  58% (2023-01), of markets the Gamma list endpoints leave out, as in the legacy download.
 """
 
 from datetime import UTC, date, datetime, time
@@ -60,6 +62,11 @@ def reconcile_scopes(paths: DataPaths) -> dict[str, list[Path]]:
 def file_scopes(paths: DataPaths) -> dict[str, list[Path]]:
     """Every trade table file, by month."""
     return {f.stem: [f] for f in sorted(paths.interim_trades_dir.glob("*.parquet"))}
+
+
+def all_scope(paths: DataPaths) -> dict[str, list[Path]]:
+    """The whole trade table, as one scope."""
+    return {"all": sorted(paths.interim_trades_dir.glob("*.parquet"))}
 
 
 def rows_of(files: list[Path]) -> int:
@@ -129,7 +136,7 @@ def row_problems(month: str) -> dict[str, pl.Expr]:
         "outside_month": (ts < pl.lit(start)) | (ts >= pl.lit(end)),
         "bad_address": ~pl.col("account").str.contains(ADDRESS)
         | ~pl.col("counterparty").str.contains(ADDRESS),
-        "market_without_event": pl.col("market_id").is_null() != pl.col("event_id").is_null(),
+        "event_without_market": pl.col("market_id").is_null() & pl.col("event_id").is_not_null(),
         "non_finite": ~pl.all_horizontal(pl.col("shares", "usdc", "fee").is_finite()),
     }
 
@@ -157,22 +164,26 @@ def check_rows(paths: DataPaths, scope: str) -> Outcome:
 
 
 def check_unmatched(paths: DataPaths, scope: str) -> Outcome:
-    """trades.unmatched on one month file."""
-    row = (
-        pl.scan_parquet(month_file(paths, scope))
-        .select(
-            rows=pl.len(),
-            unmatched=pl.col("market_id").is_null().sum(),
-            unmatched_usdc=pl.col("usdc").filter(pl.col("market_id").is_null()).sum(),
-            usdc=pl.col("usdc").sum(),
-        )  # fmt: skip
+    """trades.unmatched on the whole trade table; the months with the largest shares are the
+    examples."""
+    files = all_scope(paths)["all"]
+    months = (
+        pl.scan_parquet(files, include_file_paths="file")
+        .group_by("file")
+        .agg(rows=pl.len(), unmatched=pl.col("market_id").is_null().sum())
         .collect()
-        .row(0, named=True)
+        .with_columns(share=pl.col("unmatched") / pl.col("rows"))
+        .sort("share", descending=True)
     )
-    share = row["unmatched"] / max(row["rows"], 1)
-    row["share"] = share
+    rows, unmatched = int(months["rows"].sum()), int(months["unmatched"].sum())
+    share = unmatched / max(rows, 1)
+    examples = [
+        f"{Path(r['file']).stem}: {r['unmatched']:,} of {r['rows']:,} fills ({r['share']:.4%})"
+        for r in months.head(3).iter_rows(named=True)
+    ]
     detail = (
-        f"{row['unmatched']:,} of {row['rows']:,} fills ({share:.4%}) match no market, "
+        f"{unmatched:,} of {rows:,} fills ({share:.4%}) match no market, "
         f"limit {UNMATCHED_MAX_SHARE:.2%}"
     )
-    return Outcome(share <= UNMATCHED_MAX_SHARE, detail, row)
+    observed = {"rows": rows, "unmatched": unmatched, "share": share}
+    return Outcome(share <= UNMATCHED_MAX_SHARE, detail, observed, examples)

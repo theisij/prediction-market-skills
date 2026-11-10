@@ -79,11 +79,11 @@ TRADES_V2_FIRST_MONTH: date = date(2026, 4, 1)
 NODE_UNIT: int = 1000
 NODE_WORKERS: int = 16
 
-# Thresholds of the data checks (validate/). A month whose share of fills of no market exceeds
-# UNMATCHED_MAX_SHARE gets a warning (overall 0.011%, CHANGELOG_DATA.md). Between consecutive
+# Thresholds of the data checks (validate/). The trade table fails when more than
+# UNMATCHED_MAX_SHARE of its fills are of no market (0.011% on 2026-11-09). Between consecutive
 # classification files of at least DRIFT_MIN_ACCOUNTS accounts each, no class's share of the
 # accounts may move by more than DRIFT_MAX_CHANGE.
-UNMATCHED_MAX_SHARE: float = 0.001
+UNMATCHED_MAX_SHARE: float = 0.0005
 DRIFT_MIN_ACCOUNTS: int = 100_000
 DRIFT_MAX_CHANGE: float = 0.05
 

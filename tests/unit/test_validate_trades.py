@@ -83,8 +83,10 @@ def test_rows_follow_the_rules(paths: DataPaths) -> None:
 
 @pytest.mark.unit
 def test_unmatched_share_is_limited(paths: DataPaths, monkeypatch: pytest.MonkeyPatch) -> None:
-    """One fill of three matches no market: over the limit, under a limit of one half."""
-    out = trades.check_unmatched(paths, "2024-01")
-    assert not out.ok and out.observed["unmatched"] == 1
+    """One fill of the table's four matches no market: over the limit, under a limit of one half;
+    its month comes first in the examples."""
+    out = trades.check_unmatched(paths, "all")
+    assert not out.ok and (out.observed["unmatched"], out.observed["rows"]) == (1, 4)
+    assert out.examples[0].startswith("2024-01: 1 of 3 fills")
     monkeypatch.setattr(trades, "UNMATCHED_MAX_SHARE", 0.5)
-    assert trades.check_unmatched(paths, "2024-01").ok
+    assert trades.check_unmatched(paths, "all").ok
