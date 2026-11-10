@@ -197,10 +197,10 @@ def test_a_classification_file_changed_during_the_run_fails(tmp_path: Path) -> N
 
 @pytest.mark.unit
 def test_a_checks_passes_depend_on_the_code_it_runs() -> None:
-    """A check's fingerprint holds the hash of the code it runs (`code`, if given, stands in for
-    `run`), so a change to that code checks its scopes again."""
-    a = Check("t.a", "error", lambda p: ["all"], raw.check_units)
-    b = Check("t.b", "error", lambda p: ["all"], lambda p, s: Outcome(True, ""), raw.check_logs)
+    """A check's fingerprint holds the hash of the code it runs, so a change to that code checks
+    its scopes again."""
+    a = Check("t.a", "error", lambda p: {}, raw.check_units)
+    b = Check("t.b", "error", lambda p: {}, raw.check_logs)
     assert a.source == source_hash(raw.check_units) != b.source == source_hash(raw.check_logs)
     assert fingerprint([], a.source) != fingerprint([], b.source) != fingerprint([])
 

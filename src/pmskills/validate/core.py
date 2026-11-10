@@ -64,14 +64,12 @@ class Outcome:
 @dataclass(frozen=True)
 class Check:
     """A rule: its id (layer.rule), `error` or `warn`, its scopes with their input files, and the
-    function that tests one scope; `code`, a function whose code its passes depend on instead of
-    `run`'s (a test's stand-in for a real check)."""
+    function that tests one scope."""
 
     id: str
     severity: Severity
     scopes: Callable[[DataPaths], dict[str, list[Path]]]
     run: Callable[[DataPaths, str], Outcome]
-    code: Callable[..., object] | None = None
 
     def __post_init__(self) -> None:
         """Refuse a severity other than `error` or `warn`, which would never block."""
@@ -81,7 +79,7 @@ class Check:
     @property
     def source(self) -> str:
         """SHA-256 of the code its passes depend on (`source.source_hash`)."""
-        return source_hash(self.code or self.run)
+        return source_hash(self.run)
 
 
 @dataclass
@@ -306,8 +304,8 @@ def run_checks(
         for check, scope, files in tasks:
             try:
                 fp = fingerprint(files, check.source)
-            except OSError as e:  # an input vanished, as when a download runs at the same time
-                fp = ""
+            except Exception as e:  # noqa: BLE001 - fail closed, as in run_one
+                fp = ""  # an OSError: an input vanished, as when a download runs at the same time
                 result = Result(check.id, scope, check.severity, "FAIL",
                                 f"reading the inputs raised {e!r}", {}, [], 0.0, fp)  # fmt: skip
             else:

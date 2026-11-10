@@ -5,18 +5,24 @@ from pathlib import Path
 import pytest
 
 from pmskills.paths import DataPaths
-from pmskills.validate import deep
+from pmskills.validate import core, deep
 from pmskills.validate.core import Check, Outcome, fingerprint, run_checks
 from tests.unit.test_validate_raw import log_at, month, unit
 
 GATE = [Check("raw.deep", "error", deep.gate_scopes, deep.check_gate)]
 
 
+@pytest.fixture(autouse=True)
+def same_code(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Every check's code hashes alike, so the stand-ins of deep_run pass for the deep checks."""
+    monkeypatch.setattr(core, "source_hash", lambda fn: "deep checks")
+
+
 def deep_run(paths: DataPaths, ok: bool = True, accept: tuple[str, ...] = ()) -> dict:
-    """A deep run whose checks, with the deep checks' ids, scopes and code, give `ok` on every
-    scope; its report."""
+    """A deep run whose checks, with the deep checks' ids and scopes, give `ok` on every scope; its
+    report."""
     checks = [
-        Check(c.id, c.severity, c.scopes, lambda p, s: Outcome(ok, "chain"), c.run)
+        Check(c.id, c.severity, c.scopes, lambda p, s: Outcome(ok, "chain"))
         for c in deep.DEEP_CHECKS
     ]
     return run_checks(paths, checks, accept=accept, latest=False)[0]
