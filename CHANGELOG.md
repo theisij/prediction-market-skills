@@ -53,6 +53,11 @@ and each release is tagged `vX.Y.Z`.
   the checks of the months already downloaded.
 
 ### Changed
+- `pmskills validate` is faster: a full run took 15 minutes, down from 31. `raw.units` reads a folder's row counts
+  from the Parquet footers in one DuckDB query instead of a Polars query per file (20 minutes to 2.5), the raw
+  checks' passes depend on their own modules only (`validate/raw.py` `CODE`), so a code change elsewhere keeps
+  them, and fingerprints stat a scope's files 32 at a time, each once (a run that keeps every PASS: 5 minutes
+  to 1.5).
 - `trades.reconcile` matches the raw and converted fills by the log's key (block number, log index), not by
   count, so a fill dropped in conversion and another repeated fails it (#66). The converted units gain
   `block_number` and `log_index`; `BUILD_VERSIONS` `trades_v1` and `trades_v2` go to 2, so the next `process`

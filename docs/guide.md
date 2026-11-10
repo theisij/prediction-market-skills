@@ -264,9 +264,10 @@ after `run` fails instead of leaving bad files to publish. Each check tests one 
 Every check is an `error` check; a `warn` check would be reported without failing the run. A check
 that raises, or whose inputs cannot be listed or read, fails. A PASS is kept while the scope's
 input files (names, sizes and modification times; the content of files under 64 KiB, such as a
-folder's `_range.json`) and the package's code are unchanged: a monthly
-run checks the new raw months again, and the trade table and classification files, which the
-pipeline rebuilds (about 5 minutes); a first run, or one after a code change, takes about 40.
+folder's `_range.json`) and the code the check runs are unchanged (the raw checks: the modules in
+`validate/raw.py` `CODE`; the others: the whole package): a monthly run checks the new raw months
+again, and the trade table and classification files, which the pipeline rebuilds (about 5
+minutes); a first run, or one after a change to the raw checks' code, takes about 15.
 `--all` checks everything again. `--accept CHECK` or `--accept CHECK:SCOPE` (repeatable) passes a
 run despite those failures, after you have looked at them; the report records it, and a later run
 that finds the same failure (same detail and numbers) keeps it accepted. A classification file
