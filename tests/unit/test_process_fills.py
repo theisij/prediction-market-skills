@@ -88,7 +88,7 @@ def test_decode_amount_beyond_int64_fails(tmp_path: Path) -> None:
 def test_v1_unit_is_typed(tmp_path: Path) -> None:
     """An exchange V1 unit becomes its fills in the columns the trade table reads: Unix seconds,
     accounts from the topics, asset ids as decimal strings ('0' is USDC), integer amounts and fee,
-    transaction and order hash. Other logs of the unit are left out; an amount beyond Int64 fails
+    transaction and order hash, and the log's key (block number, log index). Other logs of the unit are left out; an amount beyond Int64 fails
     the conversion and leaves no file."""
     raw, out = tmp_path / unit_name(1, 2), tmp_path / "interim" / unit_name(1, 2)
     pl.DataFrame([v1_log(0, TOKEN), raw_log()], schema=RAW_SCHEMA).write_parquet(raw)
@@ -98,7 +98,7 @@ def test_v1_unit_is_typed(tmp_path: Path) -> None:
             "timestamp": 1783900801, "maker": "0x" + "aa" * 20, "taker": "0x" + "bb" * 20,
             "makerAssetId": "0", "takerAssetId": str(TOKEN), "makerAmountFilled": 4_000_000,
             "takerAmountFilled": 10_000_000, "fee": 7, "transactionHash": "0x" + "ff" * 32,
-            "orderHash": "0x" + "11" * 32,
+            "orderHash": "0x" + "11" * 32, "block_number": 90130537, "log_index": 7,
         }
     ]  # fmt: skip
     out.unlink()

@@ -67,7 +67,7 @@ DATA_WORDS_V2 = [
 # Refunds of Polymarket's fee modules, which wrap exchange V1 matchOrders and refund the fee above
 # the operator's in the asset it was charged in (github.com/Polymarket/exchange-fee-module). Emitted
 # only for a refund > 0; checked on chain (2026-10-27):
-#   - FEE_REFUNDED, module 0xe3f18acc… (2026):
+#   - FEE_REFUNDED, module 0xe3f18acc… (2026), and 0xb768891e… (seen in 2026-03):
 #       FeeRefunded(bytes32 indexed orderHash, address indexed to, uint256 id, uint256 refund,
 #                   uint256 indexed feeCharged)
 #   - FEE_REFUNDED_OLD, module 0x56c79347… (2023-2025), no order hash:

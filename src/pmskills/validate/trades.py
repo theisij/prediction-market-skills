@@ -1,8 +1,9 @@
 """Checks of the trade table, interim/trades/YYYY-MM.parquet.
 
 - trades.reconcile: the fills add up from raw to the table. The converted exchange V1 units hold
-  every raw V1 log; the converted V2 units every raw V2 log but the parlay fills (#40); the month
-  file every converted fill, those of no market included.
+  every raw V1 log, and the converted V2 units every raw V2 log but the parlay fills (#40), by the
+  log's key (block number, log index), so a fill dropped and another repeated in conversion fails;
+  the month file holds as many rows as the converted units, those of no market included.
 - trades.rows: no key field is null; directions are ±1; shares, USDC and prices are in range (a
   taker order's record can be above 1: 23 of 2.1B fills to 2026-11, whose USDC is what the account
   got, so their PnL is right; more than TAKER_ABOVE_ONE_MAX in a month fails);
@@ -73,23 +74,37 @@ def all_scope(paths: DataPaths) -> dict[str, list[Path]]:
     return {"all": sorted(paths.interim_trades_dir.glob("*.parquet"))}
 
 
-def rows_of(files: list[Path]) -> int:
-    """The rows of the Parquet files `files`, from their footers (0 for none)."""
-    return pl.scan_parquet(files).select(pl.len()).collect().item() if files else 0
+# A raw exchange V2 log that is a parlay fill: an ExchangeV3 log whose token id (data word 1)
+# starts with the parlay module.
+PARLAY = f"address = '{EXCHANGE_V3}' and substr(data, 67, 2) = '{PARLAY_MODULE}'"
 
 
-def parlay_logs(files: list[Path]) -> int:
-    """The raw exchange V2 logs in `files` that are parlay fills: ExchangeV3 logs whose token id
-    (data word 1) starts with the parlay module."""
-    if not files:
-        return 0
+def reconcile_counts(raw: list[Path], converted: list[Path], skip: str = "false") -> dict[str, int]:
+    """In one query: the logs of the raw units `raw`, those SQL `skip` selects (left out of the
+    conversion), the fills of the converted units `converted`, the raw logs not skipped that the
+    converted units lack, and the converted fills that are not such a log, by (block number, log
+    index); a repeat counts as one more."""
+    empty = "select null::bigint as b, null::bigint as i, false as s where false"
+    r = (
+        f"select blockNumber::bigint as b, logIndex::bigint as i, ({skip}) as s "
+        f"from read_parquet([{', '.join(map(sql_path, raw))}])"
+    )
+    c = (
+        "select block_number::bigint as b, log_index::bigint as i "
+        f"from read_parquet([{', '.join(map(sql_path, converted))}])"
+    )
     with duckdb.connect() as con:
-        row = con.execute(
-            f"select count(*) from read_parquet([{', '.join(map(sql_path, files))}]) "
-            f"where address = '{EXCHANGE_V3}' and substr(data, 67, 2) = '{PARLAY_MODULE}'"
-        ).fetchone()
+        row = con.execute(f"""
+            with r as materialized ({r if raw else empty}),
+                 c as materialized ({c if converted else empty}),
+                 k as (select b, i from r where not s)
+            select (select count(*) from r), (select count(*) from r where s),
+                   (select count(*) from c),
+                   (select count(*) from (select * from k except all select b, i from c)),
+                   (select count(*) from (select b, i from c except all select * from k))
+        """).fetchone()
     assert row is not None
-    return row[0]
+    return dict(zip(["raw", "skipped", "converted", "lost", "extra"], row, strict=True))
 
 
 def check_reconcile(paths: DataPaths, scope: str) -> Outcome:
@@ -104,26 +119,28 @@ def check_reconcile(paths: DataPaths, scope: str) -> Outcome:
         return Outcome(
             False, f"{len(missing)} files not built: run pmskills process", examples=names
         )
-    raw_v1, raw_v2 = rows_of(v1), rows_of(v2)
-    parlays = parlay_logs(v2)
-    conv_v1 = rows_of([paths.unit_file(f) for f in v1])
-    conv_v2 = rows_of([paths.unit_file(f) for f in v2])
+    one = reconcile_counts(v1, [paths.unit_file(f) for f in v1])
+    two = reconcile_counts(v2, [paths.unit_file(f) for f in v2], PARLAY)
     table = parquet_rows(out)
-    observed = {"raw_v1": raw_v1, "raw_v2": raw_v2, "parlays": parlays, "converted_v1": conv_v1,
-                "converted_v2": conv_v2, "trade_rows": table}  # fmt: skip
+    observed = {"raw_v1": one["raw"], "raw_v2": two["raw"], "parlays": two["skipped"],
+                "converted_v1": one["converted"], "converted_v2": two["converted"],
+                "trade_rows": table, "lost_v1": one["lost"], "extra_v1": one["extra"],
+                "lost_v2": two["lost"], "extra_v2": two["extra"]}  # fmt: skip
     problems = []
-    if conv_v1 != raw_v1:
-        problems.append(f"exchange V1: {raw_v1:,} raw logs, {conv_v1:,} converted fills")
-    if conv_v2 != raw_v2 - parlays:
-        problems.append(
-            f"exchange V2: {raw_v2:,} raw logs less {parlays:,} parlays, {conv_v2:,} converted"
-        )
-    if table != conv_v1 + conv_v2:
-        problems.append(f"{conv_v1 + conv_v2:,} converted fills, {table:,} trade table rows")
+    for name, n in (("V1", one), ("V2", two)):
+        if n["lost"] or n["extra"]:
+            problems.append(
+                f"exchange {name}: {n['lost']:,} raw fills not converted, {n['extra']:,} converted "
+                "fills not in the raw logs (by block and log index)"
+            )
+    converted = one["converted"] + two["converted"]
+    if table != converted:
+        problems.append(f"{converted:,} converted fills, {table:,} trade table rows")
     if problems:
         return Outcome(False, problems[0], observed, problems)
+    raw_logs = one["raw"] + two["raw"]
     return Outcome(
-        True, f"{raw_v1 + raw_v2:,} raw logs less {parlays:,} parlays = {table:,} rows", observed
+        True, f"{raw_logs:,} raw logs less {two['skipped']:,} parlays = {table:,} rows", observed
     )
 
 

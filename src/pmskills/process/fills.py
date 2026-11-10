@@ -65,6 +65,8 @@ def decode_v1(raw: pl.LazyFrame) -> pl.LazyFrame:
         .with_columns(_overflow=overflow(AMOUNT_WORDS), **word_ints(AMOUNT_WORDS))
         .select(
             timestamp=hex_int("blockTimestamp"),
+            block_number=hex_int("blockNumber"),
+            log_index=hex_int("logIndex").cast(pl.Int32),
             maker=address(2),
             taker=address(3),
             maker_asset_hex=pl.col("maker_asset_id"),
@@ -143,14 +145,15 @@ def finish(rows: pl.DataFrame) -> pl.DataFrame:
 def v1_fills(raw: Path) -> pl.DataFrame:
     """The exchange V1 fills of a raw log unit in chain order, typed as the trade table reads them
     (`trades.v1_fills_sql`): timestamp in Unix seconds, accounts, asset ids as decimal strings
-    ('0' is USDC), amounts and fee as Int64 in six decimals, transaction and order hash."""
+    ('0' is USDC), amounts and fee as Int64 in six decimals, transaction and order hash; and the
+    log's key, block number and log index (`trades.reconcile`)."""
     rows = check_overflow(decode_v1(pl.scan_parquet(raw)).collect())
     return rows.with_columns(
         makerAssetId=decimal_ids(rows["maker_asset_hex"]),
         takerAssetId=decimal_ids(rows["taker_asset_hex"]),
     ).select(
         "timestamp", "maker", "taker", "makerAssetId", "takerAssetId", "makerAmountFilled",
-        "takerAmountFilled", "fee", "transactionHash", "orderHash",
+        "takerAmountFilled", "fee", "transactionHash", "orderHash", "block_number", "log_index",
     )  # fmt: skip
 
 
@@ -158,7 +161,8 @@ def v2_fills(raw: Path) -> pl.DataFrame:
     """The trade table columns, before the market join, of the exchange V2 fills in a raw log unit,
     in block order. The maker's order side gives the direction: a BUY (side 0) gives makerAmount
     pUSD for takerAmount tokens, a SELL the reverse. The fee, set at match time, is pUSD on top of
-    the amounts. ExchangeV3 parlay fills are left out (#40)."""
+    the amounts. ExchangeV3 parlay fills are left out (#40). The log's key, block number and log
+    index, comes last (`trades.reconcile`)."""
     columns = ["block_number", "log_index", "block_timestamp", "maker", "taker", "side",
                "maker_amount_filled", "taker_amount_filled", "fee"]  # fmt: skip
     parlay = (pl.col("contract") == EXCHANGE_V3) & pl.col("token_id_hex").str.starts_with(
@@ -177,6 +181,8 @@ def v2_fills(raw: Path) -> pl.DataFrame:
         usdc=pl.when(buy).then(maker).otherwise(taker) / 1e6,
         is_taker=pl.col("taker").is_in(list(EXCHANGES_V2)),
         fee=pl.col("fee") / 1e6,
+        block_number=pl.col("block_number"),
+        log_index=pl.col("log_index"),
     )
 
 

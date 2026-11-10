@@ -61,17 +61,22 @@ then `sbatch slurm/pipeline.sbatch`.
 | `bor_config.toml` | Bor's configuration: full node, PBSS and pebble (the snapshot's layout), RPC on localhost. |
 | `fetch.py` | Downloads one large file over many parallel HTTP range requests, to a file or streamed to stdout. |
 | `unlz4.py` | Decompresses the snapshot's LZ4 stream, so no `lz4` binary is needed. |
-| `validation/` | Chain checks: receipts against each block's `receiptsRoot` (`chain.py`), and block hashes against the checkpoint roots Polygon's validators commit to Ethereum (`canonical.py`). |
-| `tests/` | Tests of the checks, on fixtures. They need packages CI does not install (below). |
+| `tests/` | Tests of the snapshot tools. They need `lz4`, which CI does not install (below). |
 
 ## Checks of the data
 
 - `pmskills validate` checks every downloaded and built file in production (see
-  [the guide](../docs/guide.md#validate)); the chain checks above are run by hand until they move into `pmskills validate --deep` (#66).
-  `chain.py --decoded` reads decoded fills that no remaining script builds; #66 gives it its input.
-- The tests:
+  [the guide](../docs/guide.md#validate)).
+- `pmskills validate --deep` (`src/pmskills/validate/chain.py`, `canonical.py`) checks each raw
+  month against this node and other sources: the headers link block to block, each stored
+  log has its block's hash and time and is in its `logsBloom`, every block whose bloom shows a
+  contract's logs that we lack is read again through its receipts, sampled blocks' receipts give
+  their `receiptsRoot` and hold the stored logs, and sampled block hashes and checkpoint roots
+  match two public Polygon RPCs and the roots on Ethereum. Run it after the downloads, inside the
+  node's allocation: `bash slurm/node_validate.sh <node job>` (`uv sync --extra deep` once).
+  `validate` fails, and `publish` refuses, while a month lacks its passes.
+- The tests of the snapshot tools:
 
   ```bash
-  uv run --with pycryptodome --with rlp --with trie --with lz4 \
-      pytest polygon_node/tests --no-cov -p no:cacheprovider
+  uv run --with lz4 pytest polygon_node/tests --no-cov -p no:cacheprovider
   ```

@@ -23,6 +23,9 @@ uv sync
 uv run pmskills --help
 ```
 
+`uv sync --extra deep` also installs the libraries of `validate --deep` (Keccak-256, RLP, the
+Merkle-Patricia trie and snappy: pycryptodome, rlp, trie, cramjam).
+
 Run every command through `uv run`, so the project's environment is used rather than whatever
 Python is first on the `PATH`.
 
@@ -58,6 +61,7 @@ set. `-h` on any command shows its options.
 | `pmskills classify` | `interim/account_events.parquet` | `processed/classification_YYYY-MM-DD.parquet` |
 | `pmskills run` | | `download markets`, `process` and `classify`, then a summary; not the node downloads |
 | `pmskills validate` | every layer | `validation/<run id>.json`, `validation/latest.json` |
+| `pmskills validate --deep` | raw node downloads, the Polygon node, public RPCs | `validation/<run id>.json`, one a month |
 | `pmskills publish` | `processed/`, `validation/latest.json` | the Hugging Face dataset: new or changed files and its card |
 | `pmskills status` | file listings only | nothing |
 
@@ -247,7 +251,8 @@ after `run` fails instead of leaving bad files to publish. Each check tests one 
 | `raw.units` | a unit is missing, off its month's grid, failed, or differs from its manifest record (rows, SHA-256) |
 | `raw.logs` | a log is of another event or contract, malformed, outside its unit, removed, or repeated; a null field counts as breaking the rule |
 | `raw.months` | a month is missing or extra (exchange V2 fills are due up to the current month, counted from a day ago, so a node download that stopped fails), a month does not start where the last ended, or the layers cover different blocks |
-| `trades.reconcile` | the trade table month does not hold every raw fill but the parlays, or a unit is not converted |
+| `raw.deep` | a raw month lacks a PASS of a deep check (below) on its current files |
+| `trades.reconcile` | the converted units do not hold every raw fill but the parlays, by the log's key (block number, log index), so a fill dropped and another repeated fails too; the trade table month has another number of rows; or a unit is not converted |
 | `trades.rows` | a fill has a null key, a bad direction, amount, price or address, or a time outside its month; a maker fill's price is at most 1, and at most `TAKER_ABOVE_ONE_MAX` (100) taker-order records a month may be above it (23 in all now, whose USDC is what the account got) |
 | `trades.unmatched` | more than `UNMATCHED_MAX_SHARE` (0.05%) of all fills match no market (0.011% now; up to 58% in a month of 2023) |
 | `trades.unmatched_rise` | a month's share of fills of no market rises more than `UNMATCHED_MAX_RISE` (0.1 pp) over its newest accepted run, else its first passing one, so small rises add up |
@@ -267,7 +272,39 @@ run despite those failures, after you have looked at them; the report records it
 that finds the same failure (same detail and numbers) keeps it accepted. A classification file
 that changes while the checks run fails the run (`run.outputs`).
 
-Each run writes `validation/<run id>.json` and `validation/latest.json`: the status, the commit
+#### `validate --deep`
+
+The checks above compare the raw files with the manifest the downloader wrote, so a unit written
+from an `eth_getLogs` answer with too few logs passes them. The deep checks compare each raw month
+with the chain. They need the node, so they run inside the node's allocation
+(`slurm/node_validate.sh <node job>`), four months at a time, newest first, each month in its own
+report; `--month YYYY-MM` checks one. `deep.blocks` reads every block of the month, and the
+receipts of each block whose bloom may hold a source's log (in 2026, nearly all of them), from Bor's
+freezer: the files where the node keeps finalized blocks (`config.POLYGON_FREEZER`, under `$NODE`),
+read directly by one process per CPU of the step, as the RPC serves only about 365 blocks a second.
+Only the newest blocks, not frozen yet, come from the RPC. With 32 CPUs, 2023-06 took 17 seconds
+and 2026-03, with 563 million logs, 134 seconds (2026-11). `deep.blocks` and `deep.canonical` check a month (all its layers'
+folders at once, so each block and public call is read once); `deep.receipts` checks each folder. A scope
+whose files and deep-check code (`validate/deep.py` `CODE`) are unchanged keeps its PASS, so a
+monthly run checks the new exchange V2 month only, and a run that keeps every PASS writes no
+report. Until every month has its passes, `validate` fails (`raw.deep`) and `publish` refuses.
+
+| Check | Fails when |
+|---|---|
+| `deep.blocks` | a header of the month's range (the union of its folders') is missing or its `parentHash` is not the previous block's hash; a stored log's block hash or timestamp is not its header's; or a block's receipts hold more or fewer logs of a source's topic and contract (an exchange's `OrderFilled`, `FeeRefunded` of any contract) than are stored. Only the receipts of blocks whose `logsBloom` may hold a source's log are read; a bloom never misses a log, so the others have none, and a stored log in one fails. Frozen blocks come from Bor's freezer, whose first block of the month must have the node's hash; newer ones from the RPC (`debug_getRawReceipts`). A block whose bloom shows a source's log but that has no receipts, as in a node that lacks them, fails |
+| `deep.receipts` | on 250 sampled blocks (seeded random ones, the 50 with the most logs, the first and the last), the receipts do not give the header's `receiptsRoot`, or their logs of the source differ from the stored ones |
+| `deep.canonical` | the block hash and `receiptsRoot` of 10 sampled blocks (first and last included) differ from those of two public Polygon RPCs, or 4 checkpoints of the range (those of the first and last blocks included), read from two Ethereum RPCs, differ from the roots of the node's headers; a source that does not answer leaves it not verified, a failure the next run checks again. Blocks past Ethereum's newest checkpoint (the tail of the month being downloaded) are verified by the public RPCs and the parent links only: the check passes, names them, and is run again by the next deep run instead of being kept, so the current month does not block the pipeline and gets its checkpoints later. Public endpoints get one call at a time, a quarter second apart, about 60 a month |
+
+What they prove: every stored log sits in a block of the node's chain with its header's hash and
+time; that chain, linked block to block, has the hashes the public RPCs and Polygon's validators
+(through the Ethereum checkpoints) give, so the node is on the canonical chain; and every block
+holds as many logs of each source's topic and contract as are stored, so no log was lost or added.
+What they leave to sampling: a stored log with the right count but a field that differs from the
+chain's is caught only among the receipts sample. They trust the node's receipts in the freezer
+to be those its headers' `receiptsRoot` commits to, which the receipts sample checks. That the converted fills are the raw logs is
+`trades.reconcile`'s.
+
+Each run writes `validation/<run id>.json` and, but for `--deep`, `validation/latest.json`: the status, the commit
 (and whether the checkout had changes), the hash of the code that ran, every result with its
 numbers and up to ten examples, and the SHA-256, size and modification time of every
 classification file. `status` shows the last run, and `stale` once a classification file changed.
@@ -298,8 +335,9 @@ A table of every layer: files, size, rows (for parquet), the latest date in the 
 a state: `ok`, `missing`, `stale` (an input changed after the output was built: rerun the
 stage). Rows of the raw node layers come from their manifests. The trade table is judged month
 by month, each file against its own raw files and the market table, as `process trades` decides
-what to rebuild. A last line gives the last `validate` run: PASS or FAIL, when, and `stale`
-when a classification file is newer.
+what to rebuild. A line gives the last `validate` run: PASS or FAIL, when, and `stale`
+when a classification file is newer; the last line, the raw months that lack a PASS of the deep
+checks.
 
 ## 4. The full run on a Slurm cluster
 
@@ -314,6 +352,7 @@ memory and time but no partition or account: add `-p` and `-A` on the `sbatch` l
 | `sbatch slurm/snapshot.sbatch <part>` | Streams PublicNode's Bor snapshot into `$NODE/bor`: the base once, the newest part every month |
 | `sbatch --dependency=afterok:<snapshot job> slurm/node.sbatch` | Installs Bor and Heimdall-v2 on first start, then serves RPC on `127.0.0.1:8545`; it refuses to start while a snapshot job runs |
 | `bash slurm/node_downloads.sh <node job>` | `download trades-v1`, `fee-refunds` and `trades-v2` inside the node's allocation (from a login node, in tmux) |
+| `bash slurm/node_validate.sh <node job>` | `validate --deep` inside the node's allocation, four months at a time, each step 12 CPUs and 16 GB (from a login node, in tmux) |
 | `sbatch slurm/pipeline.sbatch` | `pmskills run`, `pmskills validate`, then `pmskills publish`; the job fails, and Slurm mails you, when a check fails, and nothing is uploaded then |
 
 The first full run: the snapshot (about 3 hours for each of its two files), the node, then
@@ -327,7 +366,7 @@ it resumes. A node queued behind a snapshot job that failed never starts: `scanc
 both again.
 
 Each month: stop the node (`scancel`), fetch the new part with `snapshot.sbatch`, start the node once that job has finished,
-run `node_downloads.sh <node job> trades-v2`, stop the node, then `pipeline.sbatch`, whose `run`
+run `node_downloads.sh <node job> trades-v2` and `node_validate.sh <node job>`, stop the node, then `pipeline.sbatch`, whose `run`
 downloads the markets incrementally (a few minutes), after the fills. (`download all-data` inside
 the node job, then `pipeline.sbatch`, does the same and fetches the markets twice.) A full
 rebuild of the trade table, the account-event table and the classification files takes about
