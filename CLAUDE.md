@@ -26,7 +26,7 @@ uv run pmskills validate                   # production pass/fail checks of ever
 uv run pmskills download all-data --rpc URL --workers N --connections N   # markets, trades-v1, fee-refunds, trades-v2 in order; inside the node's Slurm job
 ```
 
-`download all-data` (added in its own PR) is the one-command form of the four downloads; the single
+`download all-data` is the one-command form of the four downloads; the single
 `download <source>` commands remain for one source. `run` leaves out the node downloads.
 
 ## How to run things
@@ -47,7 +47,7 @@ uv run pmskills download all-data --rpc URL --workers N --connections N   # mark
   The full `trades-v1` took about 2.5 h with 32; 64 was slower, as the node is bound by its disk
   reads (`docs/guide.md`).
 - `download markets`: `--connections` (default `config.GAMMA_CONNECTIONS`, 32; the first, full
-  download only; added in the `all-data` PR). The per-endpoint rate cap (`config.GAMMA_RATE`) stays.
+  download only). The per-endpoint rate cap (`config.GAMMA_RATE`) stays.
 - Processing: DuckDB and Polars use every core of the allocation, so size `-c` in the sbatch
   scripts (`pipeline.sbatch` asks for 32; a full rebuild of the trade table wants `-c 64`).
 
