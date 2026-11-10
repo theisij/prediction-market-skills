@@ -2,65 +2,64 @@
 `pmskills validate --deep`; they need the node's RPC (`config.POLYGON_RPC_URL`).
 
 raw.py compares the files with the manifest the downloader wrote, so a unit written from an
-eth_getLogs answer with too few logs passes there. These compare them with the chain. A key is a
-(topic, contract) pair of a layer's source: an exchange's OrderFilled, a fee module's
-FeeRefunded (`KEYS`, plus any other pair stored in the month).
+eth_getLogs answer with too few logs passes there. These compare them with the chain. A layer's source
+is its topics and contracts (`raw.LAYERS`): the exchanges' OrderFilled, and FeeRefunded of any
+contract.
 
-- deep.blocks, per month (`YYYY-MM`, every layer's folder of the month at once, so each header is
+- deep.blocks, per month (`YYYY-MM`, every layer's folder of the month at once, so each block is
   read once), unit by unit: the headers of the month's range are contiguous and each parentHash
-  is the previous block's hash; every log's block hash and timestamp are its header's; every block
-  with a log of a key has the key's topic and contract in its logsBloom; and every block whose
-  logsBloom shows a key with no log of it stored is read again, as raw receipts
-  (debug_getRawReceipts), which must show none; a block with a bloom has logs, so an answer with
-  no receipts, as from a node that lacks them, raises. A bloom never misses a
-  log, so no block lost all of a key's logs. For a key with no log in the month (a contract not yet
-  deployed), whose bloom matches are all chance ones, a seeded sample of INACTIVE_SAMPLE of them
-  is read: a month whose logs of the key were all lost has them in most of its matches.
+  is the previous block's hash; every log's block hash and timestamp are its header's; and in
+  every block, the logs of each source's (topic, contract) pairs in the block's receipts are as
+  many as those stored. Only the receipts of blocks whose logsBloom may hold a source's log are
+  read: a bloom never misses a log, so the others have none, and a stored log in one of them
+  fails. Blocks come from Bor's freezer (freezer.py), read straight from its files by a process
+  per CPU, or from the node's RPC for the newest blocks, not yet frozen (eth_getHeaderByNumber,
+  debug_getRawReceipts). The freezer's first block of the month must have the node's hash, so the
+  files are the node's chain; a block whose bloom shows a source's log but that has no receipts,
+  as in a node that lacks them, raises.
 - deep.receipts, per month folder (`layer/YYYY-MM`): for a sample of blocks (RANDOM_BLOCKS seeded random ones, the TOP_BLOCKS with the
   most logs, the first and the last), the receipts of eth_getBlockReceipts, RLP-encoded (EIP-2718
   typed envelopes) into a Merkle-Patricia trie keyed by rlp(index), give the header's
   receiptsRoot, and the source's logs in them equal the stored ones field by field, so a block
   that lost some of its logs fails when it is in the sample.
 
-Memory stays small for the node's allocation: one unit's headers and logs per worker. Keccak, RLP
-and the trie come from the `deep` extra, imported where used.
+Memory stays small for the node's allocation: one unit's headers and logs, and FREEZER_CHUNK
+blocks' receipts, per worker. Keccak, RLP, the trie and snappy come from the `deep` extra, imported
+where used.
 """
 
 import json
+import multiprocessing
+import os
 import random
 import threading
-from concurrent.futures import ThreadPoolExecutor
+from collections.abc import Iterator
+from concurrent.futures import ProcessPoolExecutor, ThreadPoolExecutor
 from pathlib import Path
 
 import duckdb
 import polars as pl
 
-from pmskills.config import NODE_WORKERS, POLYGON_RPC_URL
-from pmskills.contracts import (
-    EXCHANGES_V1,
-    EXCHANGES_V2,
-    FEE_MODULES,
-    ORDER_FILLED_V1,
-    ORDER_FILLED_V2,
-)
+from pmskills.config import NODE_WORKERS, POLYGON_FREEZER, POLYGON_RPC_URL
 from pmskills.download.logs import unit_name, units
-from pmskills.download.rpc import RPC, RPCError
+from pmskills.download.rpc import RPC
 from pmskills.paths import DataPaths, sql_path
+from pmskills.validate import freezer
 from pmskills.validate.core import MAX_EXAMPLES, Outcome
 from pmskills.validate.raw import LAYERS, folder, month_scopes
 
 Key = tuple[str, str]  # (topic, contract)
-KEYS: dict[str, list[Key]] = {
-    "trades_v1": [(ORDER_FILLED_V1, a) for a in EXCHANGES_V1],
-    "trades_v2": [(ORDER_FILLED_V2, a) for a in EXCHANGES_V2],
-    "fee_refunds": [(t, a) for a, t in FEE_MODULES.items()],
-}
+Source = tuple[
+    frozenset[str], frozenset[str] | None, int
+]  # topics, contracts (None: any), last block
+Block = tuple[int, str, str, int, bytes]  # number, hash, parentHash, timestamp, logsBloom
 HEADER_BATCH = 100  # headers per batch request
-INACTIVE_SAMPLE = 200
+FREEZER_CHUNK = 100  # blocks of receipts read at once; a 2026 block's are about 0.75 MB
 RANDOM_BLOCKS = 200
 TOP_BLOCKS = 50
 SEED = 20260713
 _local = threading.local()
+_tables: dict[tuple[Path, str], freezer.Table] = {}
 
 
 def node() -> RPC:
@@ -81,11 +80,6 @@ def bloom_bits(item: bytes) -> list[int]:
     """The three bloom bit positions of an address or topic (yellow paper, M3:2048)."""
     h = keccak256(item)
     return [((h[i] << 8) | h[i + 1]) & 2047 for i in (0, 2, 4)]
-
-
-def key_bits(key: Key) -> list[int]:
-    """The bloom bits of a key: its topic's and its contract's."""
-    return [b for item in key for b in bloom_bits(bytes.fromhex(item[2:]))]
 
 
 def in_bloom(bloom: bytes, bits: list[int]) -> bool:
@@ -148,91 +142,182 @@ def header_map(rpc: RPC, blocks: list[int]) -> dict[int, dict]:
     }
 
 
-def unit_blocks(files: list[Path]) -> dict[int, dict]:
-    """Per block of raw unit files (one unit's, of each layer): its logs, distinct block hashes and
-    timestamps, and keys."""
+def unit_blocks(files: list[Path], first: int, last: int) -> dict[int, dict]:
+    """Per block first..last of raw unit files (one unit's, of each layer): its distinct block
+    hashes and timestamps, and its logs per key (topic, contract)."""
     if not files:
         return {}
-    df = (
+    lf = (
         pl.scan_parquet(files)
         .select(
             block=pl.col("blockNumber").str.slice(2).str.to_integer(base=16),
             hash="blockHash",
             ts=pl.col("blockTimestamp").str.slice(2).str.to_integer(base=16),
-            key=pl.concat_str(pl.col("topics").list.first(), "address", separator=" "),
+            topic=pl.col("topics").list.first(),
+            address="address",
         )
-        .group_by("block")
-        .agg(
-            logs=pl.len(),
-            hashes=pl.col("hash").unique(),
-            stamps=pl.col("ts").unique(),
-            keys=pl.col("key").unique(),
-        )
-        .collect()
+        .filter(pl.col("block").is_between(first, last))
     )
-    return {
-        r["block"]: r | {"keys": {tuple(k.split(" ")) for k in r["keys"]}}
-        for r in df.iter_rows(named=True)
-    }
-
-
-def check_unit(files: list[Path], first: int, last: int, keys: list[Key]) -> dict:
-    """deep.blocks on one unit: its headers against the logs of its files. Returns the numbers of
-    the unit, the blocks that break a rule, and per key the blocks whose bloom shows it with no log
-    of it."""
-    heads = headers(node(), first, last)
-    blocks = unit_blocks(files)
-    bits = {k: key_bits(k) for k in keys}
-    numbers = [int(h["number"], 16) for h in heads]
-    out: dict = {
-        "contiguous": numbers == list(range(first, last + 1)),
-        "first_parent": heads[0]["parentHash"],
-        "last_hash": heads[-1]["hash"],
-        "breaks": [n for n, a, b in zip(numbers[1:], heads, heads[1:], strict=False)
-                   if b["parentHash"] != a["hash"]],
-        "logs": sum(b["logs"] for b in blocks.values()),
-        "blocks_with_logs": len(blocks),
-        "header_mismatch": sorted(set(blocks) - set(numbers)),
-        "not_in_bloom": [],
-        "candidates": {k: [] for k in keys},
-    }  # fmt: skip
-    for n, h in zip(numbers, heads, strict=True):
-        bloom = bytes.fromhex(h["logsBloom"][2:])
-        b = blocks.get(n)
-        have = b["keys"] if b else set()
-        if b and (b["hashes"] != [h["hash"]] or b["stamps"] != [int(h["timestamp"], 16)]):
-            out["header_mismatch"].append(n)
-        for k in keys:
-            if in_bloom(bloom, bits[k]) != (k in have):
-                (out["candidates"][k] if k not in have else out["not_in_bloom"]).append(n)
+    heads, keys = pl.collect_all([
+        lf.group_by("block").agg(hashes=pl.col("hash").unique(), stamps=pl.col("ts").unique()),
+        lf.group_by("block", "topic", "address").len(),
+    ])  # fmt: skip
+    out = {r["block"]: r | {"counts": {}} for r in heads.iter_rows(named=True)}
+    for n, topic, address, count in keys.iter_rows():
+        out[n]["counts"][(topic, address)] = count
     return out
 
 
-def receipt_keys(receipts: list[str], keys: set[Key]) -> set[Key]:
-    """The keys of `keys` with a log in a block's raw receipts (hex consensus encodings, as
-    debug_getRawReceipts gives them). A log holds its contract's address, so only a receipt whose
-    hex holds a key's contract is decoded."""
+def log_counts(receipts: bytes, topics: list[str]) -> dict[Key, int]:
+    """The logs per key (topic, contract) in a block's RLP receipts (the freezer's storage
+    encoding, or the consensus one of debug_getRawReceipts) whose first topic is one of `topics`.
+    A log is rlp([address, topics, data]): 0x94 and the contract's 20 bytes, the topics' list header
+    (0xe1 for one topic; 0xf8 then 0x42, 0x63 or 0x84 for two to four), 0xa0 and the first topic.
+    The topic is found by bytes.find, at C speed; a match by chance inside a log's data would need
+    the 55 bytes of that pattern."""
+    out: dict[Key, int] = {}
+    for topic in topics:
+        needle = b"\xa0" + bytes.fromhex(topic[2:])
+        i = receipts.find(needle)
+        while i >= 0:
+            head = 1 if receipts[i - 1] == 0xE1 else 2 if receipts[i - 2] == 0xF8 and receipts[i - 1] in (0x42, 0x63, 0x84) else 0  # fmt: skip
+            a = i - head - 21
+            if head and a >= 0 and receipts[a] == 0x94:
+                k = (topic, "0x" + receipts[a + 1 : a + 21].hex())
+                out[k] = out.get(k, 0) + 1
+            i = receipts.find(needle, i + 33)
+    return out
+
+
+def layer_sources(rng: dict) -> list[Source]:
+    """The sources of a month's layers (`month_grid`), each with its folder's last block."""
+    out: list[Source] = []
+    for x in rng["layers"]:
+        topics, contracts, _, _ = LAYERS[x]
+        out.append(
+            (frozenset(topics), None if contracts is None else frozenset(contracts), rng["ends"][x])
+        )
+    return out
+
+
+def wanted(key: Key, n: int, sources: list[Source]) -> bool:
+    """Whether a log of `key` in block n is one of a source's."""
+    return any(
+        n <= last and key[0] in topics and (contracts is None or key[1] in contracts)
+        for topics, contracts, last in sources
+    )
+
+
+def bloom_filter(
+    sources: list[Source],
+) -> list[tuple[list[list[int]], list[list[int]] | None, int]]:
+    """The bloom bits of each source's topics and contracts."""
+
+    def bits(items: frozenset[str]) -> list[list[int]]:
+        return [bloom_bits(bytes.fromhex(x[2:])) for x in sorted(items)]
+
+    return [(bits(t), None if c is None else bits(c), last) for t, c, last in sources]
+
+
+def may_hold(bloom: bytes, n: int, filt: list) -> bool:
+    """Whether block n's logsBloom may hold a log of a source (`bloom_filter`)."""
+    return any(
+        n <= last and any(in_bloom(bloom, t) for t in topics)
+        and (contracts is None or any(in_bloom(bloom, c) for c in contracts))
+        for topics, contracts, last in filt
+    )  # fmt: skip
+
+
+def table(folder: Path, name: str) -> freezer.Table:
+    """This process's handle on a freezer table."""
+    if (folder, name) not in _tables:
+        _tables[(folder, name)] = freezer.Table(folder, name)
+    return _tables[(folder, name)]
+
+
+def frozen_headers(folder: Path, first: int, last: int) -> list[Block]:
+    """Blocks first..last's headers from the freezer at `folder`; a block's hash is the Keccak of
+    its RLP header."""
     import rlp
 
-    out: set[Key] = set()
-    for r in receipts:
-        wanted = {k for k in keys - out if k[1][2:] in r}
-        if wanted:
-            b = bytes.fromhex(r[2:])
-            logs = rlp.decode(b[1:] if b[0] < 0x80 else b)[3]  # typed envelope: a type byte first
-            out |= wanted & {("0x" + lg[1][0].hex(), "0x" + lg[0].hex()) for lg in logs if lg[1]}
+    out = []
+    for item in table(folder, "headers").read(first, last):
+        h = rlp.decode(item)
+        out.append((int.from_bytes(h[8]), "0x" + keccak256(item).hex(), "0x" + h[0].hex(),
+                    int.from_bytes(h[11]), h[6]))  # fmt: skip
     return out
 
 
-def block_keys(n: int, keys: set[Key]) -> set[Key]:
-    """The keys of `keys` with a log in block n, from its raw receipts: a third of
-    eth_getBlockReceipts' bytes and no JSON fields to parse, so a process reads three times as
-    many blocks a second. Raises when the node returns no receipts, as for a block it lacks them
-    of: block n's bloom shows a key, so it has logs."""
-    receipts = node().call("debug_getRawReceipts", [hex(n)])
-    if not receipts:
-        raise RPCError(f"block {n}: the node returned no receipts")
-    return receipt_keys(receipts, keys)
+def node_headers(first: int, last: int) -> list[Block]:
+    """Blocks first..last's headers from the node."""
+    return [
+        (int(h["number"], 16), h["hash"], h["parentHash"], int(h["timestamp"], 16),
+         bytes.fromhex(h["logsBloom"][2:]))
+        for h in headers(node(), first, last)
+    ]  # fmt: skip
+
+
+def runs(blocks: list[int], most: int) -> list[tuple[int, int]]:
+    """Ascending `blocks` as runs of consecutive numbers, each of at most `most`."""
+    out: list[tuple[int, int]] = []
+    for n in blocks:
+        if out and out[-1][1] == n - 1 and n - out[-1][0] < most:
+            out[-1] = (out[-1][0], n)
+        else:
+            out.append((n, n))
+    return out
+
+
+def frozen_receipts(folder: Path, blocks: list[int]) -> Iterator[tuple[int, bytes]]:
+    """The receipts of `blocks` from the freezer at `folder`, FREEZER_CHUNK blocks a read."""
+    t = table(folder, "receipts")
+    for a, b in runs(blocks, FREEZER_CHUNK):
+        yield from zip(range(a, b + 1), t.read(a, b), strict=True)
+
+
+def node_receipts(blocks: list[int]) -> Iterator[tuple[int, bytes]]:
+    """The receipts of `blocks` from the node, as raw consensus encodings."""
+    for n in blocks:
+        raw = node().call("debug_getRawReceipts", [hex(n)])
+        yield n, b"".join(bytes.fromhex(r[2:]) for r in raw)
+
+
+def check_part(
+    files: list[Path], first: int, last: int, sources: list[Source], frozen: Path | None
+) -> dict:
+    """deep.blocks on blocks first..last of a unit, from the freezer at `frozen` or, when None,
+    the node: their headers against the unit's files, and the source logs in the receipts of the
+    blocks whose bloom may hold one against the stored ones. Returns the numbers of the part and
+    the blocks that break a rule."""
+    heads = frozen_headers(frozen, first, last) if frozen else node_headers(first, last)
+    blocks = unit_blocks(files, first, last)
+    filt = bloom_filter(sources)
+    read = [n for n, _, _, _, bloom in heads if may_hold(bloom, n, filt)]
+    topics = sorted({t for ts, _, _ in sources for t in ts})
+    found = {}
+    for n, receipts in frozen_receipts(frozen, read) if frozen else node_receipts(read):
+        if len(receipts) < 2:  # nothing, or rlp([])
+            raise ValueError(f"block {n}: no receipts, though its logsBloom shows a source's log")
+        found[n] = {k: c for k, c in log_counts(receipts, topics).items() if wanted(k, n, sources)}
+    numbers = [h[0] for h in heads]
+    lost = sorted(n for n in set(found) | set(blocks)
+                  if found.get(n, {}) != (blocks[n]["counts"] if n in blocks else {}))  # fmt: skip
+    return {
+        "contiguous": numbers == list(range(first, last + 1)),
+        "first_parent": heads[0][2],
+        "last_hash": heads[-1][1],
+        "breaks": [b[0] for a, b in zip(heads, heads[1:], strict=False) if b[2] != a[1]],
+        "logs": sum(sum(b["counts"].values()) for b in blocks.values()),
+        "blocks_with_logs": len(blocks),
+        "blocks_read": len(read),
+        "header_mismatch": sorted(set(blocks) - set(numbers)) + [
+            n for n, h, _, ts, _ in heads
+            if n in blocks and (blocks[n]["hashes"] != [h] or blocks[n]["stamps"] != [ts])
+        ],
+        "count_mismatch": len(lost),
+        "count_examples": [(n, found.get(n, {}), blocks[n]["counts"] if n in blocks else {})
+                           for n in lost[:MAX_EXAMPLES]],
+    }  # fmt: skip
 
 
 def month_range(paths: DataPaths, scope: str) -> tuple[Path, dict]:
@@ -250,7 +335,8 @@ def months(paths: DataPaths) -> dict[str, list[Path]]:
 
 
 def month_grid(paths: DataPaths, month: str) -> tuple[dict, list[tuple[int, int, list[Path]]]]:
-    """The union of the ranges of `month`'s raw folders ({first, last, layers}) and its units,
+    """The union of the ranges of `month`'s raw folders ({first, last, layers, ends}: `ends` the
+    last block of each layer's folder) and its units,
     each with the unit file of every folder whose range holds it. The folders of a month share
     their first block and unit (the grid is anchored at the month's first block); the latest
     month's may end apart. Raises ValueError when they do not share them."""
@@ -267,71 +353,73 @@ def month_grid(paths: DataPaths, month: str) -> tuple[dict, list[tuple[int, int,
         (a, b, [d / unit_name(a, min(b, r["last"])) for d, r in ranges.values() if a <= r["last"]])
         for a, b in units(first, last, unit)
     ]
-    return {"first": first, "last": last, "layers": sorted(ranges)}, grid
+    ends = {x: r["last"] for x, (_, r) in ranges.items()}
+    return {"first": first, "last": last, "layers": sorted(ranges), "ends": ends}, grid
 
 
-def stored_keys(files: list[Path]) -> set[Key]:
-    """The keys of the logs in the raw unit files `files`."""
-    if not files:
-        return set()
-    with duckdb.connect() as con:
-        rows = con.execute(
-            f"select distinct topics[1], address from read_parquet([{', '.join(map(sql_path, files))}])"
-        ).fetchall()
-    return {(t, a) for t, a in rows}
+def cpus() -> int:
+    """The CPUs this process may run on: a Slurm step's, not the whole node's."""
+    affinity = getattr(os, "sched_getaffinity", None)  # Linux only
+    return len(affinity(0)) if affinity else os.cpu_count() or 1
 
 
 def check_blocks(paths: DataPaths, scope: str) -> Outcome:
     """deep.blocks on one month (`YYYY-MM`)."""
     rng, grid = month_grid(paths, scope)
-    active = stored_keys([f for _, _, files in grid for f in files])
-    keys = sorted({k for layer in rng["layers"] for k in KEYS[layer]} | active)
-    with ThreadPoolExecutor(NODE_WORKERS) as pool:
-        res = list(pool.map(lambda u: check_unit(u[2], u[0], u[1], keys), grid))
+    sources = layer_sources(rng)
+    span = freezer.span(POLYGON_FREEZER)
+    parts = []  # (files, first, last, frozen)
+    for a, b, files in grid:
+        if a in span and b not in span:  # the freezer ends in this unit
+            parts += [(files, a, span.stop - 1, True), (files, span.stop, b, False)]
+        else:
+            parts.append((files, a, b, a in span))
+    spawn = multiprocessing.get_context("spawn")  # a forked Polars can deadlock
+    with (
+        ProcessPoolExecutor(cpus(), mp_context=spawn) as procs,
+        ThreadPoolExecutor(NODE_WORKERS) as threads,
+    ):
+        futures = [
+            procs.submit(check_part, files, a, b, sources, POLYGON_FREEZER)
+            if frozen else threads.submit(check_part, files, a, b, sources, None)
+            for files, a, b, frozen in parts
+        ]  # fmt: skip
+        res = [f.result() for f in futures]
+    first_frozen = next((a for _, a, _, frozen in parts if frozen), None)
+    foreign = first_frozen is not None and (
+        frozen_headers(POLYGON_FREEZER, first_frozen, first_frozen)[0][1]
+        != node().call("eth_getHeaderByNumber", [hex(first_frozen)])["hash"]
+    )
     breaks = [n for r in res for n in r["breaks"]] + [
-        u[0] for u, a, b in zip(grid[1:], res, res[1:], strict=False)
+        p[1] for p, a, b in zip(parts[1:], res, res[1:], strict=False)
         if b["first_parent"] != a["last_hash"]
     ]  # fmt: skip
-    gaps = [u[0] for u, r in zip(grid, res, strict=True) if not r["contiguous"]]
+    gaps = [p[1] for p, r in zip(parts, res, strict=True) if not r["contiguous"]]
     mismatch = sorted(n for r in res for n in r["header_mismatch"])
-    not_in_bloom = sorted({n for r in res for n in r["not_in_bloom"]})
-    sample = random.Random(f"{SEED} {scope}")
-    recheck: dict[int, set[Key]] = {}
-    matches = {}
-    for k in keys:
-        blocks = [n for r in res for n in r["candidates"][k]]
-        matches[" ".join(k)] = len(blocks)
-        if k not in active:
-            blocks = sample.sample(blocks, min(len(blocks), INACTIVE_SAMPLE))
-        for n in blocks:
-            recheck.setdefault(n, set()).add(k)
-    with ThreadPoolExecutor(NODE_WORKERS) as pool:
-        found = dict(
-            zip(recheck, pool.map(lambda n: block_keys(n, recheck[n]), recheck), strict=True)
-        )
-    hidden = sorted(n for n, ks in recheck.items() if found[n] & ks)
+    lost = [x for r in res for x in r["count_examples"]]
     observed = {
         "layers": rng["layers"], "blocks": rng["last"] - rng["first"] + 1, "units": len(grid),
+        "frozen_blocks": sum(b - a + 1 for _, a, b, frozen in parts if frozen),
         "logs": sum(r["logs"] for r in res),
         "blocks_with_logs": sum(r["blocks_with_logs"] for r in res),
-        "keys_without_logs": sorted(" ".join(k) for k in keys if k not in active),
-        "bloom_matches_without_logs": matches, "blocks_rechecked": len(recheck),
+        "blocks_read": sum(r["blocks_read"] for r in res),
         "gaps": len(gaps), "parent_link_breaks": len(breaks), "header_mismatches": len(mismatch),
-        "logs_missing_from_bloom": len(not_in_bloom), "blocks_with_lost_logs": len(hidden),
+        "count_mismatches": sum(r["count_mismatch"] for r in res),
     }  # fmt: skip
     problems = (
-        [f"unit {n}: headers not contiguous" for n in gaps[:MAX_EXAMPLES]]
+        [f"block {first_frozen}: the freezer's hash is not the node's"] * foreign
+        + [f"unit {n}: headers not contiguous" for n in gaps[:MAX_EXAMPLES]]
         + [f"block {n}: parentHash is not the previous block's hash" for n in breaks[:MAX_EXAMPLES]]
         + [f"block {n}: a log's block hash or timestamp is not its header's" for n in mismatch[:MAX_EXAMPLES]]
-        + [f"block {n}: a stored log's key is not in the logsBloom" for n in not_in_bloom[:MAX_EXAMPLES]]
-        + [f"block {n}: the receipts hold {sorted(found[n] & recheck[n])}, none stored" for n in hidden[:MAX_EXAMPLES]]
+        + [f"block {n}: the receipts hold {chain} of the sources' logs, the files {ours}"
+           for n, chain, ours in lost[:MAX_EXAMPLES]]
     )  # fmt: skip
     if problems:
-        bad = len(gaps) + len(breaks) + len(mismatch) + len(not_in_bloom) + len(hidden)
+        bad = foreign + len(gaps) + len(breaks) + len(mismatch) + observed["count_mismatches"]
         return Outcome(False, f"{bad:,} blocks disagree with the chain", observed, problems)
     detail = (
         f"{observed['blocks']:,} headers linked, {observed['logs']:,} logs in their blocks, "
-        f"{len(recheck):,} bloom matches without logs read again: none lost"
+        f"the receipts of {observed['blocks_read']:,} blocks hold as many"
     )
     return Outcome(True, detail, observed)
 

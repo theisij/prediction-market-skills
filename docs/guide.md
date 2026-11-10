@@ -23,8 +23,8 @@ uv sync
 uv run pmskills --help
 ```
 
-`uv sync --extra deep` also installs the libraries of `validate --deep` (Keccak-256, RLP and the
-Merkle-Patricia trie: pycryptodome, rlp, trie).
+`uv sync --extra deep` also installs the libraries of `validate --deep` (Keccak-256, RLP, the
+Merkle-Patricia trie and snappy: pycryptodome, rlp, trie, cramjam).
 
 Run every command through `uv run`, so the project's environment is used rather than whatever
 Python is first on the `PATH`.
@@ -276,29 +276,32 @@ that changes while the checks run fails the run (`run.outputs`).
 
 The checks above compare the raw files with the manifest the downloader wrote, so a unit written
 from an `eth_getLogs` answer with too few logs passes them. The deep checks compare each raw month
-with the chain. They need the node's RPC, so they run inside the node's allocation
+with the chain. They need the node, so they run inside the node's allocation
 (`slurm/node_validate.sh <node job>`), four months at a time, newest first, each month in its own
-report; `--month YYYY-MM` checks one. Most of the time goes to re-reading the blocks whose bloom
-shows a key by chance: up to 30% of a busy month's blocks (2026-03: about 400,000), as a full block's
-logs nearly fill its bloom. They are read as raw receipts, which one process reads at about 150
-blocks a second, and the node serves about 365 a second to four processes (2026-11). `deep.blocks` and `deep.canonical` check a month (all its layers' folders at
-once, so each header and public call is made once); `deep.receipts` checks each folder. A scope
+report; `--month YYYY-MM` checks one. `deep.blocks` reads every block of the month, and the
+receipts of each block whose bloom may hold a source's log (in 2026, nearly all of them), from Bor's
+freezer: the files where the node keeps finalized blocks (`config.POLYGON_FREEZER`, under `$NODE`),
+read directly by one process per CPU of the step, as the RPC serves only about 365 blocks a second.
+Only the newest blocks, not frozen yet, come from the RPC. With 32 CPUs, 2023-06 took 17 seconds
+and 2026-03, with 563 million logs, 134 seconds (2026-11). `deep.blocks` and `deep.canonical` check a month (all its layers'
+folders at once, so each block and public call is read once); `deep.receipts` checks each folder. A scope
 whose files and deep-check code (`validate/deep.py` `CODE`) are unchanged keeps its PASS, so a
 monthly run checks the new exchange V2 month only, and a run that keeps every PASS writes no
 report. Until every month has its passes, `validate` fails (`raw.deep`) and `publish` refuses.
 
 | Check | Fails when |
 |---|---|
-| `deep.blocks` | a header of the month's range (the union of its folders') is missing or its `parentHash` is not the previous block's hash; a stored log's block hash or timestamp is not its header's; a stored log's topic and contract are not in its block's `logsBloom`; or a block whose `logsBloom` shows a key (topic and contract: an exchange's `OrderFilled`, a fee module's `FeeRefunded`) with no stored log of it holds one in its receipts (`debug_getRawReceipts`; an answer with no receipts, as from a node that lacks them, fails). Every such block is read for the keys with logs in the month; for a key with none (a contract not deployed yet), a seeded sample of 200 |
+| `deep.blocks` | a header of the month's range (the union of its folders') is missing or its `parentHash` is not the previous block's hash; a stored log's block hash or timestamp is not its header's; or a block's receipts hold more or fewer logs of a source's topic and contract (an exchange's `OrderFilled`, `FeeRefunded` of any contract) than are stored. Only the receipts of blocks whose `logsBloom` may hold a source's log are read; a bloom never misses a log, so the others have none, and a stored log in one fails. Frozen blocks come from Bor's freezer, whose first block of the month must have the node's hash; newer ones from the RPC (`debug_getRawReceipts`). A block whose bloom shows a source's log but that has no receipts, as in a node that lacks them, fails |
 | `deep.receipts` | on 250 sampled blocks (seeded random ones, the 50 with the most logs, the first and the last), the receipts do not give the header's `receiptsRoot`, or their logs of the source differ from the stored ones |
 | `deep.canonical` | the block hash and `receiptsRoot` of 10 sampled blocks (first and last included) differ from those of two public Polygon RPCs, or 4 checkpoints of the range (those of the first and last blocks included), read from two Ethereum RPCs, differ from the roots of the node's headers; a source that does not answer leaves it not verified, a failure the next run checks again. Blocks past Ethereum's newest checkpoint (the tail of the month being downloaded) are verified by the public RPCs and the parent links only: the check passes, names them, and is run again by the next deep run instead of being kept, so the current month does not block the pipeline and gets its checkpoints later. Public endpoints get one call at a time, a quarter second apart, about 60 a month |
 
 What they prove: every stored log sits in a block of the node's chain with its header's hash and
 time; that chain, linked block to block, has the hashes the public RPCs and Polygon's validators
-(through the Ethereum checkpoints) give, so the node is on the canonical chain; and a bloom never
-misses a log, so no block lost all of a key's logs. What they leave to sampling: a block that kept
-some of a key's logs and lost others is caught only among the receipts sample. They trust the
-node to compute a header's hash from its fields. That the converted fills are the raw logs is
+(through the Ethereum checkpoints) give, so the node is on the canonical chain; and every block
+holds as many logs of each source's topic and contract as are stored, so no log was lost or added.
+What they leave to sampling: a stored log with the right count but a field that differs from the
+chain's is caught only among the receipts sample. They trust the node's receipts in the freezer
+to be those its headers' `receiptsRoot` commits to, which the receipts sample checks. That the converted fills are the raw logs is
 `trades.reconcile`'s.
 
 Each run writes `validation/<run id>.json` and, but for `--deep`, `validation/latest.json`: the status, the commit
@@ -349,7 +352,7 @@ memory and time but no partition or account: add `-p` and `-A` on the `sbatch` l
 | `sbatch slurm/snapshot.sbatch <part>` | Streams PublicNode's Bor snapshot into `$NODE/bor`: the base once, the newest part every month |
 | `sbatch --dependency=afterok:<snapshot job> slurm/node.sbatch` | Installs Bor and Heimdall-v2 on first start, then serves RPC on `127.0.0.1:8545`; it refuses to start while a snapshot job runs |
 | `bash slurm/node_downloads.sh <node job>` | `download trades-v1`, `fee-refunds` and `trades-v2` inside the node's allocation (from a login node, in tmux) |
-| `bash slurm/node_validate.sh <node job>` | `validate --deep` inside the node's allocation, capped at 16 GB (from a login node, in tmux) |
+| `bash slurm/node_validate.sh <node job>` | `validate --deep` inside the node's allocation, four months at a time, each step 12 CPUs and 16 GB (from a login node, in tmux) |
 | `sbatch slurm/pipeline.sbatch` | `pmskills run`, `pmskills validate`, then `pmskills publish`; the job fails, and Slurm mails you, when a check fails, and nothing is uploaded then |
 
 The first full run: the snapshot (about 3 hours for each of its two files), the node, then

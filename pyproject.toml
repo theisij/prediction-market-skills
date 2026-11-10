@@ -31,8 +31,10 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-# `pmskills validate --deep`: Keccak-256, RLP and the Merkle-Patricia trie of the chain checks
+# `pmskills validate --deep`: Keccak-256, RLP and the Merkle-Patricia trie of the chain checks,
+# snappy for Bor's freezer
 deep = [
+    "cramjam>=2.8",
     "pycryptodome>=3.20",
     "rlp>=4.0",
     "trie>=3.0",

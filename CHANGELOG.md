@@ -11,8 +11,9 @@ and each release is tagged `vX.Y.Z`.
 ## [Unreleased]
 ### Added
 - `pmskills validate --deep` (#66): the chain checks of each raw month, run month by month inside the
-  node's allocation (`slurm/node_validate.sh`): `deep.blocks` (headers linked, every log in its block's header and
-  bloom, every bloom match without logs read again from its receipts), `deep.receipts` (sampled receipts give
+  node's allocation (`slurm/node_validate.sh`): `deep.blocks` (headers linked, every log in its block's header, and in
+  every block whose bloom may hold a source's log, as many logs per topic and contract in its receipts as stored;
+  read from Bor's freezer files by a process per CPU, the newest blocks from the RPC), `deep.receipts` (sampled receipts give
   `receiptsRoot` and hold the stored logs) and `deep.canonical` (sampled block hashes against two public Polygon
   RPCs, sampled checkpoint roots against Ethereum). They replace `polygon_node/validation/`; their libraries are
   the `deep` extra (`uv sync --extra deep`), installed in CI. `validate` fails (`raw.deep`) while a month lacks

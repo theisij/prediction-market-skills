@@ -18,6 +18,7 @@ from pmskills.validate.core import Check, Outcome, fingerprint, newest_results
 CODE = (
     "validate/chain.py",
     "validate/canonical.py",
+    "validate/freezer.py",
     "validate/deep.py",
     "validate/raw.py",
     "validate/core.py",

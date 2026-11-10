@@ -1,8 +1,10 @@
 """Constants of the pipeline. No other module hard-codes a number; contract addresses and event
 layouts are in contracts.py."""
 
+import os
 from datetime import date, timedelta
 from fractions import Fraction
+from pathlib import Path
 
 # First day of trades in the sample; the first classification file is for 2023-01-31.
 SAMPLE_START: date = date(2023, 1, 1)
@@ -74,6 +76,11 @@ GAMMA_PASS_OVERLAP: timedelta = timedelta(seconds=60)
 # to exchange V2 (last V1 fill 2026-04-28 11:00:40 UTC); exchange V2 fills from
 # TRADES_V2_FIRST_MONTH, the month of the cutover (its first fills are of 2026-04-03).
 POLYGON_RPC_URL: str = "http://127.0.0.1:8545"
+# Bor's freezer of finalized blocks, which deep.blocks reads directly (validate/freezer.py), under
+# the node's folder (NODE in slurm/env.sh).
+POLYGON_FREEZER: Path = (
+    Path(os.environ.get("NODE", Path.home() / "polygon_node")) / "bor/bor/chaindata/ancient/chain"
+)
 TRADES_V1_LAST_DAY: date = date(2026, 4, 28)
 TRADES_V2_FIRST_MONTH: date = date(2026, 4, 1)
 NODE_UNIT: int = 1000
