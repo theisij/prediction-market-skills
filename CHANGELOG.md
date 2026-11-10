@@ -10,6 +10,10 @@ and each release is tagged `vX.Y.Z`.
 
 ## [Unreleased]
 ### Added
+- `pmskills publish`: uploads the new or changed classification files to the Hugging Face dataset and updates its
+  card (configs, example dates, period, accounts table); it refuses unless the last `validate` is a PASS that
+  recorded each file's SHA-256, compares with the hub so a rerun uploads nothing, and `slurm/pipeline.sbatch`
+  runs it after `validate` (#64).
 - `pmskills download all-data`: `download trades-v1`, `fee-refunds`, `trades-v2` and then `markets`, with `--rpc`,
   `--workers`, `--connections`, `--last-month` (trades-v1 and fee-refunds only) and the markets window; it needs
   the Polygon node.

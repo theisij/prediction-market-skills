@@ -1,4 +1,4 @@
-"""Command line: `pmskills download | process | classify | validate | run | status`.
+"""Command line: `pmskills download | process | classify | validate | publish | run | status`.
 
 Every command reads and writes under one data folder, `--data-dir` (default the repo's data/).
 Each stage runs in a `ui.stage`, which prints its inputs, its outputs and its time.
@@ -12,6 +12,7 @@ from pathlib import Path
 from typing import Annotated
 
 import typer
+from huggingface_hub import HfApi
 from rich.table import Table
 from typer.core import TyperGroup
 
@@ -39,6 +40,7 @@ from pmskills.process.trades import (
     process_trades,
     stale,
 )
+from pmskills.publish import PublishError, publish
 from pmskills.validate import CHECKS
 from pmskills.validate.core import Result, run_checks
 
@@ -55,7 +57,7 @@ class PipelineOrder(TyperGroup):
 
     def list_commands(self, ctx: object) -> list[str]:
         """The command names, in pipeline order."""
-        order = ["download", "process", "classify", "validate", "run", "status"]
+        order = ["download", "process", "classify", "validate", "publish", "run", "status"]
         return sorted(self.commands, key=lambda c: order.index(c) if c in order else len(order))
 
 
@@ -521,6 +523,28 @@ def validate_command(
         print_results(report, results)
         if report["status"] != "PASS":
             raise typer.Exit(1)
+
+
+@app.command("publish", rich_help_panel=PIPELINE)
+def publish_command(
+    ctx: typer.Context,
+    dry_run: Annotated[
+        bool, typer.Option("--dry-run", help="List what would be uploaded; send nothing.")
+    ] = False,
+) -> None:
+    """Upload the classification files that are new or changed to the Hugging Face dataset, and
+    bring its card up to date. Refuses unless the last `validate` is a PASS that recorded each
+    file's SHA-256. The token is the Hugging Face login or `HF_TOKEN`. A rerun with nothing new
+    uploads nothing."""
+    paths: DataPaths = ctx.obj
+    with ui.stage("publish", paths.base_dir) as run:
+        try:
+            sent = publish(paths, HfApi(), dry_run)
+        except PublishError as e:
+            ui.console.print(f"[bold red]refused:[/] {e}")
+            raise typer.Exit(1) from e
+        run.outputs = [paths.processed_dir / n for n in sent]
+        ui.console.print(f"{'would upload' if dry_run else 'uploaded'} {len(sent)} file(s)")
 
 
 def validation_line(paths: DataPaths) -> str:

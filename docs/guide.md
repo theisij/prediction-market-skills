@@ -58,6 +58,7 @@ set. `-h` on any command shows its options.
 | `pmskills classify` | `interim/account_events.parquet` | `processed/classification_YYYY-MM-DD.parquet` |
 | `pmskills run` | | `download markets`, `process` and `classify`, then a summary; not the node downloads |
 | `pmskills validate` | every layer | `validation/<run id>.json`, `validation/latest.json` |
+| `pmskills publish` | `processed/`, `validation/latest.json` | the Hugging Face dataset: new or changed files and its card |
 | `pmskills status` | file listings only | nothing |
 
 What each prints, on a terminal:
@@ -271,6 +272,22 @@ Each run writes `validation/<run id>.json` and `validation/latest.json`: the sta
 numbers and up to ten examples, and the SHA-256, size and modification time of every
 classification file. `status` shows the last run, and `stale` once a classification file changed.
 
+### `publish`
+
+Uploads the classification files that are new or changed to the Hugging Face dataset
+`FFRDLL/prediction-market-skills`, with its card, in one commit. The token is the Hugging Face login
+(`hf auth login`) or `HF_TOKEN`; nothing else holds a key. `--dry-run` lists what would go up and
+sends nothing.
+
+It refuses (exit 1) unless the last `validate` is a PASS that recorded each file to upload with the
+SHA-256 the file has now: a file changed, or added, after the checks has to be validated first.
+New or changed is decided against the hub, from the SHA-256 it keeps for each file, not from local
+state, so a rerun with nothing new uploads nothing. The card is the one on the hub; only its
+configurations (one per month-end, the latest the default), the example dates, the end of the
+period ("through <Month YYYY>") and the accounts table (the first month-end, each December and the
+latest) change, so edit the rest of the text on the hub or in a commit of your own. The dataset's
+visibility is never touched.
+
 ### `status`
 
 A table of every layer: files, size, rows (for parquet), the latest date in the file names, and
@@ -293,7 +310,7 @@ memory and time but no partition or account: add `-p` and `-A` on the `sbatch` l
 | `sbatch slurm/snapshot.sbatch <part>` | Streams PublicNode's Bor snapshot into `$NODE/bor`: the base once, the newest part every month |
 | `sbatch --dependency=afterok:<snapshot job> slurm/node.sbatch` | Installs Bor and Heimdall-v2 on first start, then serves RPC on `127.0.0.1:8545`; it refuses to start while a snapshot job runs |
 | `bash slurm/node_downloads.sh <node job>` | `download trades-v1`, `fee-refunds` and `trades-v2` inside the node's allocation (from a login node, in tmux) |
-| `sbatch slurm/pipeline.sbatch` | `pmskills run`, then `pmskills validate`; the job fails, and Slurm mails you, when a check fails |
+| `sbatch slurm/pipeline.sbatch` | `pmskills run`, `pmskills validate`, then `pmskills publish`; the job fails, and Slurm mails you, when a check fails, and nothing is uploaded then |
 
 The first full run: the snapshot (about 3 hours for each of its two files), the node, then
 `node_downloads.sh`. The full `download trades-v1` took about 2.5 hours with `--workers 32`

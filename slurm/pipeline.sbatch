@@ -6,7 +6,8 @@
 #SBATCH -o %x_%j.log
 #SBATCH --mail-type=FAIL
 # The pipeline but the node downloads: download markets, process and classify, then a summary, then
-# the checks of every layer: the job fails, and Slurm mails you, when a check fails.
+# the checks of every layer (the job fails, and Slurm mails you, when a check fails), then the upload
+# of the new classification files to Hugging Face (log in with `hf auth login` or export HF_TOKEN).
 # Run the node downloads first (slurm/node_downloads.sh). Submit from the repo root, with options
 # of pmskills before the command (such as --data-dir DIR):
 #   sbatch slurm/pipeline.sbatch [--data-dir DIR]
@@ -15,3 +16,4 @@ set -euo pipefail
 source slurm/env.sh
 time uv run --no-sync pmskills "$@" run
 time uv run --no-sync pmskills "$@" validate
+time uv run --no-sync pmskills "$@" publish

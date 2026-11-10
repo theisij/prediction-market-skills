@@ -152,6 +152,7 @@ uv run pmskills download all-data  # needs the Polygon node; `download <source>`
 uv run pmskills process
 uv run pmskills classify
 uv run pmskills validate
+uv run pmskills publish  # uploads new files to Hugging Face; needs a login or HF_TOKEN
 uv run pmskills status
 ```
 
@@ -175,7 +176,7 @@ sbatch --dependency=afterok:$J slurm/node.sbatch
 # Run the node downloads once the node job is running.
 bash slurm/node_downloads.sh <node job id>
 
-# Download markets, process data, classify accounts, and validate.
+# Download markets, process data, classify accounts, validate, and publish.
 sbatch slurm/pipeline.sbatch
 ```
 
