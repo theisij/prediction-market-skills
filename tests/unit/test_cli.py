@@ -329,3 +329,25 @@ def test_status_reads_unit_rows_from_manifests_and_flags_old_versions(
     assert lines["interim/trades"][-1] == "stale"
     monkeypatch.setitem(BUILD_VERSIONS, "trades", 2)
     assert "stale" in cli.trade_table_state(DataPaths(tmp_path / "empty"), [tmp_path], math.inf)
+
+
+@pytest.mark.unit
+def test_validate_exits_1_on_a_failed_check_and_status_shows_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`validate` exits 0 when every check passes and 1 when one fails, unless accepted; `status`
+    shows the last run."""
+    from pmskills.validate.core import Check, Outcome
+
+    ok = [True]
+    check = Check("t.one", "error", lambda p: {"all": []}, lambda p, s: Outcome(ok[0], "detail"))
+    monkeypatch.setattr(cli, "CHECKS", [check])
+    base = ["--data-dir", str(tmp_path)]
+    env = {"COLUMNS": "120"}
+    assert "never run" in runner.invoke(cli.app, [*base, "status"], env=env).output
+    assert runner.invoke(cli.app, [*base, "validate"], env=env).exit_code == 0
+    assert "validation: PASS" in runner.invoke(cli.app, [*base, "status"], env=env).output
+    ok[0] = False  # the check's code changed: --all, as its source is the test's
+    result = runner.invoke(cli.app, [*base, "validate", "--all"], env=env)
+    assert result.exit_code == 1 and "FAIL t.one all: detail" in result.output
+    assert runner.invoke(cli.app, [*base, "validate", "--accept", "t.one"], env=env).exit_code == 0

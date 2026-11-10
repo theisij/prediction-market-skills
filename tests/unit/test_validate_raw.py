@@ -1,0 +1,129 @@
+"""Tests of the raw download checks: units against their manifest, the logs, the months."""
+
+import json
+from datetime import date
+from pathlib import Path
+from typing import Any
+
+import polars as pl
+import pytest
+
+from pmskills.download.logs import RAW_SCHEMA, sha256, unit_name
+from pmskills.paths import DataPaths
+from pmskills.validate import raw
+from tests.unit.test_process_trades import ALICE, BOB, CTF_V1, v1_log
+
+
+def unit(folder: Path, first: int, last: int, logs: list[dict[str, Any]]) -> Path:
+    """A unit as `fetch_range` writes it: its file, its manifest record with rows and SHA-256, and
+    the folder's _range.json widened to it."""
+    folder.mkdir(parents=True, exist_ok=True)
+    f = folder / unit_name(first, last)
+    pl.DataFrame(logs, schema=RAW_SCHEMA).write_parquet(f)
+    rec = {
+        "first": first,
+        "last": last,
+        "status": "ok",
+        "logs": len(logs),
+        "sha256": sha256(str(f)),
+    }
+    with open(folder / "_manifest.jsonl", "a") as m:
+        m.write(json.dumps(rec) + "\n")
+    rng = folder / "_range.json"
+    r = json.loads(rng.read_text()) if rng.exists() else {"first": first, "last": last}
+    r = {"first": min(r["first"], first), "last": max(r["last"], last), "unit": last - first + 1}
+    rng.write_text(json.dumps(r))
+    return f
+
+
+def log_at(block: int, index: int = 0) -> dict[str, Any]:
+    """An exchange V1 fill in block `block` with log index `index` and a well-formed transaction
+    hash."""
+    lg = v1_log(block, ALICE, BOB, 0, 11, 1_000_000, 2_000_000)
+    return lg | {"transactionHash": f"0x{block:064x}", "logIndex": hex(index)}
+
+
+def month(paths: DataPaths, layer: str, name: str, first: int) -> Path:
+    """A month folder of two 10-block units from block `first`, one log per unit."""
+    d = paths.raw_dir / layer / name
+    unit(d, first, first + 9, [log_at(first)])
+    unit(d, first + 10, first + 19, [log_at(first + 10)])
+    return d
+
+
+@pytest.mark.unit
+def test_units_match_their_manifest(tmp_path: Path) -> None:
+    """A month as downloaded passes; a changed file, a missing unit and a file off the grid fail."""
+    paths = DataPaths(tmp_path)
+    d = month(paths, "trades_v1", "2024-01", 100)
+    assert raw.check_units(paths, "trades_v1/2024-01").ok
+    pl.DataFrame([log_at(100), log_at(101)], schema=RAW_SCHEMA).write_parquet(
+        d / unit_name(100, 109)
+    )
+    (d / unit_name(110, 119)).unlink()
+    pl.DataFrame([], schema=RAW_SCHEMA).write_parquet(d / unit_name(120, 129))
+    out = raw.check_units(paths, "trades_v1/2024-01")
+    assert not out.ok
+    assert out.observed["missing"] == 1 and out.observed["off_grid"] == 1
+    assert out.observed["mismatched"] == 1
+    assert any("2 rows, the manifest says 1" in e for e in out.examples)
+
+
+@pytest.mark.unit
+def test_logs_break_no_rule(tmp_path: Path) -> None:
+    """Well-formed logs pass; a repeated log, a log outside its unit and a log of another
+    contract are each counted."""
+    paths = DataPaths(tmp_path)
+    d = month(paths, "trades_v1", "2024-01", 100)
+    assert raw.check_logs(paths, "trades_v1/2024-01").ok
+    bad = [log_at(110), log_at(110), log_at(200, 1), log_at(111, 2) | {"address": "0x" + "ab" * 20}]
+    pl.DataFrame(bad, schema=RAW_SCHEMA).write_parquet(d / unit_name(110, 119))
+    out = raw.check_logs(paths, "trades_v1/2024-01")
+    assert not out.ok
+    assert out.observed["duplicates"] == 1
+    assert out.observed["outside_unit"] == 1
+    assert out.observed["wrong_contract"] == 1
+    assert out.observed["wrong_event"] == 0
+    assert CTF_V1 in raw.LAYERS["trades_v1"][1]
+
+
+@pytest.fixture
+def window(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A sample of three months: exchange V1 fills and fee refunds in 2024-01 and 2024-02,
+    exchange V2 fills from 2024-02."""
+    monkeypatch.setattr(raw, "SAMPLE_START", date(2024, 1, 1))
+    monkeypatch.setattr(raw, "TRADES_V1_LAST_DAY", date(2024, 2, 10))
+    monkeypatch.setattr(raw, "TRADES_V2_FIRST_MONTH", date(2024, 2, 1))
+
+
+def months(paths: DataPaths) -> None:
+    """Every month of the `window` sample, each starting where the last ended."""
+    for layer in ("trades_v1", "fee_refunds"):
+        month(paths, layer, "2024-01", 100)
+        month(paths, layer, "2024-02", 120)
+    month(paths, "trades_v2", "2024-02", 120)
+    month(paths, "trades_v2", "2024-03", 140)
+
+
+@pytest.mark.usefixtures("window")
+@pytest.mark.unit
+def test_months_are_complete_and_contiguous(tmp_path: Path) -> None:
+    """Contiguous months in every layer pass; a gap, a missing month and two layers on different
+    blocks fail."""
+    paths = DataPaths(tmp_path)
+    months(paths)
+    assert raw.check_months(paths, "all").ok
+    rng = paths.raw_dir / "trades_v2" / "2024-03" / "_range.json"
+    rng.write_text(json.dumps({"first": 141, "last": 159, "unit": 10}))
+    out = raw.check_months(paths, "all")
+    assert not out.ok and "2024-03 starts at 141" in out.examples[0]
+    month(paths, "trades_v2", "2024-03", 140)
+    rng.write_text(json.dumps({"first": 140, "last": 159, "unit": 10}))
+    for f in (paths.raw_dir / "fee_refunds" / "2024-01").iterdir():
+        f.unlink()
+    (paths.raw_dir / "fee_refunds" / "2024-01").rmdir()
+    v2_feb = paths.raw_dir / "trades_v2" / "2024-02" / "_range.json"
+    v2_feb.write_text(json.dumps({"first": 120, "last": 129, "unit": 10}))
+    examples = raw.check_months(paths, "all").examples
+    assert "fee_refunds: no month 2024-01" in examples
+    assert any(e.startswith("2024-02: the layers cover different blocks") for e in examples)

@@ -79,6 +79,14 @@ TRADES_V2_FIRST_MONTH: date = date(2026, 4, 1)
 NODE_UNIT: int = 1000
 NODE_WORKERS: int = 16
 
+# Thresholds of the data checks (validate/). A month whose share of fills of no market exceeds
+# UNMATCHED_MAX_SHARE gets a warning (overall 0.011%, CHANGELOG_DATA.md). Between consecutive
+# classification files of at least DRIFT_MIN_ACCOUNTS accounts each, no class's share of the
+# accounts may move by more than DRIFT_MAX_CHANGE.
+UNMATCHED_MAX_SHARE: float = 0.001
+DRIFT_MIN_ACCOUNTS: int = 100_000
+DRIFT_MAX_CHANGE: float = 0.05
+
 # Version of the code that builds each interim layer, recorded in interim/_versions/<layer> when
 # a rebuild of the layer starts (`paths.start_rebuild`). A code change that alters a layer's output bumps its number here, and `process`
 # rebuilds that layer whole; later layers follow because their inputs are then newer.

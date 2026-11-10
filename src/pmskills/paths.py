@@ -47,6 +47,7 @@ class DataPaths:
         raw/        # downloaded data, as it arrives, never modified
         interim/    # analysis tables built from raw
         processed/  # the monthly classification files
+        validation/ # the reports of the data checks
     """
 
     base_dir: Path
@@ -129,6 +130,11 @@ class DataPaths:
     def classification_file(self, month_end: date) -> Path:
         """The classification file of a month-end."""
         return self.processed_dir / f"classification_{month_end:%Y-%m-%d}.parquet"
+
+    @property
+    def validation_dir(self) -> Path:
+        """The reports of `pmskills validate`, one per run, and latest.json."""
+        return self.base_dir / "validation"
 
 
 def rebuilt_since(paths: DataPaths, layer: str) -> float:
