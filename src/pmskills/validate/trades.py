@@ -8,7 +8,7 @@
   (Gamma has markets in no event, which the account-event table leaves out).
 - trades.unmatched: at most UNMATCHED_MAX_SHARE of all fills are of no market, so a market download
   that lost markets fails. It is checked on the whole table, not per month: early months have up to
-  58% (2023-01), of markets the Gamma list endpoints leave out, as in the legacy download.
+  58% (2023-01, a small month), as the market universe is the Gamma markets file.
 """
 
 from datetime import UTC, date, datetime, time
