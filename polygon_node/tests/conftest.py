@@ -1,8 +1,7 @@
-"""Put the validation scripts on sys.path; the scripts import their siblings by bare name.
+"""Put the node's scripts on sys.path.
 
-Run from the repo root (extra dependencies, not in CI):
-    uv run --with pycryptodome --with rlp --with trie --with lz4 \
-        pytest polygon_node/tests --no-cov -p no:cacheprovider
+Run from the repo root (lz4 is not a dependency, and these tests are not in CI):
+    uv run --with lz4 pytest polygon_node/tests --no-cov -p no:cacheprovider
 """
 
 import importlib.util
@@ -11,8 +10,6 @@ import sys
 from types import ModuleType
 
 NODE_DIR = os.path.join(os.path.dirname(__file__), "..")
-FIXTURES = os.path.join(os.path.dirname(__file__), "fixtures")
-sys.path.insert(0, os.path.join(NODE_DIR, "validation"))
 sys.path.insert(0, NODE_DIR)  # unlz4.py
 
 

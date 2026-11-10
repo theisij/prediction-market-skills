@@ -77,6 +77,13 @@ DATA_WORDS_V2 = [
 # cannot match.
 FEE_REFUNDED = "0xb608d2bf25d8b4b744ba23ce2ea9802ea955e216c064a62f42152fbf98958d24"
 FEE_REFUNDED_OLD = "0x18fe0464eb77016dc4e227eb0d690e4002756d82b442143bbfb874548952b5f2"
+# The fee modules that emit them, with their refund topic, as found in our downloads: the 2023-2025
+# module, the 2026 module and a second module with the 2026 layout (seen in 2026-03).
+FEE_MODULES: dict[str, str] = {
+    "0x56c79347e95530c01a2fc76e732f9566da16e113": FEE_REFUNDED_OLD,
+    "0xe3f18acc55091e2c48d883fc8c8413319d4ab7b0": FEE_REFUNDED,
+    "0xb768891e3130f6df18214ac804d4db76c2c37730": FEE_REFUNDED,
+}
 
 # eth_getLogs filters of the downloaded log sources (download/logs.py).
 LOG_SOURCES: dict[str, dict] = {

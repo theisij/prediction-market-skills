@@ -8,6 +8,7 @@ import json
 import math
 from datetime import UTC, date, datetime
 from importlib.metadata import version
+from importlib.util import find_spec
 from pathlib import Path
 from typing import Annotated
 
@@ -39,8 +40,9 @@ from pmskills.process.trades import (
     process_trades,
     stale,
 )
-from pmskills.validate import CHECKS
+from pmskills.validate import CHECKS, raw
 from pmskills.validate.core import Result, run_checks
+from pmskills.validate.deep import DEEP_CHECKS, lacking
 
 PIPELINE, INSPECT = "Pipeline", "Inspect"
 PROCESS_STEPS = ["process markets", "process trades", "process account-events"]
@@ -510,16 +512,46 @@ def validate_command(
         typer.Option("--all", help="Check every scope again, even those passed and unchanged."),
     ] = False,
     accept: Accept = None,
+    deep: Annotated[
+        bool,
+        typer.Option(
+            "--deep",
+            help="Instead, the chain checks of the raw log downloads against the Polygon node "
+            "(run inside its allocation), month by month, a report each; needs the deep extra "
+            "(uv sync --extra deep).",
+        ),
+    ] = False,
+    month: Annotated[
+        str | None, typer.Option("--month", help="With --deep: only this month, YYYY-MM.")
+    ] = None,
 ) -> None:
     """Check every layer: raw downloads, trade table and classification files, each rule PASS or
     FAIL with its numbers, into **validation/<run id>.json**. Exits 1 on a failed error check, so
-    the pipeline and the publication stop there."""
+    the pipeline and the publication stop there; that includes a raw month folder without a PASS
+    of the deep checks (`--deep`)."""
     paths: DataPaths = ctx.obj
+    if month is not None and not deep:
+        raise typer.BadParameter("--month needs --deep")
+    if deep and any(find_spec(m) is None for m in ("Crypto", "rlp", "trie")):
+        raise typer.BadParameter("--deep needs the deep extra: uv sync --extra deep")
     with ui.stage("validate", paths.base_dir) as run:
-        report, results = run_checks(paths, CHECKS, rerun, accept or [])
-        run.outputs = [paths.validation_dir / f"{report['run_id']}.json"]
-        print_results(report, results)
-        if report["status"] != "PASS":
+        if not deep:
+            report, results = run_checks(paths, CHECKS, rerun, accept or [])
+            run.outputs = [paths.validation_dir / f"{report['run_id']}.json"]
+            print_results(report, results)
+            if report["status"] != "PASS":
+                raise typer.Exit(1)
+            return
+        months = [month] if month else sorted({s[-7:] for s in raw.month_scopes(paths)})
+        failed = []
+        for m in months:
+            report, results = run_checks(paths, DEEP_CHECKS, rerun, accept or [], m, latest=False)
+            run.outputs.append(paths.validation_dir / f"{report['run_id']}.json")
+            print_results(report, results)
+            if report["status"] != "PASS":
+                failed.append(m)
+        if failed:
+            ui.console.print(f"[bold red]FAIL[/] months {', '.join(failed)}", highlight=False)
             raise typer.Exit(1)
 
 
@@ -572,6 +604,19 @@ def validation_line(paths: DataPaths) -> str:
     flag = "stale: a classification file changed since" if changed else report["status"]
     when = done.astimezone().strftime("%Y-%m-%d %H:%M")
     return f"validation: [{color}]{flag}[/] at {when}, {failed} failed"
+
+
+def deep_line(paths: DataPaths) -> str:
+    """How many raw month folders lack a PASS of the deep checks on their current files, which
+    fails the next `validate`."""
+    scopes = raw.month_scopes(paths)
+    missing = [s for s in scopes if lacking(paths, s)]
+    if not missing:
+        return f"deep checks: [green]PASS[/] on all {len(scopes)} raw month folders"
+    return (
+        f"deep checks: [red]{len(missing)} of {len(scopes)} raw month folders lack a PASS[/] "
+        f"(pmskills validate --deep): {', '.join(missing[:3])}{', ...' if len(missing) > 3 else ''}"
+    )
 
 
 def latest(files: list[Path]) -> str:
@@ -698,3 +743,4 @@ def status_command(ctx: typer.Context) -> None:
         table.add_row(name, str(n), ui.size(n_bytes), rows_text, newest, flag)
     ui.console.print(table)
     ui.console.print(validation_line(paths), highlight=False)
+    ui.console.print(deep_line(paths), highlight=False)

@@ -131,3 +131,16 @@ def test_taker_records_above_1_are_bounded(
     assert out.ok and out.observed["taker_price_above_1"] >= 1
     monkeypatch.setattr(trades, "TAKER_ABOVE_ONE_MAX", 0)
     assert not trades.check_rows(paths, "2024-01").ok
+
+
+@pytest.mark.unit
+def test_a_fill_swapped_in_conversion_fails(paths: DataPaths) -> None:
+    """A converted unit with one fill repeated in place of another has the raw unit's row count
+    but not its keys (block number, log index), and fails."""
+    f = next(paths.interim_trades_v1_dir.glob("*/*.parquet"))
+    df = pl.read_parquet(f)
+    pl.concat([df.tail(1), df.tail(df.height - 1)]).write_parquet(f)
+    out = trades.check_reconcile(paths, "2024-01")
+    assert not out.ok and out.observed["converted_v1"] == out.observed["raw_v1"] == 3
+    assert (out.observed["lost_v1"], out.observed["extra_v1"]) == (1, 1)
+    assert trades.key_differences([], []) == (0, 0)

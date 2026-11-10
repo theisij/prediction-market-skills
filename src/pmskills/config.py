@@ -96,7 +96,7 @@ DRIFT_MAX_CHANGE: float = 0.05
 # rebuilds that layer whole; later layers follow because their inputs are then newer.
 BUILD_VERSIONS: dict[str, int] = {
     "markets": 2,
-    "trades_v1": 1,
-    "trades_v2": 1,
+    "trades_v1": 2,
+    "trades_v2": 2,
     "trades": 1,
 }

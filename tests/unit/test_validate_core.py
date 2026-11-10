@@ -1,5 +1,6 @@
 """Tests of the check runner: statuses, the gate, accepted failures, kept passes and the report."""
 
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -7,7 +8,8 @@ from pathlib import Path
 import pytest
 
 from pmskills.paths import DataPaths
-from pmskills.validate.core import Check, Outcome, baseline, run_checks
+from pmskills.validate import core
+from pmskills.validate.core import Check, Outcome, baseline, code_hash, fingerprint, run_checks
 
 
 def checks(inputs: list[Path], calls: list[str]) -> list[Check]:
@@ -191,3 +193,34 @@ def test_a_classification_file_changed_during_the_run_fails(tmp_path: Path) -> N
     report, results = run_checks(paths, [Check("t.ok", "error", lambda p: {"all": []}, rewrite)])
     assert report["status"] == "FAIL"
     assert results[-1].check == "run.outputs" and results[-1].examples == [f.name]
+
+
+@pytest.mark.unit
+def test_a_check_can_depend_on_some_modules_only() -> None:
+    """A check's code hash covers the modules it names, so a change elsewhere keeps its passes."""
+    root = Path(core.__file__).parents[1]
+    names = ("contracts.py",)
+    assert code_hash(names) == hashlib.sha256((root / "contracts.py").read_bytes()).hexdigest()
+    assert code_hash(names) != code_hash()
+    assert fingerprint([], names) != fingerprint([])
+
+
+@pytest.mark.unit
+def test_runs_of_a_month_keep_each_others_passes(tmp_path: Path) -> None:
+    """A run of one month's scopes without latest.json (a deep run) checks only that month, and
+    the newest PASS of a scope in any report is kept, even after runs of other checks."""
+    paths = DataPaths(tmp_path)
+    calls: list[str] = []
+
+    def run(p: DataPaths, scope: str) -> Outcome:
+        calls.append(scope)
+        return Outcome(True, "fine")
+
+    deep = [Check("t.deep", "error", lambda p: {"v1/2024-01": [], "v1/2024-02": []}, run)]
+    report, results = run_checks(paths, deep, month="2024-01", latest=False)
+    assert calls == ["v1/2024-01"] and [r.scope for r in results] == ["v1/2024-01"]
+    assert not (paths.validation_dir / "latest.json").exists() and report["outputs"] == {}
+    run_checks(paths, checks([], []))  # a production run in between
+    calls.clear()
+    _, results = run_checks(paths, deep, latest=False)
+    assert calls == ["v1/2024-02"] and results[0].cached

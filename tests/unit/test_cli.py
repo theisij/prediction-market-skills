@@ -429,6 +429,45 @@ def test_validate_exits_1_on_a_failed_check_and_status_shows_it(
 
 
 @pytest.mark.unit
+def test_validate_deep_runs_month_by_month_and_status_shows_what_lacks_a_pass(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`validate --deep` runs the deep checks one month at a time, each month a report, and exits
+    1 when a month fails; `status` names the folders without a deep PASS; `--month` needs
+    `--deep`."""
+    from pmskills.validate import deep, raw
+    from pmskills.validate.core import Check, Outcome
+    from tests.unit.test_validate_raw import month
+
+    paths = DataPaths(tmp_path)
+    month(paths, "trades_v1", "2024-01", 100)
+    month(paths, "trades_v1", "2024-02", 120)
+    bad = {"trades_v1/2024-02"}
+    checks = [
+        Check(c.id, c.severity, raw.month_scopes, lambda p, s: Outcome(s not in bad, "x"), c.code)
+        for c in deep.DEEP_CHECKS
+    ]
+    monkeypatch.setattr(cli, "DEEP_CHECKS", checks)
+    base, env = ["--data-dir", str(tmp_path)], {"COLUMNS": "200"}
+    assert "2 of 2 raw month folders lack a PASS" in invoke_status(base, env)
+    result = runner.invoke(cli.app, [*base, "validate", "--deep"], env=env)
+    assert result.exit_code == 1 and "FAIL months 2024-02" in result.output
+    assert len(list(paths.validation_dir.glob("2*.json"))) == 2
+    assert not (paths.validation_dir / "latest.json").exists()
+    assert "1 of 2 raw month folders lack a PASS" in invoke_status(base, env)
+    bad.clear()
+    args = [*base, "validate", "--deep", "--month", "2024-02"]
+    assert runner.invoke(cli.app, args, env=env).exit_code == 0
+    assert "deep checks: PASS on all 2" in invoke_status(base, env)
+    assert runner.invoke(cli.app, [*base, "validate", "--month", "2024-02"]).exit_code == 2
+
+
+def invoke_status(base: list[str], env: dict[str, str]) -> str:
+    """The output of `status`."""
+    return runner.invoke(cli.app, [*base, "status"], env=env).output
+
+
+@pytest.mark.unit
 def test_publish_refused_exits_1(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """A refused publication exits 1 and says why; the hub client is never asked for a token here."""
     from pmskills import publish as pub

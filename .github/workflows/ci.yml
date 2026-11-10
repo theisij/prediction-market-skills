@@ -24,8 +24,8 @@ jobs:
         with:
           enable-cache: true
 
-      - name: Install dependencies
-        run: uv sync --frozen
+      - name: Install dependencies (with the deep extra of `validate --deep`)
+        run: uv sync --frozen --extra deep
 
       - name: Check lockfile in sync with pyproject.toml
         run: uv lock --check

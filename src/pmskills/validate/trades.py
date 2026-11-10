@@ -1,8 +1,9 @@
 """Checks of the trade table, interim/trades/YYYY-MM.parquet.
 
 - trades.reconcile: the fills add up from raw to the table. The converted exchange V1 units hold
-  every raw V1 log; the converted V2 units every raw V2 log but the parlay fills (#40); the month
-  file every converted fill, those of no market included.
+  every raw V1 log, and the converted V2 units every raw V2 log but the parlay fills (#40), by the
+  log's key (block number, log index), so a fill dropped and another repeated in conversion fails;
+  the month file holds as many rows as the converted units, those of no market included.
 - trades.rows: no key field is null; directions are ±1; shares, USDC and prices are in range (a
   taker order's record can be above 1: 23 of 2.1B fills to 2026-11, whose USDC is what the account
   got, so their PnL is right; more than TAKER_ABOVE_ONE_MAX in a month fails);
@@ -78,18 +79,43 @@ def rows_of(files: list[Path]) -> int:
     return pl.scan_parquet(files).select(pl.len()).collect().item() if files else 0
 
 
+# A raw exchange V2 log that is a parlay fill: an ExchangeV3 log whose token id (data word 1)
+# starts with the parlay module.
+PARLAY = f"address = '{EXCHANGE_V3}' and substr(data, 67, 2) = '{PARLAY_MODULE}'"
+
+
 def parlay_logs(files: list[Path]) -> int:
-    """The raw exchange V2 logs in `files` that are parlay fills: ExchangeV3 logs whose token id
-    (data word 1) starts with the parlay module."""
+    """The raw exchange V2 logs in `files` that are parlay fills."""
     if not files:
         return 0
     with duckdb.connect() as con:
         row = con.execute(
-            f"select count(*) from read_parquet([{', '.join(map(sql_path, files))}]) "
-            f"where address = '{EXCHANGE_V3}' and substr(data, 67, 2) = '{PARLAY_MODULE}'"
+            f"select count(*) from read_parquet([{', '.join(map(sql_path, files))}]) where {PARLAY}"
         ).fetchone()
     assert row is not None
     return row[0]
+
+
+def key_differences(raw: list[Path], converted: list[Path], keep: str = "true") -> tuple[int, int]:
+    """The logs of the raw units `raw` that SQL `keep` selects and the converted units
+    `converted` lack, and the converted fills that are not such a log, by (block number, log
+    index); a repeat counts as one more."""
+    if not raw:
+        return 0, rows_of(converted)
+    with duckdb.connect() as con:
+        row = con.execute(f"""
+            with r as (
+                select blockNumber::bigint as b, logIndex::bigint as i
+                from read_parquet([{", ".join(map(sql_path, raw))}]) where {keep}
+            ), c as (
+                select block_number::bigint as b, log_index::bigint as i
+                from read_parquet([{", ".join(map(sql_path, converted))}])
+            )
+            select (select count(*) from (select * from r except all select * from c)),
+                   (select count(*) from (select * from c except all select * from r))
+        """).fetchone()
+    assert row is not None
+    return row[0], row[1]
 
 
 def check_reconcile(paths: DataPaths, scope: str) -> Outcome:
@@ -109,15 +135,18 @@ def check_reconcile(paths: DataPaths, scope: str) -> Outcome:
     conv_v1 = rows_of([paths.unit_file(f) for f in v1])
     conv_v2 = rows_of([paths.unit_file(f) for f in v2])
     table = parquet_rows(out)
+    lost_v1, extra_v1 = key_differences(v1, [paths.unit_file(f) for f in v1])
+    lost_v2, extra_v2 = key_differences(v2, [paths.unit_file(f) for f in v2], f"not ({PARLAY})")
     observed = {"raw_v1": raw_v1, "raw_v2": raw_v2, "parlays": parlays, "converted_v1": conv_v1,
-                "converted_v2": conv_v2, "trade_rows": table}  # fmt: skip
+                "converted_v2": conv_v2, "trade_rows": table, "lost_v1": lost_v1,
+                "extra_v1": extra_v1, "lost_v2": lost_v2, "extra_v2": extra_v2}  # fmt: skip
     problems = []
-    if conv_v1 != raw_v1:
-        problems.append(f"exchange V1: {raw_v1:,} raw logs, {conv_v1:,} converted fills")
-    if conv_v2 != raw_v2 - parlays:
-        problems.append(
-            f"exchange V2: {raw_v2:,} raw logs less {parlays:,} parlays, {conv_v2:,} converted"
-        )
+    for name, lost, extra in (("V1", lost_v1, extra_v1), ("V2", lost_v2, extra_v2)):
+        if lost or extra:
+            problems.append(
+                f"exchange {name}: {lost:,} raw fills not converted, {extra:,} converted fills "
+                "not in the raw logs (by block and log index)"
+            )
     if table != conv_v1 + conv_v2:
         problems.append(f"{conv_v1 + conv_v2:,} converted fills, {table:,} trade table rows")
     if problems:
