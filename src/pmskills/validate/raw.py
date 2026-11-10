@@ -3,15 +3,20 @@
 - raw.units, per month folder: the units tile the folder's range (_range.json) and each has an "ok"
   manifest record; no file is off the grid; each file has the manifest's row count and SHA-256.
 - raw.logs, per month folder: every log is of the source's event and contracts, in its unit's
-  blocks, well-formed and not removed, and no (transaction, log index) repeats.
-- raw.months, once: each layer has every month it should, each month starts on the block after the
-  previous one ends (so every month but the last is whole), and a month that two layers both have
-  covers the same blocks in both, but for the latest month, which may still be growing.
+  blocks, well-formed and not removed, and no (transaction, log index) repeats. A null field breaks
+  every rule it is in.
+- raw.months, once: each layer has every month it should, exchange V2 fills up to the current
+  month (so a node download that stopped fails), each month starts on the block after the previous
+  one ends (so every month but the last is whole), and a month that two layers both have covers
+  the same blocks in both, but for the latest month, which may still be growing.
+
+These compare the files with the manifest the downloader wrote; that the node returned every log
+is for the chain checks (polygon_node/validation/).
 """
 
 import json
 from concurrent.futures import ThreadPoolExecutor
-from datetime import date
+from datetime import UTC, date, datetime
 from pathlib import Path
 
 import duckdb
@@ -110,6 +115,12 @@ def check_units(paths: DataPaths, scope: str) -> Outcome:
     return Outcome(True, detail, observed)
 
 
+def rule(predicate: str) -> str:
+    """SQL counting the logs that break a rule, `predicate` true; a null (a field the node left
+    out) breaks it too."""
+    return f"count(*) filter (where coalesce({predicate}, true))"
+
+
 def logs_sql(files: list[Path], layer: str) -> str:
     """DuckDB query of one row of counts over the raw unit files `files` of `layer`: logs, and
     logs that break each rule of raw.logs (0 when the rule does not apply)."""
@@ -126,18 +137,22 @@ def logs_sql(files: list[Path], layer: str) -> str:
         )
         select
             count(*) as logs,
-            count(*) filter (where topics[1] not in ({quoted})) as wrong_event,
-            {f"count(*) filter (where address not in ({', '.join(repr(a) for a in addresses)}))" if addresses else "0"}
+            {rule(f"topics[1] not in ({quoted})")} as wrong_event,
+            {
+        rule(f"address not in ({', '.join(repr(a) for a in addresses)})") if addresses else "0"
+    }
                 as wrong_contract,
-            {f"count(*) filter (where len(topics) <> {n_topics})" if n_topics else "0"} as wrong_topics,
-            {f"count(*) filter (where length(data) <> {data_len})" if data_len else "0"} as wrong_data,
-            count(*) filter (where block < unit_first or block > unit_last) as outside_unit,
+            {rule(f"len(topics) <> {n_topics}") if n_topics else "0"} as wrong_topics,
+            {rule(f"length(data) <> {data_len}") if data_len else "0"} as wrong_data,
+            {rule("block < unit_first or block > unit_last")} as outside_unit,
             count(*) filter (where coalesce(removed, false)) as removed,
-            count(*) filter (
-                where not regexp_matches(transactionHash, {hex64})
-                or not regexp_matches(blockHash, {hex64})
-                or not regexp_matches(logIndex, '^0x[0-9a-f]+$')
-            ) as malformed,
+            {
+        rule(
+            f"not regexp_matches(transactionHash, {hex64}) "
+            f"or not regexp_matches(blockHash, {hex64}) "
+            "or not regexp_matches(logIndex, '^0x[0-9a-f]+$')"
+        )
+    } as malformed,
             count(*) - count(distinct (transactionHash, logIndex)) as duplicates
         from logs
     """
@@ -162,15 +177,16 @@ def check_logs(paths: DataPaths, scope: str) -> Outcome:
     )
 
 
-def expected_months(layer: str, present: list[str]) -> list[str]:
+def this_month() -> date:
+    """The first day of the current UTC month."""
+    return datetime.now(UTC).date().replace(day=1)
+
+
+def expected_months(layer: str) -> list[str]:
     """The months `layer` should have: exchange V1 fills and fee refunds from the sample start to
-    the cutover, exchange V2 fills from the cutover month to the latest month present."""
+    the cutover, exchange V2 fills from the cutover month to the current month."""
     first = SAMPLE_START if layer != "trades_v2" else TRADES_V2_FIRST_MONTH
-    last = (
-        TRADES_V1_LAST_DAY.replace(day=1)
-        if layer != "trades_v2"
-        else date.fromisoformat(f"{max(present, default='2000-01')}-01")
-    )
+    last = TRADES_V1_LAST_DAY.replace(day=1) if layer != "trades_v2" else this_month()
     months, m = [], first.replace(day=1)
     while m <= last:
         months.append(f"{m:%Y-%m}")
@@ -179,9 +195,14 @@ def expected_months(layer: str, present: list[str]) -> list[str]:
 
 
 def range_scopes(paths: DataPaths) -> dict[str, list[Path]]:
-    """raw.months has one scope, `all`, which reads every month folder's _range.json."""
-    files = [d / "_range.json" for layer in LAYERS for d in month_dirs(paths, layer).values()]
-    return {"all": [f for f in files if f.exists()]}
+    """raw.months has one scope, named by the current month, so its PASS is not kept into the next
+    month; it reads the layer and month folders (a folder added or removed changes their times)
+    and every month folder's _range.json."""
+    dirs = [d for layer in LAYERS for d in month_dirs(paths, layer).values()]
+    layers = [layer_dir(paths, layer) for layer in LAYERS]
+    ranges = [d / "_range.json" for d in dirs]
+    inputs = [*[d for d in layers if d.exists()], *dirs, *[f for f in ranges if f.exists()]]
+    return {f"to {this_month():%Y-%m}": inputs}
 
 
 def check_months(paths: DataPaths, scope: str) -> Outcome:
@@ -190,7 +211,7 @@ def check_months(paths: DataPaths, scope: str) -> Outcome:
     ranges: dict[str, dict[str, tuple[int, int]]] = {}
     for layer in LAYERS:
         dirs = month_dirs(paths, layer)
-        want = expected_months(layer, list(dirs))
+        want = expected_months(layer)
         problems += [f"{layer}: no month {m}" for m in want if m not in dirs]
         problems += [f"{layer}: month {m} is outside its months" for m in dirs if m not in want]
         ranges[layer] = {}

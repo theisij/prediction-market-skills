@@ -8,7 +8,8 @@ import pytest
 from pmskills.contracts import EXCHANGE_V3
 from pmskills.paths import DataPaths
 from pmskills.process.trades import process_trades
-from pmskills.validate import trades
+from pmskills.validate import CHECKS, trades
+from pmskills.validate.core import run_checks
 from tests.unit.test_process_trades import (
     ALICE,
     BOB,
@@ -90,3 +91,27 @@ def test_unmatched_share_is_limited(paths: DataPaths, monkeypatch: pytest.Monkey
     assert out.examples[0].startswith("2024-01: 1 of 3 fills")
     monkeypatch.setattr(trades, "UNMATCHED_MAX_SHARE", 0.5)
     assert trades.check_unmatched(paths, "all").ok
+
+
+@pytest.mark.unit
+def test_a_month_whose_unmatched_share_rises_fails(paths: DataPaths) -> None:
+    """With no earlier run a month passes; once a run has passed, a month that loses its market
+    fails, as a market table that lost one month's markets would."""
+    rise = [c for c in CHECKS if c.id == "trades.unmatched_rise"]
+    assert "no earlier result" in trades.check_unmatched_rise(paths, "2024-01").detail
+    run_checks(paths, rise)
+    f = trades.month_file(paths, "2024-01")
+    pl.read_parquet(f).with_columns(market_id=pl.lit(None, pl.Int64)).write_parquet(f)
+    out = trades.check_unmatched_rise(paths, "2024-01")
+    assert not out.ok and "33.3333% before" in out.detail
+
+
+@pytest.mark.unit
+def test_scopes_list_every_input(paths: DataPaths) -> None:
+    """A month's reconcile scope reads its raw units, their converted files and its month file;
+    the row checks read the month file, the unmatched check the whole table."""
+    raw_v1 = next(paths.raw_trades_v1_dir.glob("2024-01/*.parquet"))
+    month = trades.reconcile_scopes(paths)["2024-01"]
+    assert month == [raw_v1, paths.unit_file(raw_v1), trades.month_file(paths, "2024-01")]
+    assert trades.file_scopes(paths)["2024-05"] == [trades.month_file(paths, "2024-05")]
+    assert len(trades.all_scope(paths)["all"]) == 2

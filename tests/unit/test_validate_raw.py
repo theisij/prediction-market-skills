@@ -87,10 +87,28 @@ def test_logs_break_no_rule(tmp_path: Path) -> None:
     assert CTF_V1 in raw.LAYERS["trades_v1"][1]
 
 
+@pytest.mark.unit
+def test_a_null_field_breaks_its_rules(tmp_path: Path) -> None:
+    """A log the node returned without its contract, data or transaction hash fails, as the
+    rules would otherwise not count it."""
+    paths = DataPaths(tmp_path)
+    d = month(paths, "trades_v1", "2024-01", 100)
+    bad = [log_at(110) | {"address": None, "data": None, "transactionHash": None}]
+    pl.DataFrame(bad, schema=RAW_SCHEMA).write_parquet(d / unit_name(110, 119))
+    out = raw.check_logs(paths, "trades_v1/2024-01")
+    assert not out.ok
+    assert (
+        out.observed["wrong_contract"],
+        out.observed["wrong_data"],
+        out.observed["malformed"],
+    ) == (1, 1, 1)
+
+
 @pytest.fixture
 def window(monkeypatch: pytest.MonkeyPatch) -> None:
     """A sample of three months: exchange V1 fills and fee refunds in 2024-01 and 2024-02,
-    exchange V2 fills from 2024-02."""
+    exchange V2 fills from 2024-02 to the current month, 2024-03."""
+    monkeypatch.setattr(raw, "this_month", lambda: date(2024, 3, 1))
     monkeypatch.setattr(raw, "SAMPLE_START", date(2024, 1, 1))
     monkeypatch.setattr(raw, "TRADES_V1_LAST_DAY", date(2024, 2, 10))
     monkeypatch.setattr(raw, "TRADES_V2_FIRST_MONTH", date(2024, 2, 1))
@@ -113,6 +131,8 @@ def test_months_are_complete_and_contiguous(tmp_path: Path) -> None:
     paths = DataPaths(tmp_path)
     months(paths)
     assert raw.check_months(paths, "all").ok
+    scope, inputs = next(iter(raw.range_scopes(paths).items()))
+    assert scope == "to 2024-03" and paths.raw_dir / "trades_v2" / "2024-03" in inputs
     rng = paths.raw_dir / "trades_v2" / "2024-03" / "_range.json"
     rng.write_text(json.dumps({"first": 141, "last": 159, "unit": 10}))
     out = raw.check_months(paths, "all")
@@ -127,3 +147,15 @@ def test_months_are_complete_and_contiguous(tmp_path: Path) -> None:
     examples = raw.check_months(paths, "all").examples
     assert "fee_refunds: no month 2024-01" in examples
     assert any(e.startswith("2024-02: the layers cover different blocks") for e in examples)
+
+
+@pytest.mark.usefixtures("window")
+@pytest.mark.unit
+def test_a_download_that_stopped_fails(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Once the current month is 2024-04, exchange V2 fills that end in 2024-03 fail, and every
+    month folder is a scope of the unit and log checks."""
+    paths = DataPaths(tmp_path)
+    months(paths)
+    assert len(raw.month_scopes(paths)) == 6
+    monkeypatch.setattr(raw, "this_month", lambda: date(2024, 4, 1))
+    assert "trades_v2: no month 2024-04" in raw.check_months(paths, "all").examples

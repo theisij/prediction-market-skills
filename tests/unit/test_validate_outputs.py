@@ -118,3 +118,20 @@ def test_class_shares_do_not_jump(tmp_path: Path, monkeypatch: pytest.MonkeyPatc
     assert not out.ok and "+33.33 pp" in out.detail
     write(paths, date(2024, 2, 29), GOOD)
     assert outputs.check_drift(paths, "2024-01-31..2024-02-29").ok
+
+
+@pytest.mark.unit
+def test_output_scopes(tmp_path: Path) -> None:
+    """Each file is a scope, each pair of consecutive files another, and the file check reads the
+    files and the trade table's listing."""
+    paths = DataPaths(tmp_path)
+    paths.interim_trades_dir.mkdir(parents=True)
+    (paths.interim_trades_dir / "2024-03.parquet").touch()
+    jan, feb = write(paths, date(2024, 1, 31), GOOD), write(paths, date(2024, 2, 29), GOOD)
+    assert outputs.file_scopes(paths) == {"2024-01-31": [jan], "2024-02-29": [feb]}
+    assert outputs.pair_scopes(paths) == {"2024-01-31..2024-02-29": [jan, feb]}
+    assert outputs.all_scope(paths)["all"] == [
+        jan,
+        feb,
+        paths.interim_trades_dir / "2024-03.parquet",
+    ]

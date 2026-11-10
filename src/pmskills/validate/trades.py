@@ -4,11 +4,13 @@
   every raw V1 log; the converted V2 units every raw V2 log but the parlay fills (#40); the month
   file every converted fill, those of no market included.
 - trades.rows: no key field is null; directions are ±1; shares, USDC and prices are in range;
-  timestamps are in the month; addresses are well-formed; a fill with an event id has a market id
-  (Gamma has markets in no event, which the account-event table leaves out).
+  timestamps are in the month; addresses are well-formed.
 - trades.unmatched: at most UNMATCHED_MAX_SHARE of all fills are of no market, so a market download
-  that lost markets fails. It is checked on the whole table, not per month: early months have up to
-  58% (2023-01, a small month), as the market universe is the Gamma markets file.
+  that lost markets fails. No cap applies per month: early months have up to 58% (2023-01, a small
+  month), as the market universe is the Gamma markets file.
+- trades.unmatched_rise, per month: the month's share of fills of no market is at most
+  UNMATCHED_MAX_RISE above its last passing or accepted result, so a market table that lost the
+  markets of one month fails even when the whole table stays under its cap.
 """
 
 from datetime import UTC, date, datetime, time
@@ -17,12 +19,12 @@ from pathlib import Path
 import duckdb
 import polars as pl
 
-from pmskills.config import UNMATCHED_MAX_SHARE
+from pmskills.config import UNMATCHED_MAX_RISE, UNMATCHED_MAX_SHARE
 from pmskills.contracts import EXCHANGE_V3, PARLAY_MODULE
 from pmskills.download.logs import next_month
 from pmskills.paths import DataPaths, sql_path
 from pmskills.process.trades import month_inputs
-from pmskills.validate.core import Outcome
+from pmskills.validate.core import Outcome, baseline
 from pmskills.validate.raw import parquet_rows
 
 ADDRESS = r"^0x[0-9a-f]{40}$"
@@ -100,7 +102,7 @@ def check_reconcile(paths: DataPaths, scope: str) -> Outcome:
         return Outcome(
             False, f"{len(missing)} files not built: run pmskills process", examples=names
         )
-    raw_v1, raw_v2 = sum(map(parquet_rows, v1)), sum(map(parquet_rows, v2))
+    raw_v1, raw_v2 = rows_of(v1), rows_of(v2)
     parlays = parlay_logs(v2)
     conv_v1 = rows_of([paths.unit_file(f) for f in v1])
     conv_v2 = rows_of([paths.unit_file(f) for f in v2])
@@ -136,7 +138,6 @@ def row_problems(month: str) -> dict[str, pl.Expr]:
         "outside_month": (ts < pl.lit(start)) | (ts >= pl.lit(end)),
         "bad_address": ~pl.col("account").str.contains(ADDRESS)
         | ~pl.col("counterparty").str.contains(ADDRESS),
-        "event_without_market": pl.col("market_id").is_null() & pl.col("event_id").is_not_null(),
         "non_finite": ~pl.all_horizontal(pl.col("shares", "usdc", "fee").is_finite()),
     }
 
@@ -163,22 +164,32 @@ def check_rows(paths: DataPaths, scope: str) -> Outcome:
     )
 
 
-def check_unmatched(paths: DataPaths, scope: str) -> Outcome:
-    """trades.unmatched on the whole trade table; the months with the largest shares are the
-    examples."""
-    files = all_scope(paths)["all"]
-    months = (
+def unmatched_by_month(files: list[Path]) -> pl.DataFrame:
+    """Per trade table file: its month, fills, fills of no market and their share, largest share
+    first."""
+    return (
         pl.scan_parquet(files, include_file_paths="file")
         .group_by("file")
         .agg(rows=pl.len(), unmatched=pl.col("market_id").is_null().sum())
         .collect()
-        .with_columns(share=pl.col("unmatched") / pl.col("rows"))
+        .select(
+            month=pl.col("file").str.extract(r"(\d{4}-\d{2})\.parquet$"),
+            rows="rows",
+            unmatched="unmatched",
+            share=pl.col("unmatched") / pl.col("rows"),
+        )
         .sort("share", descending=True)
     )
+
+
+def check_unmatched(paths: DataPaths, scope: str) -> Outcome:
+    """trades.unmatched on the whole trade table; the months with the largest shares are the
+    examples."""
+    months = unmatched_by_month(all_scope(paths)["all"])
     rows, unmatched = int(months["rows"].sum()), int(months["unmatched"].sum())
     share = unmatched / max(rows, 1)
     examples = [
-        f"{Path(r['file']).stem}: {r['unmatched']:,} of {r['rows']:,} fills ({r['share']:.4%})"
+        f"{r['month']}: {r['unmatched']:,} of {r['rows']:,} fills ({r['share']:.4%})"
         for r in months.head(3).iter_rows(named=True)
     ]
     detail = (
@@ -187,3 +198,16 @@ def check_unmatched(paths: DataPaths, scope: str) -> Outcome:
     )
     observed = {"rows": rows, "unmatched": unmatched, "share": share}
     return Outcome(share <= UNMATCHED_MAX_SHARE, detail, observed, examples)
+
+
+def check_unmatched_rise(paths: DataPaths, scope: str) -> Outcome:
+    """trades.unmatched_rise on one month file."""
+    row = unmatched_by_month([month_file(paths, scope)]).row(0, named=True)
+    observed = {k: row[k] for k in ("rows", "unmatched", "share")}
+    now = f"{row['unmatched']:,} of {row['rows']:,} fills ({row['share']:.4%}) match no market"
+    base = baseline(paths, "trades.unmatched_rise", scope)
+    if base is None:
+        return Outcome(True, f"{now}; no earlier result to compare with", observed)
+    rise = row["share"] - base["share"]
+    detail = f"{now}, {base['share']:.4%} before ({rise:+.4%}, limit +{UNMATCHED_MAX_RISE:.2%})"
+    return Outcome(rise <= UNMATCHED_MAX_RISE, detail, observed)

@@ -7,7 +7,7 @@ from pathlib import Path
 import pytest
 
 from pmskills.paths import DataPaths
-from pmskills.validate.core import Check, Outcome, run_checks
+from pmskills.validate.core import Check, Outcome, baseline, run_checks
 
 
 def checks(inputs: list[Path], calls: list[str]) -> list[Check]:
@@ -49,10 +49,70 @@ def test_statuses_gate_and_report(tmp_path: Path) -> None:
     assert not by_check[("t.warn", "all")].blocking
     saved = json.loads((paths.validation_dir / "latest.json").read_text())
     assert saved == json.loads((paths.validation_dir / f"{report['run_id']}.json").read_text())
-    assert saved["outputs"] == {
-        "classification_2024-01-31.parquet":
-            "2d711642b726b04401627ca9fbac32f5c8530fb1903cc4db02258717921a4881"
-    }  # fmt: skip
+    assert saved["outputs"]["classification_2024-01-31.parquet"]["sha256"] == (
+        "2d711642b726b04401627ca9fbac32f5c8530fb1903cc4db02258717921a4881"
+    )
+    assert len(saved["code_hash"]) == 64 and "dirty" in saved
+
+
+@pytest.mark.unit
+def test_runner_fails_closed(tmp_path: Path) -> None:
+    """A check whose scopes cannot be listed, or whose input vanished, fails; a severity other than
+    error or warn is refused; a report of another format is ignored, not a crash."""
+    paths = DataPaths(tmp_path)
+
+    def broken(p: DataPaths) -> dict[str, list[Path]]:
+        raise ValueError("bad file name")
+
+    ok = lambda p, s: Outcome(True, "fine")  # noqa: E731
+    gone = tmp_path / "gone.parquet"
+    report, results = run_checks(
+        paths,
+        [
+            Check("t.list", "error", broken, ok),
+            Check("t.gone", "error", lambda p: {"a": [gone]}, ok),
+        ],
+    )
+    assert report["status"] == "FAIL"
+    assert [(r.check, r.scope, r.status) for r in results] == [
+        ("t.list", "*", "FAIL"),
+        ("t.gone", "a", "FAIL"),
+    ]
+    assert "bad file name" in results[0].detail
+    with pytest.raises(ValueError, match="severity 'Error'"):
+        Check("t.x", "Error", broken, ok)  # type: ignore[arg-type]
+    latest = paths.validation_dir / "latest.json"
+    latest.write_text(
+        json.dumps({"results": [{"check": "t.gone", "scope": "a", "status": "PASS", "new": 1}]})
+    )
+    assert (
+        run_checks(paths, [Check("t.ok", "error", lambda p: {"all": []}, ok)])[0]["status"]
+        == "PASS"
+    )
+
+
+@pytest.mark.unit
+def test_baseline_is_the_newest_passing_or_accepted_result(tmp_path: Path) -> None:
+    """A scope's baseline skips failures that were not accepted; none before any run."""
+    paths = DataPaths(tmp_path)
+    assert baseline(paths, "t.x", "a") is None
+    paths.validation_dir.mkdir(parents=True)
+
+    def report(name: str, status: str, accepted: bool, n: int) -> None:
+        r = {
+            "check": "t.x",
+            "scope": "a",
+            "status": status,
+            "accepted": accepted,
+            "observed": {"n": n},
+        }
+        (paths.validation_dir / f"{name}.json").write_text(json.dumps({"results": [r]}))
+
+    report("20260101T000000Z", "PASS", False, 1)
+    report("20260201T000000Z", "FAIL", False, 2)
+    assert baseline(paths, "t.x", "a") == {"n": 1}
+    report("20260301T000000Z", "FAIL", True, 3)
+    assert baseline(paths, "t.x", "a") == {"n": 3}
 
 
 @pytest.mark.unit

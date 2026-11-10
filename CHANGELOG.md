@@ -31,6 +31,8 @@ and each release is tagged `vX.Y.Z`.
   table reconciled with the raw fills, the rules of the classification files, month-to-month consistency), with
   a JSON report in `validation/`; it exits with 1 on a failure, and `slurm/pipeline.sbatch` runs it after `run`.
   `status` shows the last run (#55).
+- The node downloads leave a month's `_range.json` untouched when its range is unchanged, so `validate` keeps
+  the checks of the months already downloaded.
 
 ### Changed
 - `polygon_poc/` is now `polygon_node/` (the node's setup and the checks of its data) and `slurm/`, sample

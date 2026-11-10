@@ -9,9 +9,11 @@ A PASS is kept for its scope while the scope's input files are unchanged (names,
 modification times) and the package's code is the same, so a monthly run checks only what
 changed; `rerun` checks everything again.
 
-Each run writes validation/<run id>.json and validation/latest.json: the run, its status, every
-result and the SHA-256 of every classification file, so a later publish can tell whether a file
-changed after its check.
+Each run writes validation/<run id>.json and validation/latest.json: the run, its status, the
+commit and code hash it ran, every result, and the SHA-256, size and modification time of every
+classification file, so a later publish can tell whether a file changed after its check. A check
+that compares with the past reads the newest passing or accepted result of its scope in these
+reports (`baseline`).
 """
 
 import hashlib
@@ -25,12 +27,14 @@ from datetime import UTC, datetime
 from functools import cache
 from importlib.metadata import version
 from pathlib import Path
+from typing import Literal, get_args
 
 from pmskills import ui
 from pmskills.download.logs import sha256
 from pmskills.paths import DataPaths
 
 MAX_EXAMPLES = 10
+Severity = Literal["error", "warn"]
 
 
 @dataclass
@@ -50,9 +54,14 @@ class Check:
     function that tests one scope."""
 
     id: str
-    severity: str
+    severity: Severity
     scopes: Callable[[DataPaths], dict[str, list[Path]]]
     run: Callable[[DataPaths, str], Outcome]
+
+    def __post_init__(self) -> None:
+        """Refuse a severity other than `error` or `warn`, which would never block."""
+        if self.severity not in get_args(Severity):
+            raise ValueError(f"check {self.id}: severity {self.severity!r}")
 
 
 @dataclass
@@ -110,27 +119,65 @@ def run_one(paths: DataPaths, check: Check, scope: str, fp: str) -> Result:
     )  # fmt: skip
 
 
-def previous_passes(paths: DataPaths) -> dict[tuple[str, str], Result]:
-    """The PASS results of the last run, by (check, scope); none without a readable report."""
+def read_report(path: Path) -> dict | None:
+    """The report at `path`, or None when it is missing or unreadable."""
     try:
-        report = json.loads((paths.validation_dir / "latest.json").read_text())
+        return json.loads(path.read_text())
     except (OSError, ValueError):
+        return None
+
+
+def previous_passes(paths: DataPaths) -> dict[tuple[str, str], Result]:
+    """The PASS results of the last run, by (check, scope); none without a report this code can
+    read, as after a change to Result (the code hash then reruns every check anyway)."""
+    report = read_report(paths.validation_dir / "latest.json")
+    try:
+        return {
+            (r["check"], r["scope"]): Result(**r)
+            for r in report["results"]  # type: ignore[index]
+            if r["status"] == "PASS"
+        }
+    except (TypeError, KeyError):
         return {}
-    return {
-        (r["check"], r["scope"]): Result(**r) for r in report["results"] if r["status"] == "PASS"
-    }
 
 
-def git_commit() -> str | None:
-    """The commit of the package's checkout, or None outside a git checkout."""
+def baseline(paths: DataPaths, check: str, scope: str) -> dict | None:
+    """The numbers of the newest PASS or accepted result of `check` on `scope` in the reports, or
+    None when there is none: what a check that compares with the past compares with."""
+    for f in sorted(paths.validation_dir.glob("2*.json"), reverse=True):
+        for r in (read_report(f) or {}).get("results", []):
+            if (r["check"], r["scope"]) == (check, scope) and (
+                r["status"] == "PASS" or r["accepted"]
+            ):
+                return r["observed"]
+    return None
+
+
+def git(*args: str) -> str | None:
+    """The output of a git command in the package's checkout, or None outside a git checkout."""
     try:
         out = subprocess.run(
-            ["git", "-C", str(Path(__file__).parent), "rev-parse", "HEAD"],
+            ["git", "-C", str(Path(__file__).parent), *args],
             capture_output=True, text=True, timeout=10, check=True,
         )  # fmt: skip
     except (OSError, subprocess.SubprocessError):
         return None
     return out.stdout.strip()
+
+
+def output_files(paths: DataPaths, before: dict) -> dict[str, dict]:
+    """The SHA-256, size and modification time of every classification file; a file whose size
+    and time match `before` (the last report's) keeps its SHA-256 without being read."""
+    out = {}
+    for f in sorted(paths.processed_dir.glob("classification_*.parquet")):
+        st = f.stat()
+        old = before.get(f.name)
+        same = isinstance(old, dict) and (old.get("size"), old.get("mtime_ns")) == (
+            st.st_size, st.st_mtime_ns
+        )  # fmt: skip
+        digest = old["sha256"] if same else sha256(str(f))  # type: ignore[index]
+        out[f.name] = {"sha256": digest, "size": st.st_size, "mtime_ns": st.st_mtime_ns}
+    return out
 
 
 def write_json(path: Path, data: dict) -> None:
@@ -151,20 +198,33 @@ def run_checks(
     if unknown:
         raise ValueError(f"--accept: no check {sorted(unknown)[0]!r}")
     kept = {} if rerun else previous_passes(paths)
-    tasks = [(c, scope, files) for c in checks for scope, files in c.scopes(paths).items()]
-    results = []
+    results, tasks = [], []
+    for c in checks:
+        try:
+            tasks += [(c, scope, files) for scope, files in c.scopes(paths).items()]
+        except Exception as e:  # noqa: BLE001 - fail closed, as in run_one
+            results.append(Result(c.id, "*", c.severity, "FAIL", f"listing the scopes raised {e!r}",
+                                  {}, [], 0.0, ""))  # fmt: skip
     with ui.progress(len(tasks), "checks") as advance:
         for check, scope, files in tasks:
-            fp = fingerprint(files)
-            old = kept.get((check.id, scope))
-            if old is not None and old.fingerprint == fp:
-                result = Result(**{**asdict(old), "cached": True, "seconds": 0.0})
+            try:
+                fp = fingerprint(files)
+            except OSError as e:  # an input vanished, as when a download runs at the same time
+                fp = ""
+                result = Result(check.id, scope, check.severity, "FAIL",
+                                f"reading the inputs raised {e!r}", {}, [], 0.0, fp)  # fmt: skip
             else:
-                result = run_one(paths, check, scope, fp)
-            result.accepted = result.status == "FAIL" and check.id in accept
+                old = kept.get((check.id, scope))
+                if old is not None and old.fingerprint == fp:
+                    result = Result(**{**asdict(old), "cached": True, "seconds": 0.0})
+                else:
+                    result = run_one(paths, check, scope, fp)
             results.append(result)
             advance(info=f"{check.id} {scope}")
-    classifications = sorted(paths.processed_dir.glob("classification_*.parquet"))
+    for r in results:
+        r.accepted = r.status == "FAIL" and r.check in accept
+    last = read_report(paths.validation_dir / "latest.json") or {}
+    outputs = output_files(paths, last.get("outputs", {}))
     finished = datetime.now(UTC)
     run_id = started.strftime("%Y%m%dT%H%M%SZ")
     report = {
@@ -174,11 +234,13 @@ def run_checks(
         "finished": finished.isoformat(),
         "seconds": (finished - started).total_seconds(),
         "pmskills": version("pmskills"),
-        "commit": git_commit(),
+        "commit": git("rev-parse", "HEAD"),
+        "dirty": None if (status := git("status", "--porcelain")) is None else bool(status),
+        "code_hash": code_hash(),
         "data_dir": str(paths.base_dir),
         "accepted": sorted(set(accept)),
         "counts": {s: sum(r.status == s for r in results) for s in ("PASS", "FAIL")},
-        "outputs": {f.name: sha256(str(f)) for f in classifications},
+        "outputs": outputs,
         "results": [asdict(r) for r in results],
     }
     paths.validation_dir.mkdir(parents=True, exist_ok=True)

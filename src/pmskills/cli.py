@@ -470,20 +470,23 @@ def validate_command(
 
 def validation_line(paths: DataPaths) -> str:
     """The last validation's status, time and failures, or that none has run; stale when a
-    classification file changed after it."""
+    classification file was added, removed or changed (size or modification time) since."""
     try:
         report = json.loads((paths.validation_dir / "latest.json").read_text())
-    except (OSError, ValueError):
+        done = datetime.fromisoformat(report["finished"])
+        checked = {k: (v["size"], v["mtime_ns"]) for k, v in report["outputs"].items()}
+        failed = report["counts"]["FAIL"]
+    except (OSError, ValueError, KeyError, TypeError):
         return "validation: [yellow]never run[/] (pmskills validate)"
-    done = datetime.fromisoformat(report["finished"])
-    changed = any(
-        f.stat().st_mtime > done.timestamp()
+    now = {
+        f.name: (f.stat().st_size, f.stat().st_mtime_ns)
         for f in paths.processed_dir.glob("classification_*.parquet")
-    )
+    }
+    changed = now != checked
     color = "yellow" if changed else ("green" if report["status"] == "PASS" else "red")
     flag = "stale: a classification file changed since" if changed else report["status"]
     when = done.astimezone().strftime("%Y-%m-%d %H:%M")
-    return f"validation: [{color}]{flag}[/] at {when}, {report['counts']['FAIL']} failed"
+    return f"validation: [{color}]{flag}[/] at {when}, {failed} failed"
 
 
 def latest(files: list[Path]) -> str:

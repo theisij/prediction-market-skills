@@ -336,7 +336,7 @@ def test_validate_exits_1_on_a_failed_check_and_status_shows_it(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """`validate` exits 0 when every check passes and 1 when one fails, unless accepted; `status`
-    shows the last run."""
+    shows the last run, and that it is stale once a classification file is added."""
     from pmskills.validate.core import Check, Outcome
 
     ok = [True]
@@ -351,3 +351,8 @@ def test_validate_exits_1_on_a_failed_check_and_status_shows_it(
     result = runner.invoke(cli.app, [*base, "validate", "--all"], env=env)
     assert result.exit_code == 1 and "FAIL t.one all: detail" in result.output
     assert runner.invoke(cli.app, [*base, "validate", "--accept", "t.one"], env=env).exit_code == 0
+    (tmp_path / "processed").mkdir(exist_ok=True)
+    pl.DataFrame({"a": [1]}).write_parquet(
+        tmp_path / "processed" / "classification_2024-01-31.parquet"
+    )
+    assert "stale" in runner.invoke(cli.app, [*base, "status"], env=env).output
