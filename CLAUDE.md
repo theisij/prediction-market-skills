@@ -23,6 +23,7 @@ uv run pytest -m unit                      # by marker: unit, integration, regre
 PMSKILLS_REFERENCE_DIR=<folder of the paper's reference files> uv run pytest -m regression --no-cov   # #11, full data
 uv run pmskills --help                     # the pipeline: download markets|trades-v1|trades-v2|fee-refunds|all-data, process, classify, run, validate, status
 uv run pmskills validate                   # production pass/fail checks of every layer; exits 1 on failure; reports in data/validation/
+uv run pmskills publish                    # upload new or changed classification files and the card to Hugging Face (#64); needs a PASS and HF login or HF_TOKEN; --dry-run
 srun --jobid=<node job> --overlap -n1 -c32 uv run --no-sync pmskills download all-data --workers 32 --connections 32   # trades-v1, fee-refunds, trades-v2, then markets, inside the node's allocation
 ```
 
@@ -48,7 +49,7 @@ the node downloads.
 - Order of the jobs (`docs/guide.md`, "The full run on a Slurm cluster"): snapshot, node, node
   downloads (`slurm/node_downloads.sh <node job>`, `srun --jobid --overlap` inside the node's
   allocation; only RPC clients belong in the node job), then `slurm/pipeline.sbatch`
-  (`pmskills run`, then `pmskills validate`).
+  (`pmskills run`, then `pmskills validate`, then `pmskills publish`).
 - No multi-TB downloads without the user's approval.
 
 ### Parallelism knobs
@@ -92,7 +93,7 @@ Four stages, one module each, each reading only the previous stage's folder:
    Rebuilds and month builds are dated by the file system's clock (`paths.fs_now`).
 3. **Skill test** (`skill.py`, `classify.py`): pure functions on the account-event table.
 4. **Output** → `data/processed/classification_YYYY-MM-DD.parquet`, one file per month-end from
-   2023-01-31. `cli.py` (typer) exposes `pmskills download | process | classify | validate | run | status`;
+   2023-01-31. `cli.py` (typer) exposes `pmskills download | process | classify | validate | publish | run | status`;
    `validate/` holds the production checks of every layer (`pmskills validate`, PASS or FAIL,
    a JSON report in `data/validation/`), which gate a run. `ui.py` holds the display (rich progress bars on a terminal, plain log lines in Slurm logs).
    Stage code reports progress through `ui.progress`, never by printing.

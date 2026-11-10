@@ -426,3 +426,18 @@ def test_validate_exits_1_on_a_failed_check_and_status_shows_it(
         tmp_path / "processed" / "classification_2024-01-31.parquet"
     )
     assert "stale" in runner.invoke(cli.app, [*base, "status"], env=env).output
+
+
+@pytest.mark.unit
+def test_publish_refused_exits_1(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A refused publication exits 1 and says why; the hub client is never asked for a token here."""
+    from pmskills import publish as pub
+
+    def refuse(*args: Any, **kwargs: Any) -> list[str]:
+        """Refuse, as a failed validation does."""
+        raise pub.PublishError("the last validation is not a PASS")
+
+    monkeypatch.setattr(pub, "publish", refuse)
+    result = runner.invoke(cli.app, ["--data-dir", str(tmp_path), "publish"])
+    assert result.exit_code == 1
+    assert "not a PASS" in result.output
