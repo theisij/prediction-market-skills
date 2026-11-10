@@ -264,10 +264,12 @@ after `run` fails instead of leaving bad files to publish. Each check tests one 
 Every check is an `error` check; a `warn` check would be reported without failing the run. A check
 that raises, or whose inputs cannot be listed or read, fails. A PASS is kept while the scope's
 input files (names, sizes and modification times; the content of files under 64 KiB, such as a
-folder's `_range.json`) and the code the check runs are unchanged (the raw checks: the modules in
-`validate/raw.py` `CODE`; the others: the whole package): a monthly run checks the new raw months
-again, and the trade table and classification files, which the pipeline rebuilds (a few
-minutes); a first run, or one after a change to the raw checks' code, takes about 15.
+folder's `_range.json`) and the code the check runs are unchanged: its function and every
+definition of the package it uses, directly or through others (`validate/source.py`, which reads
+the source, not the running code), so a change to the runner, to another check or to a constant it
+does not read keeps its passes. A monthly run checks the new raw months again, and the trade table
+and classification files, which the pipeline rebuilds (a few minutes); a first run, or one after a
+change to the raw checks' code, takes about 15.
 `--all` checks everything again. `--accept CHECK` or `--accept CHECK:SCOPE` (repeatable) passes a
 run despite those failures, after you have looked at them; the report records it, and a later run
 that finds the same failure (same detail and numbers) keeps it accepted. A classification file
@@ -286,10 +288,9 @@ read directly by one process per CPU of the step, as the RPC serves only about 3
 Only the newest blocks, not frozen yet, come from the RPC. With 32 CPUs, 2023-06 took 17 seconds
 and 2026-03, with 563 million logs, 134 seconds (2026-11). `deep.blocks` and `deep.canonical` check a month (all its layers'
 folders at once, so each block and public call is read once); `deep.receipts` checks each folder. A scope
-whose files and deep-check code (`validate/deep.py` `CODE`) are unchanged keeps its PASS, so a
-monthly run checks the new exchange V2 month only (a change to one of those modules, such as
-`validate/raw.py` or `validate/core.py`, checks every month again), and a run that keeps every PASS writes no
-report. Until every month has its passes, `validate` fails (`raw.deep`) and `publish` refuses.
+whose files and check code (as above) are unchanged keeps its PASS, so a monthly run checks the new
+exchange V2 month only (a change to the code a deep check uses, such as the freezer reader, checks
+every month again), and a run that keeps every PASS writes no report. Until every month has its passes, `validate` fails (`raw.deep`) and `publish` refuses.
 
 | Check | Fails when |
 |---|---|

@@ -436,7 +436,7 @@ def test_validate_deep_runs_month_by_month_and_status_shows_what_lacks_a_pass(
     1 when a month fails; `status` names the months without a deep PASS; `--month` needs `--deep`
     and a month with a raw folder."""
     pytest.importorskip("Crypto")  # --deep refuses to run without the deep extra
-    from pmskills.validate import deep
+    from pmskills.validate import core, deep
     from pmskills.validate.core import Check, Outcome
     from tests.unit.test_validate_raw import month
 
@@ -447,11 +447,12 @@ def test_validate_deep_runs_month_by_month_and_status_shows_what_lacks_a_pass(
     month(paths, "trades_v1", "2024-02", 120)
     bad = {"trades_v1/2024-02"}
     checks = [
-        Check(c.id, c.severity, c.scopes, lambda p, s: Outcome(s not in bad, "x"), c.code)
+        Check(c.id, c.severity, c.scopes, lambda p, s: Outcome(s not in bad, "x"))
         for c in deep.DEEP_CHECKS
     ]
     monkeypatch.setattr(cli, "DEEP_CHECKS", checks)
     monkeypatch.setattr(deep, "DEEP_CHECKS", checks)
+    monkeypatch.setattr(core, "source_hash", lambda fn: "deep checks")
     assert "2 of 2 raw months lack a PASS" in invoke_status(base, env)
     result = runner.invoke(cli.app, [*base, "validate", "--deep"], env=env)
     assert result.exit_code == 1 and "FAIL months 2024-02" in result.output

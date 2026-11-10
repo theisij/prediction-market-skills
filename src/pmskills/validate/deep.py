@@ -4,9 +4,9 @@ while a month lacks their PASS.
 
 deep.blocks and deep.canonical check a month (`YYYY-MM`, all its layers' folders), so each header
 and public call is made once a month; deep.receipts checks each month folder (`layer/YYYY-MM`), as
-it compares each layer's logs. Their passes depend on their scope's files and on CODE only, so a
-change elsewhere in the package keeps them: a deep run takes hours, and the production run does not
-reach the node.
+it compares each layer's logs. Like every check's, their passes depend on their scope's files and
+the code they run only (source.py), so a change to other code keeps them: a deep run takes hours,
+and the production run does not reach the node.
 """
 
 from pathlib import Path
@@ -15,23 +15,10 @@ from pmskills.paths import DataPaths
 from pmskills.validate import canonical, chain, raw
 from pmskills.validate.core import Check, Outcome, fingerprint, newest_results
 
-CODE = (
-    "validate/chain.py",
-    "validate/canonical.py",
-    "validate/freezer.py",
-    "validate/deep.py",
-    "validate/raw.py",
-    "validate/core.py",
-    "contracts.py",
-    "config.py",
-    "paths.py",
-    "download/rpc.py",
-    "download/logs.py",
-)
 DEEP_CHECKS: list[Check] = [
-    Check("deep.blocks", "error", chain.months, chain.check_blocks, CODE),
-    Check("deep.receipts", "error", raw.month_scopes, chain.check_receipts, CODE),
-    Check("deep.canonical", "error", chain.months, canonical.check_canonical, CODE),
+    Check("deep.blocks", "error", chain.months, chain.check_blocks),
+    Check("deep.receipts", "error", raw.month_scopes, chain.check_receipts),
+    Check("deep.canonical", "error", chain.months, canonical.check_canonical),
 ]
 
 
@@ -57,9 +44,9 @@ def lacking(paths: DataPaths) -> dict[str, list[str]]:
             if r is None:
                 why.append(f"{c.id} {scope}: never run")
                 continue
-            key = (tuple(files), c.code)
+            key = (tuple(files), c.source)
             if key not in prints:
-                prints[key] = fingerprint(files, c.code)
+                prints[key] = fingerprint(files, c.source)
             if r.get("fingerprint") != prints[key]:
                 why.append(f"{c.id} {scope}: run on other files or code")
             elif r.get("status") != "PASS" and not r.get("accepted"):
