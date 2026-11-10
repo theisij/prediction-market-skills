@@ -9,12 +9,11 @@ raises fails, so a crash never passes for a PASS.
 
 A PASS is kept for its scope while it is the newest result of its check and scope in the reports,
 the scope's input files are unchanged (names, sizes and modification times; the content of small
-files, such as a folder's _range.json and manifest) and the package's code is the same, so a
-monthly run checks only what changed; `rerun` checks everything again. A check can name the
-modules its result depends on (`Check.code`), so that a change elsewhere keeps its passes: the
-deep checks, which take hours on the node, and the raw checks, which read every raw file, do. A
-PASS whose numbers hold `"recheck": true` is not kept: it verified what it could for now
-(deep.canonical's blocks past Ethereum's newest checkpoint) and is checked again next run.
+files, such as a folder's _range.json and manifest) and the code the check runs is the same (its
+function and every definition of the package it uses, source.py), so a monthly run checks only what
+changed and a change to other code keeps the passes; `rerun` checks everything again. A PASS whose
+numbers hold `"recheck": true` is not kept: it verified what it could for now (deep.canonical's
+blocks past Ethereum's newest checkpoint) and is checked again next run.
 
 Each run writes validation/<run id>.json (but for a deep run that only kept passes) and, but for a
 deep run, validation/latest.json: the run, its status, the
@@ -43,6 +42,7 @@ from typing import Literal, get_args
 from pmskills import ui
 from pmskills.download.logs import sha256
 from pmskills.paths import DataPaths
+from pmskills.validate.source import package_hash, source_hash
 
 MAX_EXAMPLES = 10
 SMALL_FILE = 1 << 16  # bytes; a scope's smaller inputs are fingerprinted by their content
@@ -63,20 +63,25 @@ class Outcome:
 
 @dataclass(frozen=True)
 class Check:
-    """A rule: its id (layer.rule), `error` or `warn`, its scopes with their input files, the
-    function that tests one scope, and the package modules its result depends on (paths relative
-    to the package; none: the whole package)."""
+    """A rule: its id (layer.rule), `error` or `warn`, its scopes with their input files, and the
+    function that tests one scope; `code`, a function whose code its passes depend on instead of
+    `run`'s (a test's stand-in for a real check)."""
 
     id: str
     severity: Severity
     scopes: Callable[[DataPaths], dict[str, list[Path]]]
     run: Callable[[DataPaths, str], Outcome]
-    code: tuple[str, ...] = ()
+    code: Callable[..., object] | None = None
 
     def __post_init__(self) -> None:
         """Refuse a severity other than `error` or `warn`, which would never block."""
         if self.severity not in get_args(Severity):
             raise ValueError(f"check {self.id}: severity {self.severity!r}")
+
+    @property
+    def source(self) -> str:
+        """SHA-256 of the code its passes depend on (`source.source_hash`)."""
+        return source_hash(self.code or self.run)
 
 
 @dataclass
@@ -101,19 +106,9 @@ class Result:
         return self.status == "FAIL" and self.severity == "error" and not self.accepted
 
 
-@cache
-def code_hash(modules: tuple[str, ...] = ()) -> str:
-    """SHA-256 of the package's source files, or of `modules` (paths relative to the package), so
-    a change to a check or to the code it calls checks every scope again."""
-    root = Path(__file__).parents[1]
-    h = hashlib.sha256()
-    for f in [root / m for m in modules] if modules else sorted(root.rglob("*.py")):
-        h.update(f.read_bytes())
-    return h.hexdigest()
-
-
-def fingerprint(files: Sequence[Path], code: tuple[str, ...] = ()) -> str:
-    """SHA-256 of the code (`code_hash(code)`) and of `files`: the name, size and modification
+def fingerprint(files: Sequence[Path], code: str = "") -> str:
+    """SHA-256 of the code (`code`, a check's `source`; none: the whole package) and of `files`:
+    the name, size and modification
     time of each, or its content when it is a file under SMALL_FILE bytes, so rewriting a small
     control file unchanged keeps the scope's PASS. A scope's PASS is kept while this is
     unchanged. The files are stat'ed STAT_WORKERS at a time, as a stat on GPFS waits on the
@@ -126,7 +121,7 @@ def fingerprint(files: Sequence[Path], code: tuple[str, ...] = ()) -> str:
             return f"{f}\0".encode() + hashlib.sha256(f.read_bytes()).digest() + b"\n"
         return f"{f}\0{st.st_size}\0{st.st_mtime_ns}\n".encode()
 
-    h = hashlib.sha256(code_hash(code).encode())
+    h = hashlib.sha256((code or package_hash()).encode())
     pool = ThreadPoolExecutor(STAT_WORKERS)
     try:
         for part in pool.map(one, sorted(files)):
@@ -310,7 +305,7 @@ def run_checks(
     with ui.progress(len(tasks), "checks") as advance:
         for check, scope, files in tasks:
             try:
-                fp = fingerprint(files, check.code)
+                fp = fingerprint(files, check.source)
             except OSError as e:  # an input vanished, as when a download runs at the same time
                 fp = ""
                 result = Result(check.id, scope, check.severity, "FAIL",
@@ -342,7 +337,7 @@ def run_checks(
         "pmskills": version("pmskills"),
         "commit": git("rev-parse", "HEAD"),
         "dirty": None if (status := git("status", "--porcelain")) is None else bool(status),
-        "code_hash": code_hash(),
+        "code_hash": package_hash(),
         "data_dir": str(paths.base_dir),
         "accepted": sorted(set(accept)),
         "counts": {s: sum(r.status == s for r in results) for s in ("PASS", "FAIL")},

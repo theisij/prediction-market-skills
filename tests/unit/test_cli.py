@@ -447,7 +447,7 @@ def test_validate_deep_runs_month_by_month_and_status_shows_what_lacks_a_pass(
     month(paths, "trades_v1", "2024-02", 120)
     bad = {"trades_v1/2024-02"}
     checks = [
-        Check(c.id, c.severity, c.scopes, lambda p, s: Outcome(s not in bad, "x"), c.code)
+        Check(c.id, c.severity, c.scopes, lambda p, s: Outcome(s not in bad, "x"), c.run)
         for c in deep.DEEP_CHECKS
     ]
     monkeypatch.setattr(cli, "DEEP_CHECKS", checks)

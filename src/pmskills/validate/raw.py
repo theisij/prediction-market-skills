@@ -46,17 +46,6 @@ LAYERS: dict[str, tuple[list[str], list[str] | None, int | None, int | None]] = 
     "fee_refunds": ([FEE_REFUNDED, FEE_REFUNDED_OLD], None, None, None),
 }
 HASH_WORKERS = 16
-# The modules the raw checks run. Their passes are kept across changes elsewhere in the package, as
-# a run of them reads every raw file.
-CODE = (
-    "validate/raw.py",
-    "validate/core.py",
-    "download/logs.py",
-    "download/rpc.py",
-    "contracts.py",
-    "config.py",
-    "paths.py",
-)
 
 
 def layer_dir(paths: DataPaths, layer: str) -> Path:

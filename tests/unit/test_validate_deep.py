@@ -16,7 +16,7 @@ def deep_run(paths: DataPaths, ok: bool = True, accept: tuple[str, ...] = ()) ->
     """A deep run whose checks, with the deep checks' ids, scopes and code, give `ok` on every
     scope; its report."""
     checks = [
-        Check(c.id, c.severity, c.scopes, lambda p, s: Outcome(ok, "chain"), c.code)
+        Check(c.id, c.severity, c.scopes, lambda p, s: Outcome(ok, "chain"), c.run)
         for c in deep.DEEP_CHECKS
     ]
     return run_checks(paths, checks, accept=accept, latest=False)[0]
@@ -30,7 +30,7 @@ def test_the_gate_fingerprints_as_the_deep_run(tmp_path: Path) -> None:
     month(paths, "trades_v1", "2024-01", 100)
     month(paths, "fee_refunds", "2024-01", 100)
     report = deep_run(paths)
-    scopes = {c.id: (c.scopes(paths), c.code) for c in deep.DEEP_CHECKS}
+    scopes = {c.id: (c.scopes(paths), c.source) for c in deep.DEEP_CHECKS}
     for r in report["results"]:
         files, code = scopes[r["check"]]
         assert r["fingerprint"] == fingerprint(files[r["scope"]], code)

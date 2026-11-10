@@ -1,7 +1,5 @@
 """Tests of the check runner: statuses, the gate, accepted failures, kept passes and the report."""
 
-import ast
-import hashlib
 import json
 import os
 from pathlib import Path
@@ -9,8 +7,9 @@ from pathlib import Path
 import pytest
 
 from pmskills.paths import DataPaths
-from pmskills.validate import core, deep, raw
-from pmskills.validate.core import Check, Outcome, baseline, code_hash, fingerprint, run_checks
+from pmskills.validate import core, raw
+from pmskills.validate.core import Check, Outcome, baseline, fingerprint, run_checks
+from pmskills.validate.source import source_hash
 
 
 def checks(inputs: list[Path], calls: list[str]) -> list[Check]:
@@ -197,45 +196,13 @@ def test_a_classification_file_changed_during_the_run_fails(tmp_path: Path) -> N
 
 
 @pytest.mark.unit
-def test_a_check_can_depend_on_some_modules_only() -> None:
-    """A check's code hash covers the modules it names, so a change elsewhere keeps its passes."""
-    root = Path(core.__file__).parents[1]
-    names = ("contracts.py",)
-    assert code_hash(names) == hashlib.sha256((root / "contracts.py").read_bytes()).hexdigest()
-    assert code_hash(names) != code_hash()
-    assert fingerprint([], names) != fingerprint([])
-
-
-def imported(module: str, root: Path, seen: set[str] | None = None) -> set[str]:
-    """`module` (a path relative to the package) and the package modules it imports, directly or
-    through others."""
-    seen = set() if seen is None else seen
-    seen.add(module)
-    for n in ast.walk(ast.parse((root / module).read_text())):
-        if isinstance(n, ast.ImportFrom) and (n.module or "").split(".")[0] == "pmskills":
-            base = "/".join(n.module.split(".")[1:])  # type: ignore[union-attr]
-            names = [f"{base}/{a.name}" if base else a.name for a in n.names] + [base]
-        elif isinstance(n, ast.Import):
-            names = [
-                "/".join(a.name.split(".")[1:]) for a in n.names if a.name.startswith("pmskills.")
-            ]
-        else:
-            continue
-        for m in (f"{name}.py" for name in names if name):
-            if (root / m).is_file() and m not in seen:
-                imported(m, root, seen)
-    return seen
-
-
-@pytest.mark.unit
-@pytest.mark.parametrize(
-    "module, code", [("validate/raw.py", raw.CODE), ("validate/deep.py", deep.CODE)]
-)
-def test_a_checks_code_covers_what_it_imports(module: str, code: tuple[str, ...]) -> None:
-    """A check that names its modules names every package module it runs, so a change to one of
-    them checks its scopes again; ui.py, which only displays progress, need not be named."""
-    root = Path(core.__file__).parents[1]
-    assert imported(module, root) - {"ui.py"} <= set(code)
+def test_a_checks_passes_depend_on_the_code_it_runs() -> None:
+    """A check's fingerprint holds the hash of the code it runs (`code`, if given, stands in for
+    `run`), so a change to that code checks its scopes again."""
+    a = Check("t.a", "error", lambda p: ["all"], raw.check_units)
+    b = Check("t.b", "error", lambda p: ["all"], lambda p, s: Outcome(True, ""), raw.check_logs)
+    assert a.source == source_hash(raw.check_units) != b.source == source_hash(raw.check_logs)
+    assert fingerprint([], a.source) != fingerprint([], b.source) != fingerprint([])
 
 
 @pytest.mark.unit
