@@ -4,7 +4,9 @@
 #SBATCH --mem=400G
 #SBATCH -t 12:00:00
 #SBATCH -o %x_%j.log
-# The pipeline but the node downloads: download markets, process and classify, then a summary.
+#SBATCH --mail-type=FAIL
+# The pipeline but the node downloads: download markets, process and classify, then a summary, then
+# the checks of every layer: the job fails, and Slurm mails you, when a check fails.
 # Run the node downloads first (slurm/node_downloads.sh). Submit from the repo root, with options
 # of pmskills before the command (such as --data-dir DIR):
 #   sbatch slurm/pipeline.sbatch [--data-dir DIR]
@@ -12,3 +14,4 @@
 set -euo pipefail
 source slurm/env.sh
 time uv run --no-sync pmskills "$@" run
+time uv run --no-sync pmskills "$@" validate

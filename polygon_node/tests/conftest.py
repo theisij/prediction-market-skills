@@ -1,7 +1,7 @@
 """Put the validation scripts on sys.path; the scripts import their siblings by bare name.
 
 Run from the repo root (extra dependencies, not in CI):
-    uv run --with eth-abi --with pycryptodome --with rlp --with trie --with lz4 \
+    uv run --with pycryptodome --with rlp --with trie --with lz4 \
         pytest polygon_node/tests --no-cov -p no:cacheprovider
 """
 

@@ -28,7 +28,7 @@ pipeline is in [docs/guide.md](docs/guide.md). Open work is tracked in the GitHu
 | `src/pmskills/` | The package, one module per pipeline stage (below). |
 | `tests/` | The tests, mirroring the package: `unit/` (fast, synthetic data) and `regression/` (the paper's classification, on the full data). |
 | `docs/guide.md` | The user guide: install, every command, the output columns, the full run on a Slurm cluster, troubleshooting. |
-| `polygon_node/` | The Polygon node the fills come from: setup, the checks of its data and their integrity report. |
+| `polygon_node/` | The Polygon node the fills come from: its setup and the checks of its chain data. |
 | `slurm/` | Sample Slurm jobs for the node and the pipeline; site-specific settings go in `slurm/site.sh` (git-ignored). |
 | `documentation/figures/` | Figures used by the README. |
 | `data/raw/`, `data/interim/`, `data/processed/` | Written by the pipeline, never committed. |

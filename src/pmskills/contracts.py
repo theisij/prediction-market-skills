@@ -53,9 +53,6 @@ EXCHANGE_V3 = "0xe3333700ca9d93003f00f0f71f8515005f6c00aa"
 # docs/position-ids.md there). Parlay positions are in no market, so their fills are left out (#40).
 PARLAY_MODULE = "03"
 ORDER_FILLED_V2 = "0xd543adfd945773f1a62f74f0ee55a5e3b9b1a28262980ba90b1a89f2ea84d8ee"
-ORDER_FILLED_V2_SIG = (
-    "OrderFilled(bytes32,address,address,uint8,uint256,uint256,uint256,uint256,bytes32,bytes32)"
-)
 # The seven non-indexed words of the exchange V2 data section, in order.
 DATA_WORDS_V2 = [
     "side",

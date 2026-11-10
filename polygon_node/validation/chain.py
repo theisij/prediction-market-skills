@@ -11,8 +11,7 @@ Needs pycryptodome, rlp and trie (uv run --with ...). Writes DIR/headers.parquet
   no event captured there (in blocks without events or alongside other exchanges' events) is
   re-read through eth_getBlockReceipts, which must show no OrderFilled log of that exchange. A
   bloom never misses a log, so this proves no block lost all of an exchange's events; losing some
-  of one exchange's events in a block is covered by receipts_root (sample), the second extraction
-  and the wzsg comparison.
+  of one exchange's events in a block is covered by receipts_root (sample).
 - receipts_root: for a sample of blocks (seeded random plus the blocks with the most events), the
   receipts from eth_getBlockReceipts are RLP-encoded (EIP-2718 typed envelopes), put in a
   Merkle-Patricia trie keyed by rlp(index), and the trie root must equal the header's
