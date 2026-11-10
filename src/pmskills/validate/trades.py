@@ -3,7 +3,9 @@
 - trades.reconcile: the fills add up from raw to the table. The converted exchange V1 units hold
   every raw V1 log; the converted V2 units every raw V2 log but the parlay fills (#40); the month
   file every converted fill, those of no market included.
-- trades.rows: no key field is null; directions are ±1; shares, USDC and prices are in range;
+- trades.rows: no key field is null; directions are ±1; shares, USDC and prices are in range (a
+  taker order's record can be above 1: 23 of 2.1B fills to 2026-11, whose USDC is what the account
+  got, so their PnL is right);
   timestamps are in the month; addresses are well-formed.
 - trades.unmatched: at most UNMATCHED_MAX_SHARE of all fills are of no market, so a market download
   that lost markets fails. No cap applies per month: early months have up to 58% (2023-01, a small
@@ -134,7 +136,7 @@ def row_problems(month: str) -> dict[str, pl.Expr]:
         "null_key": pl.any_horizontal(pl.col(REQUIRED).is_null()),
         "bad_direction": ~pl.col("direction").is_in([1, -1]),
         "negative_amount": (pl.col("shares") < 0) | (pl.col("usdc") < 0),
-        "price_out_of_range": (pl.col("price") < 0) | (pl.col("price") > 1),
+        "price_out_of_range": (pl.col("price") < 0) | ((pl.col("price") > 1) & ~pl.col("is_taker")),
         "outside_month": (ts < pl.lit(start)) | (ts >= pl.lit(end)),
         "bad_address": ~pl.col("account").str.contains(ADDRESS)
         | ~pl.col("counterparty").str.contains(ADDRESS),

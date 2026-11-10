@@ -63,8 +63,8 @@ def test_fills_reconcile_from_raw_to_the_table(paths: DataPaths) -> None:
 
 @pytest.mark.unit
 def test_rows_follow_the_rules(paths: DataPaths) -> None:
-    """A built month passes; a fill of another month, a price above 1 and a bad direction are each
-    counted."""
+    """A built month passes; a fill of another month, a bad direction and a price above 1 are each
+    counted, the price on maker fills only (a taker order's record can be above 1)."""
     assert trades.check_rows(paths, "2024-01").ok
     f = trades.month_file(paths, "2024-01")
     df = pl.read_parquet(f)
@@ -72,13 +72,15 @@ def test_rows_follow_the_rules(paths: DataPaths) -> None:
         timestamp=pl.when(pl.int_range(pl.len()) == 0)
         .then(pl.col("timestamp").dt.offset_by("1d"))
         .otherwise("timestamp"),
-        price=pl.when(pl.int_range(pl.len()) == 1).then(1.5).otherwise("price"),
+        price=pl.lit(1.5),
         direction=pl.when(pl.int_range(pl.len()) == 2).then(0).otherwise("direction").cast(pl.Int8),
     )
     bad.write_parquet(f)
     out = trades.check_rows(paths, "2024-01")
     assert not out.ok
-    assert (out.observed["outside_month"], out.observed["price_out_of_range"]) == (1, 1)
+    makers = int((~df["is_taker"]).sum())
+    assert 0 < makers < len(df)
+    assert (out.observed["outside_month"], out.observed["price_out_of_range"]) == (1, makers)
     assert out.observed["bad_direction"] == 1
 
 
