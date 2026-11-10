@@ -173,8 +173,9 @@ J=$(sbatch --parsable slurm/snapshot.sbatch polygon-bor-part-75817089-<head>)
 # Start the node after the snapshot job succeeds.
 sbatch --dependency=afterok:$J slurm/node.sbatch
 
-# Run the node downloads once the node job is running.
+# Run the node downloads once the node job is running, then check them against the chain.
 bash slurm/node_downloads.sh <node job id>
+bash slurm/node_validate.sh <node job id>
 
 # Download markets, process data, classify accounts, validate, and publish.
 sbatch slurm/pipeline.sbatch

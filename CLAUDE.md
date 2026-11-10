@@ -23,6 +23,8 @@ uv run pytest -m unit                      # by marker: unit, integration, regre
 PMSKILLS_REFERENCE_DIR=<folder of the paper's reference files> uv run pytest -m regression --no-cov   # #11, full data
 uv run pmskills --help                     # the pipeline: download markets|trades-v1|trades-v2|fee-refunds|all-data, process, classify, run, validate, status
 uv run pmskills validate                   # production pass/fail checks of every layer; exits 1 on failure; reports in data/validation/
+uv sync --extra deep                       # the libraries of validate --deep (pycryptodome, rlp, trie); CI installs them
+bash slurm/node_validate.sh <node job>     # validate --deep (#66): the raw folders against the chain, inside the node's allocation, month by month
 uv run pmskills publish                    # upload new or changed classification files and the card to Hugging Face (#64); needs a PASS and HF login or HF_TOKEN; --dry-run
 srun --jobid=<node job> --overlap -n1 -c32 uv run --no-sync pmskills download all-data --workers 32 --connections 32   # trades-v1, fee-refunds, trades-v2, then markets, inside the node's allocation
 ```
@@ -48,7 +50,8 @@ the node downloads.
   `slurm/site.sh` (sourced by `slurm/env.sh`); never write them into the repo.
 - Order of the jobs (`docs/guide.md`, "The full run on a Slurm cluster"): snapshot, node, node
   downloads (`slurm/node_downloads.sh <node job>`, `srun --jobid --overlap` inside the node's
-  allocation; only RPC clients belong in the node job), then `slurm/pipeline.sbatch`
+  allocation; only RPC clients belong in the node job), the deep checks
+  (`slurm/node_validate.sh <node job>`, capped at 16 GB), then `slurm/pipeline.sbatch`
   (`pmskills run`, then `pmskills validate`, then `pmskills publish`).
 - No multi-TB downloads without the user's approval.
 
@@ -95,7 +98,10 @@ Four stages, one module each, each reading only the previous stage's folder:
 4. **Output** → `data/processed/classification_YYYY-MM-DD.parquet`, one file per month-end from
    2023-01-31. `cli.py` (typer) exposes `pmskills download | process | classify | validate | publish | run | status`;
    `validate/` holds the production checks of every layer (`pmskills validate`, PASS or FAIL,
-   a JSON report in `data/validation/`), which gate a run. `ui.py` holds the display (rich progress bars on a terminal, plain log lines in Slurm logs).
+   a JSON report in `data/validation/`), which gate a run; `validate --deep` (`validate/chain.py`,
+   `canonical.py`, `deep.py`) checks each raw month folder against the node's headers and receipts
+   and against public RPCs and the Ethereum checkpoints, and `validate` fails (`raw.deep`) while a
+   folder lacks its PASS. A deep PASS depends only on the folder's files and `deep.CODE`. `ui.py` holds the display (rich progress bars on a terminal, plain log lines in Slurm logs).
    Stage code reports progress through `ui.progress`, never by printing.
 
 ## Decisions that differ from the legacy code
@@ -166,7 +172,8 @@ volume in the 2026-10-21 download) if they are ever wanted.
 
 `download trades-v1` reads exchange V1 `OrderFilled` logs (topic `0xd0a08e8c…`, the CTF and NegRisk
 exchanges) from our node with the fetcher of exchange V2 (`LOG_SOURCES` in `contracts.py`); the
-converted units have the columns the subgraph's typed days had, so the month build is unchanged. It
+converted units have the columns the subgraph's typed days had (plus the log's key, `block_number` and
+`log_index`, for `trades.reconcile`), so the month build is unchanged. It
 replaced the Polymarket subgraph through The Graph gateway (#44), which billed per request, needed a
 key and had one indexer left (Ellipfra; StakeSquid down since about May 2026). The node's fills
 match the subgraph's field for field (1.20B), but the subgraph lacks 13 blocks of 2026-04-03

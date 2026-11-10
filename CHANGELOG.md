@@ -10,6 +10,13 @@ and each release is tagged `vX.Y.Z`.
 
 ## [Unreleased]
 ### Added
+- `pmskills validate --deep` (#66): the chain checks of each raw month folder, run month by month inside the
+  node's allocation (`slurm/node_validate.sh`): `deep.blocks` (headers linked, every log in its block's header and
+  bloom, every bloom match without logs read again from its receipts), `deep.receipts` (sampled receipts give
+  `receiptsRoot` and hold the stored logs) and `deep.canonical` (sampled block hashes against two public Polygon
+  RPCs, sampled checkpoint roots against Ethereum). They replace `polygon_node/validation/`; their libraries are
+  the `deep` extra (`uv sync --extra deep`), installed in CI. `validate` fails (`raw.deep`) while a folder lacks
+  their PASS. `--month YYYY-MM` checks one month. `status` lists the folders without one.
 - `pmskills publish`: uploads the new or changed classification files to the Hugging Face dataset and updates its
   card (configs, example dates, period, accounts table); it refuses unless the last `validate` is a PASS that
   recorded each file's SHA-256, compares with the hub so a rerun uploads nothing, and `slurm/pipeline.sbatch`
@@ -44,6 +51,10 @@ and each release is tagged `vX.Y.Z`.
   the checks of the months already downloaded.
 
 ### Changed
+- `trades.reconcile` matches the raw and converted fills by the log's key (block number, log index), not by
+  count, so a fill dropped in conversion and another repeated fails it (#66). The converted units gain
+  `block_number` and `log_index`; `BUILD_VERSIONS` `trades_v1` and `trades_v2` go to 2, so the next `process`
+  rebuilds them whole (the trade table's rows are unchanged).
 - `polygon_poc/` is now `polygon_node/` (the node's setup and the checks of its data) and `slurm/`, sample
   Slurm jobs with no site-specific paths: the node snapshot, the node, the node downloads, the pipeline and
   the checks (#55). The node job runs offline by default. The proof of concept's benchmark and the
