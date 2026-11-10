@@ -272,8 +272,9 @@ memory and time but no partition or account: add `-p` and `-A` on the `sbatch` l
 The first full run: the snapshot (about 3 hours for each of its two files), the node, then
 `node_downloads.sh`. The full `download trades-v1` took about 2.5 hours with `--workers 32`
 (91 GB; 64 workers were slower, as the node is bound by its disk reads), `download fee-refunds`
-about 30 minutes, the first full `download markets` 82 minutes (a later run, 12 days of updates, 26 minutes; one a day later, 8), and a month of `download trades-v2` a few minutes.
-Then `pipeline.sbatch`.
+about 30 minutes, and a month of `download trades-v2` a few minutes.
+Then `pipeline.sbatch`, which fetches the markets: the first full `download markets` took 82 minutes (1 CPU), a
+later run with 12 days of updates 26 minutes, and one a day after the previous run about 8 minutes.
 Follow a job with `tail -f <name>_<jobid>.log`. If a job hits its time limit, submit it again:
 it resumes. A node queued behind a snapshot job that failed never starts: `scancel` it and submit
 both again.

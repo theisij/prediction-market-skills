@@ -128,6 +128,12 @@ The underlying test is implemented in [`src/pmskills/skill.py`](src/pmskills/ski
 
 ## Installation and quickstart
 
+```bash
+git clone https://github.com/theisij/prediction-market-skills
+cd prediction-market-skills
+uv sync
+```
+
 ### Requirements
 
 - **Environment:** Linux or macOS, `git`, and [`uv`](https://docs.astral.sh/uv/getting-started/installation/). Running `uv sync` installs Python 3.12 and pinned dependencies, including Polars, DuckDB, Numba, Typer, and Rich. Neither root access nor Conda is required.
@@ -182,7 +188,7 @@ sbatch slurm/pipeline.sbatch
 
 | Path | Contents |
 | --- | --- |
-| [`docs/guide.md`](docs/guide.md) | CLI reference, sources, small and full runs, Slurm instructions, and troubleshooting |
+| [`docs/guide.md`](docs/guide.md) | CLI reference, sources, full runs, Slurm instructions, and troubleshooting |
 | [`polygon_node/`](polygon_node) | Self-hosted Polygon node setup, hardware requirements, and chain checks |
 | [`slurm/`](slurm) | Example Slurm jobs for the Polygon node and processing pipeline |
 | [`src/pmskills/cli.py`](src/pmskills/cli.py) | `pmskills` command-line interface |

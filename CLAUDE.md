@@ -20,45 +20,45 @@ uv run vulture                             # dead code in src/pmskills and polyg
 uv run pytest                              # tests with coverage
 uv run pytest tests/unit/test_skill.py::test_name --no-cov   # one test
 uv run pytest -m unit                      # by marker: unit, integration, regression
-PMSKILLS_REFERENCE_DIR=~/ReferenceFilesForFernando uv run pytest -m regression --no-cov   # #11, Yale: paper's reference files, full data
+PMSKILLS_REFERENCE_DIR=<folder of the paper's reference files> uv run pytest -m regression --no-cov   # #11, full data
 uv run pmskills --help                     # the pipeline: download markets|trades-v1|trades-v2|fee-refunds|all-data, process, classify, run, validate, status
 uv run pmskills validate                   # production pass/fail checks of every layer; exits 1 on failure; reports in data/validation/
-uv run pmskills download all-data --rpc URL --workers N --connections N   # markets, trades-v1, fee-refunds, trades-v2 in order; inside the node's Slurm job
+srun --jobid=<node job> --overlap -n1 -c32 uv run --no-sync pmskills download all-data --workers 32 --connections 32   # markets, trades-v1, fee-refunds, trades-v2 in order, inside the node's allocation
 ```
 
-`download all-data` is the one-command form of the four downloads; the single
-`download <source>` commands remain for one source. `run` leaves out the node downloads.
+CI (`.github/workflows/ci.yml`) runs `uv lock --check` and the five checks above on every push and
+pull request to `main`.
+
+Always go through `uv run`. On the maintainers' machine conda `base` is active, so bare `python`, `pytest` and
+`ruff` are conda's. The repo and `.venv` live in iCloud-synced `~/Documents`, and iCloud sets the
+macOS `hidden` flag on `.pth` files, which Python skips. pytest is unaffected (`pythonpath = ["src"]`);
+if `uv run python -c "import pmskills"` fails, run
+`chflags nohidden .venv/lib/python3.12/site-packages/*.pth`.
+
+`download all-data` is the one-command alternative to the single `download <source>` commands. The
+documented monthly flow is `slurm/node_downloads.sh`, then `slurm/pipeline.sbatch`. `run` leaves out
+the node downloads.
 
 ## How to run things
 
 - Small checks and unit tests run locally through `uv run`. Full-data builds, benchmarks and the
   node run as Slurm jobs from `slurm/`; nothing heavy on a login node.
-- Partitions and accounts are site-specific: pass `sbatch -p/-A`, or put module loads and the like
-  in the git-ignored `slurm/site.sh` (sourced by `slurm/env.sh`); never write them into the repo.
-- Order of the jobs: `snapshot.sbatch`, then `node.sbatch`, then the node downloads
-  (`bash slurm/node_downloads.sh <node job>`, which runs `srun --jobid --overlap` inside the node's
-  allocation; only RPC clients belong in the node job), then `slurm/pipeline.sbatch`, which runs
-  `pmskills run` and then `pmskills validate`.
-- No multi-TB downloads without the user's approval. Secrets come from environment variables only.
+- Partitions and accounts are site-specific: pass `sbatch -p/-A`, or put them in the ignored
+  `slurm/site.sh` (sourced by `slurm/env.sh`); never write them into the repo.
+- Order of the jobs (`docs/guide.md`, "The full run on a Slurm cluster"): snapshot, node, node
+  downloads (`slurm/node_downloads.sh <node job>`, `srun --jobid --overlap` inside the node's
+  allocation; only RPC clients belong in the node job), then `slurm/pipeline.sbatch`
+  (`pmskills run`, then `pmskills validate`).
+- No multi-TB downloads without the user's approval.
 
 ### Parallelism knobs
 
-- Node downloads: `--workers` (default `config.NODE_WORKERS`, 16; `node_downloads.sh` passes 32).
-  The full `trades-v1` took about 2.5 h with 32; 64 was slower, as the node is bound by its disk
-  reads (`docs/guide.md`).
-- `download markets`: `--connections` (default `config.GAMMA_CONNECTIONS`, 32; the first, full
-  download only). The per-endpoint rate cap (`config.GAMMA_RATE`) stays.
+- Node downloads: `--workers` (default `config.NODE_WORKERS`, 16; `node_downloads.sh` passes 32;
+  64 was slower, as the node is bound by its disk reads; timings in `docs/guide.md`).
+- Markets: `--connections` (default `config.GAMMA_CONNECTIONS`, 32; the first, full download only;
+  `run` takes it too, from #68). The per-endpoint rate cap (`config.GAMMA_RATE`) stays.
 - Processing: DuckDB and Polars use every core of the allocation, so size `-c` in the sbatch
   scripts (`pipeline.sbatch` asks for 32; a full rebuild of the trade table wants `-c 64`).
-
-CI (`.github/workflows/ci.yml`) runs `uv lock --check` and the five checks above on every push and
-pull request to `main`.
-
-Always go through `uv run`: conda `base` is active on the dev machine, so bare `python`, `pytest` and
-`ruff` are conda's. The repo and `.venv` live in iCloud-synced `~/Documents`, and iCloud sets the
-macOS `hidden` flag on `.pth` files, which Python skips. pytest is unaffected (`pythonpath = ["src"]`);
-if `uv run python -c "import pmskills"` fails, run
-`chflags nohidden .venv/lib/python3.12/site-packages/*.pth`.
 
 ## Layout
 
@@ -92,7 +92,7 @@ Four stages, one module each, each reading only the previous stage's folder:
    Rebuilds and month builds are dated by the file system's clock (`paths.fs_now`).
 3. **Skill test** (`skill.py`, `classify.py`): pure functions on the account-event table.
 4. **Output** → `data/processed/classification_YYYY-MM-DD.parquet`, one file per month-end from
-   2023-01-31. `cli.py` (typer) exposes `pmskills download | process | classify | run | status`;
+   2023-01-31. `cli.py` (typer) exposes `pmskills download | process | classify | validate | run | status`;
    `validate/` holds the production checks of every layer (`pmskills validate`, PASS or FAIL,
    a JSON report in `data/validation/`), which gate a run. `ui.py` holds the display (rich progress bars on a terminal, plain log lines in Slurm logs).
    Stage code reports progress through `ui.progress`, never by printing.
