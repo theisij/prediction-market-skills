@@ -121,7 +121,7 @@ def check_reconcile(paths: DataPaths, scope: str) -> Outcome:
         )
     one = reconcile_counts(v1, [paths.unit_file(f) for f in v1])
     two = reconcile_counts(v2, [paths.unit_file(f) for f in v2], PARLAY)
-    table = parquet_rows(out)
+    table = parquet_rows([out])[out]
     observed = {"raw_v1": one["raw"], "raw_v2": two["raw"], "parlays": two["skipped"],
                 "converted_v1": one["converted"], "converted_v2": two["converted"],
                 "trade_rows": table, "lost_v1": one["lost"], "extra_v1": one["extra"],

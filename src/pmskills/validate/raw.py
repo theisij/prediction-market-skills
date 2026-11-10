@@ -16,12 +16,12 @@ is for the chain checks (polygon_node/validation/), which move into `validate --
 """
 
 import json
+from collections.abc import Sequence
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 
 import duckdb
-import polars as pl
 
 from pmskills.config import SAMPLE_START, TRADES_V1_LAST_DAY, TRADES_V2_FIRST_MONTH
 from pmskills.contracts import (
@@ -46,6 +46,17 @@ LAYERS: dict[str, tuple[list[str], list[str] | None, int | None, int | None]] = 
     "fee_refunds": ([FEE_REFUNDED, FEE_REFUNDED_OLD], None, None, None),
 }
 HASH_WORKERS = 16
+# The modules the raw checks run. Their passes are kept across changes elsewhere in the package, as
+# a run of them reads every raw file.
+CODE = (
+    "validate/raw.py",
+    "validate/core.py",
+    "download/logs.py",
+    "download/rpc.py",
+    "contracts.py",
+    "config.py",
+    "paths.py",
+)
 
 
 def layer_dir(paths: DataPaths, layer: str) -> Path:
@@ -77,9 +88,17 @@ def folder(paths: DataPaths, scope: str) -> Path:
     return layer_dir(paths, layer) / month
 
 
-def parquet_rows(f: Path) -> int:
-    """The rows of a Parquet file, from its footer."""
-    return pl.scan_parquet(f).select(pl.len()).collect().item()
+def parquet_rows(files: Sequence[Path]) -> dict[Path, int]:
+    """The rows of each Parquet file, from the footers, in one DuckDB query (a Polars query per
+    file took 30 ms a file, the footers 2 ms)."""
+    if not files:
+        return {}
+    with duckdb.connect() as con:
+        rows = con.execute(
+            "select file_name, num_rows from parquet_file_metadata("
+            f"[{', '.join(map(sql_path, files))}])"
+        ).fetchall()
+    return {Path(name): n for name, n in rows}
 
 
 def check_units(paths: DataPaths, scope: str) -> Outcome:
@@ -94,18 +113,20 @@ def check_units(paths: DataPaths, scope: str) -> Outcome:
     files = {f.name for f in d.glob("*.parquet")}
     stray = off_grid(files, grid)
     records = latest_records(d)
+    names = sorted(files - set(stray) - set(missing))
+    rows = parquet_rows([d / n for n in names])
 
     def verify(name: str) -> str | None:
         """Why a unit file disagrees with its manifest record, or None."""
         rec, f = records[name], d / name
-        if (rows := parquet_rows(f)) != rec["logs"]:
-            return f"{name}: {rows} rows, the manifest says {rec['logs']}"
+        if rows[f] != rec["logs"]:
+            return f"{name}: {rows[f]} rows, the manifest says {rec['logs']}"
         if sha256(str(f)) != rec["sha256"]:
             return f"{name}: SHA-256 differs from the manifest's"
         return None
 
     with ThreadPoolExecutor(HASH_WORKERS) as pool:
-        bad = [x for x in pool.map(verify, sorted(files - set(stray) - set(missing))) if x]
+        bad = [x for x in pool.map(verify, names) if x]
     problems = (
         [f"{n}: missing or not ok in the manifest" for n in missing]
         + [f"{n}: not a unit of the folder's grid" for n in stray]

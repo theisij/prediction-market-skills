@@ -70,6 +70,18 @@ def test_units_match_their_manifest(tmp_path: Path) -> None:
 
 
 @pytest.mark.unit
+def test_parquet_rows_reads_each_files_footer(tmp_path: Path) -> None:
+    """Each file's rows come back under its path, in a folder whose name has a quote too."""
+    d = tmp_path / "it's"
+    d.mkdir()
+    files = [d / f"{n}.parquet" for n in range(3)]
+    for n, f in enumerate(files):
+        pl.DataFrame({"x": range(5 * n)}).write_parquet(f)
+    assert raw.parquet_rows(files) == {f: 5 * n for n, f in enumerate(files)}
+    assert raw.parquet_rows([]) == {}
+
+
+@pytest.mark.unit
 def test_logs_break_no_rule(tmp_path: Path) -> None:
     """Well-formed logs pass; a repeated log, a log outside its unit and a log of another
     contract are each counted."""

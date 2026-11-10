@@ -12,9 +12,9 @@ the scope's input files are unchanged (names, sizes and modification times; the 
 files, such as a folder's _range.json and manifest) and the package's code is the same, so a
 monthly run checks only what changed; `rerun` checks everything again. A check can name the
 modules its result depends on (`Check.code`), so that a change elsewhere keeps its passes: the
-deep checks, which take hours on the node, do. A PASS whose numbers hold `"recheck": true` is not
-kept: it verified what it could for now (deep.canonical's blocks past Ethereum's newest checkpoint)
-and is checked again next run.
+deep checks, which take hours on the node, and the raw checks, which read every raw file, do. A
+PASS whose numbers hold `"recheck": true` is not kept: it verified what it could for now
+(deep.canonical's blocks past Ethereum's newest checkpoint) and is checked again next run.
 
 Each run writes validation/<run id>.json (but for a deep run that only kept passes) and, but for a
 deep run, validation/latest.json: the run, its status, the
@@ -28,9 +28,11 @@ import contextlib
 import hashlib
 import json
 import os
+import stat
 import subprocess
 import time
 from collections.abc import Callable, Sequence
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import asdict, dataclass, field
 from datetime import UTC, datetime
 from functools import cache
@@ -44,6 +46,7 @@ from pmskills.paths import DataPaths
 
 MAX_EXAMPLES = 10
 SMALL_FILE = 1 << 16  # bytes; a scope's smaller inputs are fingerprinted by their content
+STAT_WORKERS = 32
 Severity = Literal["error", "warn"]
 
 
@@ -113,14 +116,23 @@ def fingerprint(files: Sequence[Path], code: tuple[str, ...] = ()) -> str:
     """SHA-256 of the code (`code_hash(code)`) and of `files`: the name, size and modification
     time of each, or its content when it is a file under SMALL_FILE bytes, so rewriting a small
     control file unchanged keeps the scope's PASS. A scope's PASS is kept while this is
-    unchanged."""
-    h = hashlib.sha256(code_hash(code).encode())
-    for f in sorted(files):
+    unchanged. The files are stat'ed STAT_WORKERS at a time, as a stat on GPFS waits on the
+    network (a run that keeps every PASS stats the 110k raw files several times)."""
+
+    def one(f: Path) -> bytes:
+        """The part of one file."""
         st = f.stat()
-        if f.is_file() and st.st_size < SMALL_FILE:
-            h.update(f"{f}\0".encode() + hashlib.sha256(f.read_bytes()).digest() + b"\n")
-        else:
-            h.update(f"{f}\0{st.st_size}\0{st.st_mtime_ns}\n".encode())
+        if stat.S_ISREG(st.st_mode) and st.st_size < SMALL_FILE:
+            return f"{f}\0".encode() + hashlib.sha256(f.read_bytes()).digest() + b"\n"
+        return f"{f}\0{st.st_size}\0{st.st_mtime_ns}\n".encode()
+
+    h = hashlib.sha256(code_hash(code).encode())
+    pool = ThreadPoolExecutor(STAT_WORKERS)
+    try:
+        for part in pool.map(one, sorted(files)):
+            h.update(part)
+    finally:  # a file that vanished, or Ctrl-C, stops the stats still queued
+        pool.shutdown(cancel_futures=True)
     return h.hexdigest()
 
 
