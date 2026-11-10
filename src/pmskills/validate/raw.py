@@ -11,7 +11,7 @@
   the same blocks in both, but for the latest month, which may still be growing.
 
 These compare the files with the manifest the downloader wrote; that the node returned every log
-is for the chain checks (polygon_node/validation/).
+is for the chain checks (polygon_node/validation/), which move into `validate --deep` (#66).
 """
 
 import json

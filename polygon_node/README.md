@@ -67,7 +67,7 @@ then `sbatch slurm/pipeline.sbatch`.
 ## Checks of the data
 
 - `pmskills validate` checks every downloaded and built file in production (see
-  [the guide](../docs/guide.md#validate)); the chain checks above are run by hand for now.
+  [the guide](../docs/guide.md#validate)); the chain checks above are run by hand until they move into `pmskills validate --deep` (#66).
 - The tests:
 
   ```bash
