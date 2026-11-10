@@ -181,8 +181,6 @@ bash slurm/node_validate.sh <node job id>
 sbatch slurm/pipeline.sbatch
 ```
 
-**Observed runtimes on our cluster:** Snapshot acquisition took approximately **3 hours**; the full `trades-v1` download, **2.5 hours**; and `fee-refunds`, **30 minutes**. The first full `download markets` (every Gamma id, 1 CPU) took **82 minutes**; a later run that fetched 12 days of updates took **26 minutes**, and one a day after the previous run about **8 minutes**. A monthly refresh takes approximately **4 hours**, mostly for the new snapshot. These are observed timings, not hardware-independent guarantees.
-
 ## Repository guide
 
 | Path | Contents |
