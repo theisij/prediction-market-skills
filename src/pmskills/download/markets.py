@@ -74,8 +74,9 @@ class RateLimiter:
 LIMITERS: dict[str, RateLimiter] = {name: RateLimiter(rate) for name, rate in GAMMA_RATE.items()}
 
 
-def make_session() -> requests.Session:
-    """A session that retries rate-limited and failed requests with exponential backoff."""
+def make_session(connections: int = GAMMA_CONNECTIONS) -> requests.Session:
+    """A session with a pool of `connections` that retries rate-limited and failed requests with
+    exponential backoff."""
     retry = Retry(
         total=GAMMA_RETRIES,
         backoff_factor=GAMMA_BACKOFF,
@@ -83,7 +84,7 @@ def make_session() -> requests.Session:
         respect_retry_after_header=True,
     )
     session = requests.Session()
-    session.mount("https://", HTTPAdapter(max_retries=retry, pool_maxsize=GAMMA_CONNECTIONS))
+    session.mount("https://", HTTPAdapter(max_retries=retry, pool_maxsize=connections))
     return session
 
 
@@ -141,8 +142,10 @@ def fetch_id_block(session: requests.Session, name: str, start: int) -> list[dic
     return list(islice(records, GAMMA_PAGE_SIZE))
 
 
-def scan_ids(session: requests.Session, name: str, top: int) -> Iterator[dict[str, Any]]:
-    """Every record of `name` with an id up to `top`, in id blocks over parallel connections.
+def scan_ids(
+    session: requests.Session, name: str, top: int, connections: int = GAMMA_CONNECTIONS
+) -> Iterator[dict[str, Any]]:
+    """Every record of `name` with an id up to `top`, in id blocks over `connections` threads.
 
     Shows progress in id blocks, with the records found and the request rate.
     """
@@ -151,12 +154,12 @@ def scan_ids(session: requests.Session, name: str, top: int) -> Iterator[dict[st
     n = 0
     fetch = partial(fetch_id_block, session, name)
     todo = iter(starts)
-    pool = ThreadPoolExecutor(GAMMA_CONNECTIONS)
+    pool = ThreadPoolExecutor(connections)
     try:
         with ui.progress(len(starts), f"{name} id blocks") as advance:
             # At most two blocks per connection in flight, so blocks fetched faster than they are
             # written cannot pile up in memory.
-            pending = deque(pool.submit(fetch, s) for s in islice(todo, 2 * GAMMA_CONNECTIONS))
+            pending = deque(pool.submit(fetch, s) for s in islice(todo, 2 * connections))
             for i in range(1, len(starts) + 1):
                 block = pending.popleft().result()
                 pending.extend(pool.submit(fetch, s) for s in islice(todo, 1))
@@ -243,13 +246,15 @@ def download_markets(
     now: datetime,
     end_date_min: date | None = None,
     end_date_max: date | None = None,
+    connections: int = GAMMA_CONNECTIONS,
 ) -> dict[str, Path]:
     """Download events and markets (all on the first run, else those updated since the last
     run) and all tags; return the files written.
 
     `end_date_min` and `end_date_max` restrict events and markets to those ending in that window,
     a small universe for development. Use a separate data folder for such runs: the next run's
-    cutoff comes from the file names and does not know about the window.
+    cutoff comes from the file names and does not know about the window. `connections` threads
+    fetch the id blocks of the first download; the per-endpoint rate cap holds for any number.
     """
     window: Params = {
         param: f"{d.isoformat()}T00:00:00Z"
@@ -266,7 +271,7 @@ def download_markets(
         if last is None and not window:
             top = max_id(session, name)
             log.info("%s: first download, every id up to %d", name, top)
-            n = write_jsonl_gz(scan_ids(session, name, top), files[name])
+            n = write_jsonl_gz(scan_ids(session, name, top, connections), files[name])
         else:
             cutoff = None if last is None else last - GAMMA_REFRESH_OVERLAP
             log.info("%s: fetching %s", name, "all" if cutoff is None else f"since {cutoff}")

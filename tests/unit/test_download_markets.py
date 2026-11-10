@@ -269,12 +269,11 @@ def test_rate_limiter_caps_rate_across_threads(monkeypatch: pytest.MonkeyPatch) 
 
 
 @pytest.mark.unit
-def test_scan_ids_bounds_blocks_in_flight(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_scan_ids_bounds_blocks_in_flight() -> None:
     """Blocks are fetched only a few ahead of the reader, so a slow writer cannot fill memory."""
-    monkeypatch.setattr(markets, "GAMMA_CONNECTIONS", 2)
     rows = [record(i, T0) for i in range(40)]
     session = FakeSession(gamma({"markets": rows}))
-    stream = markets.scan_ids(session, "markets", 39)  # type: ignore[arg-type]
+    stream = markets.scan_ids(session, "markets", 39, connections=2)  # type: ignore[arg-type]
     next(stream)
     assert len(session.calls) <= 2 * 2 + 1
     assert len(list(stream)) == 39

@@ -18,6 +18,7 @@ from typer.core import TyperGroup
 from pmskills import ui
 from pmskills.config import (
     BUILD_VERSIONS,
+    GAMMA_CONNECTIONS,
     NODE_UNIT,
     NODE_WORKERS,
     POLYGON_RPC_URL,
@@ -115,6 +116,9 @@ LastMonth = Annotated[
 ]
 Rpc = Annotated[str, typer.Option(help="JSON-RPC URL of a Polygon node.")]
 Workers = Annotated[int, typer.Option(help="Block units fetched in parallel.")]
+Connections = Annotated[
+    int, typer.Option(help="Parallel Gamma requests (threads) in the first, full download.")
+]
 V1LastMonth = Annotated[
     date,
     day_option(
@@ -130,18 +134,29 @@ SampleLast = Annotated[
     ),
 ]
 
+DOWNLOAD_STEPS = [
+    "download markets",
+    "download trades-v1",
+    "download fee-refunds",
+    "download trades-v2",
+]
+
 
 def run_download_markets(
-    paths: DataPaths, end_date_min: date | None, end_date_max: date | None
+    paths: DataPaths,
+    end_date_min: date | None,
+    end_date_max: date | None,
+    connections: int = GAMMA_CONNECTIONS,
 ) -> None:
     """Download events, markets and tags."""
     with ui.stage("download markets", paths.base_dir) as run:
         files = download_markets(
             paths,
-            make_session(),
+            make_session(connections),
             datetime.now(UTC),
             end_date_min=end_date_min,
             end_date_max=end_date_max,
+            connections=connections,
         )
         run.outputs = list(files.values())
 
@@ -291,13 +306,16 @@ def main(
 
 @download_app.command("markets")
 def download_markets_command(
-    ctx: typer.Context, end_date_min: EndDateMin = None, end_date_max: EndDateMax = None
+    ctx: typer.Context,
+    end_date_min: EndDateMin = None,
+    end_date_max: EndDateMax = None,
+    connections: Connections = GAMMA_CONNECTIONS,
 ) -> None:
     """Events, markets and tags from the Gamma API into **raw/markets/**. No key needed.
 
     The first run fetches every id; later runs fetch only what changed since the last run.
     """
-    run_download_markets(ctx.obj, end_date_min, end_date_max)
+    run_download_markets(ctx.obj, end_date_min, end_date_max, connections)
 
 
 @download_app.command("trades-v1")
@@ -346,6 +364,32 @@ def download_fee_refunds_command(
     requested again.
     """
     run_download_fee_refunds(ctx.obj, rpc, workers, last_month)
+
+
+@download_app.command("all-data")
+def download_all_data_command(
+    ctx: typer.Context,
+    rpc: Rpc = POLYGON_RPC_URL,
+    workers: Workers = NODE_WORKERS,
+    connections: Connections = GAMMA_CONNECTIONS,
+    last_month: V1LastMonth = TRADES_V1_LAST_DAY,
+    end_date_min: EndDateMin = None,
+    end_date_max: EndDateMax = None,
+) -> None:
+    """Every download, in order: markets, trades-v1, fee-refunds, trades-v2, with a task list of
+    every stage and its time. Each resumes where it stopped, so a monthly run adds only what is
+    new.
+
+    Needs the Polygon node: run it inside the node's Slurm job (see polygon_node/ and slurm/).
+    `--workers` applies to the three node downloads, `--connections` to markets, `--last-month` to
+    trades-v1 and fee-refunds. The single `download <source>` commands remain.
+    """
+    paths: DataPaths = ctx.obj
+    with ui.steps(DOWNLOAD_STEPS):
+        run_download_markets(paths, end_date_min, end_date_max, connections)
+        run_download_trades_v1(paths, rpc, workers, last_month)
+        run_download_fee_refunds(paths, rpc, workers, last_month)
+        run_download_trades_v2(paths, rpc, workers)
 
 
 @process_app.callback(invoke_without_command=True)

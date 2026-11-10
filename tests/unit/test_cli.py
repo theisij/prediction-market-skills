@@ -49,6 +49,55 @@ def test_download_markets_uses_data_dir_and_window(
 
 
 @pytest.mark.unit
+def test_download_markets_passes_connections(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`--connections` sets the session pool and the threads of the downloader."""
+    seen: dict[str, Any] = {}
+    monkeypatch.setattr(cli, "make_session", lambda n: seen.update(pool=n))
+    monkeypatch.setattr(cli, "download_markets", lambda *a, **k: seen.update(k) or {})
+    result = invoke("--data-dir", str(tmp_path), "download", "markets", "--connections", "7")
+    assert result.exit_code == 0, result.output
+    assert (seen["pool"], seen["connections"]) == (7, 7)
+
+
+@pytest.mark.unit
+def test_download_all_data_runs_the_four_downloads_in_order(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`download all-data` runs markets, trades-v1, fee-refunds and trades-v2, and passes the node
+    URL, `--workers`, `--connections` and `--last-month` on."""
+    calls: list[tuple[str, Any]] = []
+
+    def fake_markets(paths: Any, session: Any, now: Any, **kw: Any) -> dict[str, Path]:
+        """Record the markets call."""
+        calls.append(("markets", kw["connections"]))
+        return {}
+
+    def fake_months(
+        rpc: str, folder: Path, first: Any, unit: int, workers: int, cb: Any, **kw: Any
+    ) -> list[Path]:
+        """Record a node download: its folder, URL, workers and last month."""
+        calls.append((folder.name, (rpc, workers, kw.get("last_month"))))
+        return []
+
+    monkeypatch.setattr(cli, "download_markets", fake_markets)
+    monkeypatch.setattr(cli, "fetch_months", fake_months)
+    result = invoke(
+        "--data-dir", str(tmp_path), "download", "all-data", "--rpc", "http://n", "--workers", "3",
+        "--connections", "5", "--last-month", "2023-02-15",
+    )  # fmt: skip
+    assert result.exit_code == 0, result.output
+    last = date(2023, 2, 1)
+    assert calls == [
+        ("markets", 5),
+        ("trades_v1", ("http://n", 3, last)),
+        ("fee_refunds", ("http://n", 3, last)),
+        ("trades_v2", ("http://n", 3, None)),
+    ]
+
+
+@pytest.mark.unit
 @pytest.mark.parametrize(
     ("command", "folder", "first", "options"),
     [

@@ -45,6 +45,7 @@ set. `-h` on any command shows its options.
 
 | Command | Reads | Writes |
 |---|---|---|
+| `pmskills download all-data` | Gamma API, Polygon node | the four below, in the order markets, trades-v1, fee-refunds, trades-v2 |
 | `pmskills download markets` | Gamma API | `raw/markets/{events,markets,tags}_<stamp>.jsonl.gz` |
 | `pmskills download trades-v1` | Polygon node | `raw/trades_v1/YYYY-MM/<first>_<last>.parquet` |
 | `pmskills download trades-v2` | Polygon node | `raw/trades_v2/YYYY-MM/<first>_<last>.parquet` |
@@ -74,9 +75,24 @@ process`) shows them. Warnings and errors always show. Off a terminal (a Slurm l
 bars: every log line is kept, progress comes as a line per percent or once a minute, and the
 task list is printed once at the end.
 
+### `download all-data`
+
+Runs `download markets`, `trades-v1`, `fee-refunds` and `trades-v2` in that order, with a task
+list of the four. Each layer resumes and adds only what is new, so the same command serves the
+first download and every monthly update. It needs the Polygon node, so run it inside the node
+job's allocation (section 5); the single `download <source>` commands remain for one source.
+Options: `--rpc` (node URL), `--workers` (block units fetched in parallel for the three node
+downloads, default 16), `--connections` (Gamma threads for markets, default 32), `--last-month`
+(for `trades-v1` and `fee-refunds`), and the markets window `--end-date-min` and `--end-date-max`.
+
+```bash
+srun --jobid=<node job> --overlap -n1 -c32 uv run --no-sync pmskills download all-data --workers 32
+```
+
 ### `download markets`
 
-The first run asks for every event and market id, 100 per request over 32 connections.
+The first run asks for every event and market id, 100 per request over `--connections` threads
+(default 32; the per-endpoint rate cap stays, so more connections do not raise the request rate).
 Later runs fetch only the records updated since the previous run, and
 always all tags. They make three passes, because a record updated while a pass pages jumps behind
 its cursor: the first pass takes minutes, the others about a minute each. Each run writes new files named by its start time and never touches old ones.
