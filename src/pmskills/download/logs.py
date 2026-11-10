@@ -191,6 +191,15 @@ def fetch_range(
         )
     write_range(Path(out), {"first": start, "last": end, "unit": unit})
     jobs = [(x, y, out, source) for x, y in todo(Path(out), grid)]
+    if not jobs:
+        return {
+            "workers": workers,
+            "units": 0,
+            "logs": 0,
+            "wall_s": 0.0,
+            "logs_per_s": 0.0,
+            "failed_units": 0,
+        }
     t0, n, failed = time.time(), 0, 0
     with (
         Pool(workers, init, (url,)) as pool,

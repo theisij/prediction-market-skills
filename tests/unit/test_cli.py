@@ -49,16 +49,37 @@ def test_download_markets_uses_data_dir_and_window(
 
 
 @pytest.mark.unit
+def test_download_steps_are_the_stage_names_the_downloads_use(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The task list of `download all-data` has the name of every stage it runs, so no row stays
+    pending."""
+    names: list[str] = []
+    real = cli.ui.stage
+
+    def spy(name: str, *a: Any, **k: Any) -> Any:
+        """Record the stage name, then start the stage."""
+        names.append(name)
+        return real(name, *a, **k)
+
+    monkeypatch.setattr(cli.ui, "stage", spy)
+    monkeypatch.setattr(cli, "download_markets", lambda *a, **k: {})
+    monkeypatch.setattr(cli, "fetch_months", lambda *a, **k: [])
+    result = invoke("--data-dir", str(tmp_path), "download", "all-data")
+    assert result.exit_code == 0, result.output
+    assert names == cli.DOWNLOAD_STEPS
+
+
+@pytest.mark.unit
 def test_download_markets_passes_connections(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """`--connections` sets the session pool and the threads of the downloader."""
     seen: dict[str, Any] = {}
-    monkeypatch.setattr(cli, "make_session", lambda n: seen.update(pool=n))
     monkeypatch.setattr(cli, "download_markets", lambda *a, **k: seen.update(k) or {})
     result = invoke("--data-dir", str(tmp_path), "download", "markets", "--connections", "7")
     assert result.exit_code == 0, result.output
-    assert (seen["pool"], seen["connections"]) == (7, 7)
+    assert seen["connections"] == 7
 
 
 @pytest.mark.unit
@@ -90,10 +111,10 @@ def test_download_all_data_runs_the_four_downloads_in_order(
     assert result.exit_code == 0, result.output
     last = date(2023, 2, 1)
     assert calls == [
-        ("markets", 5),
         ("trades_v1", ("http://n", 3, last)),
         ("fee_refunds", ("http://n", 3, last)),
         ("trades_v2", ("http://n", 3, None)),
+        ("markets", 5),
     ]
 
 

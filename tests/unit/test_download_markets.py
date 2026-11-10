@@ -45,6 +45,9 @@ class FakeSession:
         self.calls.append((url, dict(params)))
         return FakeResponse(self.route(url, params))
 
+    def mount(self, prefix: str, adapter: Any) -> None:
+        """Ignore the adapter: there is no HTTP here."""
+
 
 def gamma(db: dict[str, list[dict[str, Any]]]) -> Callable[[str, dict[str, Any]], Any]:
     """A fake Gamma API serving `db`: offset tags; keyset events/markets by id list, or open or
@@ -215,6 +218,26 @@ def test_second_run_fetches_only_changes(tmp_path: Path) -> None:
     assert read_ids(second["tags"]) == {"0", "1", "2"}
     assert first["markets"].read_bytes() == first_bytes
     assert not list(paths.raw_markets_dir.glob("*.part"))
+
+
+@pytest.mark.unit
+def test_download_markets_passes_connections_to_scan_ids(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The first download scans ids over `connections` threads (scan_ids itself runs)."""
+    seen: list[int] = []
+    real = markets.scan_ids
+
+    def spy(session: Any, name: str, top: int, connections: int) -> Any:
+        """Record `connections`, then scan as usual."""
+        seen.append(connections)
+        return real(session, name, top, connections)
+
+    monkeypatch.setattr(markets, "scan_ids", spy)
+    rows = [record(1, T0), record(2, T0, closed=False)]
+    db = {"events": rows, "markets": rows, "tags": []}
+    markets.download_markets(DataPaths(tmp_path), FakeSession(gamma(db)), T0, connections=3)  # type: ignore[arg-type]
+    assert seen == [3, 3]
 
 
 @pytest.mark.unit

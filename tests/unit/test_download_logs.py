@@ -171,6 +171,24 @@ def test_fetch_months_one_folder_per_month(tmp_path: Path, monkeypatch: pytest.M
         fetch_months("x", tmp_path, date(2026, 4, 1), 10, 2)
 
 
+@pytest.mark.unit
+def test_fetch_range_with_every_unit_done_starts_no_pool(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A folder whose units are all done is walked without a process pool."""
+
+    def no_pool(*a: object, **k: object) -> None:
+        """Fail: a pool for zero jobs."""
+        raise AssertionError("a pool was started")
+
+    monkeypatch.setattr(fetch, "RPC", lambda url: None)
+    monkeypatch.setattr(fetch, "check_range", lambda rpc, start, end: None)
+    monkeypatch.setattr(fetch, "Pool", no_pool)
+    manifest(tmp_path, [(0, 9, "ok"), (10, 19, "ok"), (20, 23, "ok")])
+    summary = fetch.fetch_range("x", 0, 23, 10, 4, str(tmp_path))
+    assert summary["units"] == 0 and summary["failed_units"] == 0
+
+
 def test_next_month() -> None:
     """The first day of the next month, across a year end and from a month's last day."""
     assert next_month(date(2026, 1, 31)) == date(2026, 2, 1)

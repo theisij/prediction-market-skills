@@ -115,14 +115,21 @@ LastMonth = Annotated[
     month_end_option("Last month-end to write. Default: the last complete month of trades."),
 ]
 Rpc = Annotated[str, typer.Option(help="JSON-RPC URL of a Polygon node.")]
-Workers = Annotated[int, typer.Option(help="Block units fetched in parallel.")]
+Workers = Annotated[int, typer.Option(min=1, help="Block units fetched in parallel.")]
 Connections = Annotated[
-    int, typer.Option(help="Parallel Gamma requests (threads) in the first, full download.")
+    int,
+    typer.Option(
+        min=1,
+        help="Parallel Gamma requests (threads) in the first, full download. More can mean "
+        "larger retry bursts, which the rate limiter does not space: the default suits Gamma.",
+    ),
 ]
 V1LastMonth = Annotated[
     date,
     day_option(
-        "Last month to fetch, given by any day in it (a trial: 2023-01-01).", "--last-month"
+        "Last month to fetch, given by any day in it. Applies to trades-v1 and fee-refunds only: "
+        "trades-v2 always runs from 2026-04 to the node's finalized block.",
+        "--last-month",
     ),
 ]
 SampleLast = Annotated[
@@ -135,10 +142,10 @@ SampleLast = Annotated[
 ]
 
 DOWNLOAD_STEPS = [
-    "download markets",
     "download trades-v1",
     "download fee-refunds",
     "download trades-v2",
+    "download markets",
 ]
 
 
@@ -152,7 +159,7 @@ def run_download_markets(
     with ui.stage("download markets", paths.base_dir) as run:
         files = download_markets(
             paths,
-            make_session(connections),
+            make_session(),
             datetime.now(UTC),
             end_date_min=end_date_min,
             end_date_max=end_date_max,
@@ -291,9 +298,9 @@ def main(
 ) -> None:
     """Monthly skill classification of Polymarket accounts.
 
-    Run the stages in order: **download markets**, the node downloads **download trades-v1**,
-    **trades-v2** and **fee-refunds**, **process**, **classify** (or markets, process and classify
-    with **run**). Every stage resumes where the last run stopped. See docs/guide.md.
+    Run the stages in order: **download all-data** (the node downloads **trades-v1**,
+    **fee-refunds** and **trades-v2**, then **markets**; each also runs alone), **process**,
+    **classify** (or markets, process and classify with **run**). Every stage resumes where the last run stopped. See docs/guide.md.
     """
     ui.setup_logging(verbose)
     ctx.obj = DataPaths(data_dir)
@@ -376,20 +383,21 @@ def download_all_data_command(
     end_date_min: EndDateMin = None,
     end_date_max: EndDateMax = None,
 ) -> None:
-    """Every download, in order: markets, trades-v1, fee-refunds, trades-v2, with a task list of
-    every stage and its time. Each resumes where it stopped, so a monthly run adds only what is
-    new.
+    """Every download, in order: trades-v1, fee-refunds, trades-v2, then markets, with a task
+    list of every stage and its time. Markets come last, so the market table is newer than the
+    fills. Each stage resumes where it stopped, so a monthly run adds only what is new.
 
     Needs the Polygon node: run it inside the node's Slurm job (see polygon_node/ and slurm/).
-    `--workers` applies to the three node downloads, `--connections` to markets, `--last-month` to
-    trades-v1 and fee-refunds. The single `download <source>` commands remain.
+    `--workers` applies to the three node downloads, `--connections` to markets. `--last-month`
+    applies to trades-v1 and fee-refunds only: trades-v2 always runs from 2026-04 to the node's
+    finalized block. The single `download <source>` commands remain.
     """
     paths: DataPaths = ctx.obj
     with ui.steps(DOWNLOAD_STEPS):
-        run_download_markets(paths, end_date_min, end_date_max, connections)
         run_download_trades_v1(paths, rpc, workers, last_month)
         run_download_fee_refunds(paths, rpc, workers, last_month)
         run_download_trades_v2(paths, rpc, workers)
+        run_download_markets(paths, end_date_min, end_date_max, connections)
 
 
 @process_app.callback(invoke_without_command=True)
@@ -442,15 +450,16 @@ def run_command(
     ctx: typer.Context,
     end_date_min: EndDateMin = None,
     end_date_max: EndDateMax = None,
+    connections: Connections = GAMMA_CONNECTIONS,
     last: LastMonth = None,
 ) -> None:
     """The whole pipeline but the node downloads: download markets, process, classify, with a
-    task list of every stage and its time. Run `download trades-v1`, `trades-v2` and
-    `fee-refunds` in a node job first; `process` stops at a month with missing units."""
+    task list of every stage and its time. Run `download all-data` (or `trades-v1`, `trades-v2`
+    and `fee-refunds`) in a node job first; `process` stops at a month with missing units."""
     paths: DataPaths = ctx.obj
     names = ["download markets", *PROCESS_STEPS, "classify"]
     with ui.steps(names):
-        run_download_markets(paths, end_date_min, end_date_max)
+        run_download_markets(paths, end_date_min, end_date_max, connections)
         run_process(paths)
         run_classify(paths, last)
 

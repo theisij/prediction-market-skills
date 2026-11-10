@@ -45,7 +45,7 @@ set. `-h` on any command shows its options.
 
 | Command | Reads | Writes |
 |---|---|---|
-| `pmskills download all-data` | Gamma API, Polygon node | the four below, in the order markets, trades-v1, fee-refunds, trades-v2 |
+| `pmskills download all-data` | Polygon node, Gamma API | the four below, in the order trades-v1, fee-refunds, trades-v2, markets |
 | `pmskills download markets` | Gamma API | `raw/markets/{events,markets,tags}_<stamp>.jsonl.gz` |
 | `pmskills download trades-v1` | Polygon node | `raw/trades_v1/YYYY-MM/<first>_<last>.parquet` |
 | `pmskills download trades-v2` | Polygon node | `raw/trades_v2/YYYY-MM/<first>_<last>.parquet` |
@@ -77,13 +77,18 @@ task list is printed once at the end.
 
 ### `download all-data`
 
-Runs `download markets`, `trades-v1`, `fee-refunds` and `trades-v2` in that order, with a task
-list of the four. Each layer resumes and adds only what is new, so the same command serves the
+Runs `download trades-v1`, `fee-refunds`, `trades-v2` and then `markets`, with a task list of
+the four. Markets come last so the market table is newer than the fills: a market created while
+the node downloads ran would otherwise leave its fills without a market. Each layer resumes and adds only what is new, so the same command serves the
 first download and every monthly update. It needs the Polygon node, so run it inside the node
-job's allocation (section 5); the single `download <source>` commands remain for one source.
+job's allocation (see "The full run on a Slurm cluster"); the single `download <source>` commands
+remain for one source.
 Options: `--rpc` (node URL), `--workers` (block units fetched in parallel for the three node
 downloads, default 16), `--connections` (Gamma threads for markets, default 32), `--last-month`
-(for `trades-v1` and `fee-refunds`), and the markets window `--end-date-min` and `--end-date-max`.
+(for `trades-v1` and `fee-refunds` only: `trades-v2` always runs from 2026-04 to the node's
+finalized block), and the markets window `--end-date-min` and `--end-date-max`. `pmskills run`
+takes `--connections` too. The monthly flow below stays `node_downloads.sh` and `pipeline.sbatch`;
+`all-data` is the one-command alternative when the markets download should run in the node's job.
 
 ```bash
 srun --jobid=<node job> --overlap -n1 -c32 uv run --no-sync pmskills download all-data --workers 32
@@ -92,7 +97,9 @@ srun --jobid=<node job> --overlap -n1 -c32 uv run --no-sync pmskills download al
 ### `download markets`
 
 The first run asks for every event and market id, 100 per request over `--connections` threads
-(default 32; the per-endpoint rate cap stays, so more connections do not raise the request rate).
+(default 32, at least 1). The per-endpoint rate cap spaces the requests, but the retries of the
+HTTP layer bypass it, so more connections can mean larger retry bursts; the default is right for
+Gamma.
 Later runs fetch only the records updated since the previous run, and
 always all tags. They make three passes, because a record updated while a pass pages jumps behind
 its cursor: the first pass takes minutes, the others about a minute each. Each run writes new files named by its start time and never touches old ones.
@@ -119,7 +126,7 @@ the range the run set out to fetch, so the units an interrupted run never reache
 failed too.
 
 The node ([`polygon_node/`](../polygon_node), about 7 TB) runs as a Slurm job and its RPC listens
-on its host only, so the downloads run inside the node job's allocation (section 5):
+on its host only, so the downloads run inside the node job's allocation ("The full run on a Slurm cluster"):
 
 ```bash
 sbatch slurm/node.sbatch
@@ -226,7 +233,7 @@ assessment of a person.
 ### `run`
 
 The whole pipeline but the node downloads in one command: `download markets`, `process` and
-`classify`, with their options. Run the node downloads first, in the node's allocation (section 5).
+`classify`, with their options. Run the node downloads first, in the node's allocation ("The full run on a Slurm cluster").
 
 ### `validate`
 
@@ -314,7 +321,9 @@ it resumes. A node queued behind a snapshot job that failed never starts: `scanc
 both again.
 
 Each month: stop the node (`scancel`), fetch the new part with `snapshot.sbatch`, start the node once that job has finished,
-run `node_downloads.sh <node job> trades-v2`, stop the node, then `pipeline.sbatch`. A full
+run `node_downloads.sh <node job> trades-v2`, stop the node, then `pipeline.sbatch`, whose `run`
+downloads the markets incrementally (a few minutes), after the fills. (`download all-data` inside
+the node job, then `pipeline.sbatch`, does the same and fetches the markets twice.) A full
 rebuild of the trade table, the account-event table and the classification files takes about
 12 minutes; building the market table peaked at 25 GB.
 

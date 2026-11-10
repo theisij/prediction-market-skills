@@ -74,17 +74,22 @@ class RateLimiter:
 LIMITERS: dict[str, RateLimiter] = {name: RateLimiter(rate) for name, rate in GAMMA_RATE.items()}
 
 
-def make_session(connections: int = GAMMA_CONNECTIONS) -> requests.Session:
-    """A session with a pool of `connections` that retries rate-limited and failed requests with
-    exponential backoff."""
+def gamma_adapter(connections: int = GAMMA_CONNECTIONS) -> HTTPAdapter:
+    """An HTTPS adapter with a pool of `connections` that retries rate-limited and failed
+    requests with exponential backoff. The retries bypass the rate limiter."""
     retry = Retry(
         total=GAMMA_RETRIES,
         backoff_factor=GAMMA_BACKOFF,
         status_forcelist=(429, 500, 502, 503, 504),
         respect_retry_after_header=True,
     )
+    return HTTPAdapter(max_retries=retry, pool_maxsize=connections)
+
+
+def make_session() -> requests.Session:
+    """A session with the default `gamma_adapter`."""
     session = requests.Session()
-    session.mount("https://", HTTPAdapter(max_retries=retry, pool_maxsize=connections))
+    session.mount("https://", gamma_adapter())
     return session
 
 
@@ -254,8 +259,11 @@ def download_markets(
     `end_date_min` and `end_date_max` restrict events and markets to those ending in that window,
     a small universe for development. Use a separate data folder for such runs: the next run's
     cutoff comes from the file names and does not know about the window. `connections` threads
-    fetch the id blocks of the first download; the per-endpoint rate cap holds for any number.
+    fetch the id blocks of the first download, and size the session's pool. The rate limiter
+    spaces first requests only: retries bypass it, so more connections can mean larger retry
+    bursts, and the default is right for Gamma.
     """
+    session.mount("https://", gamma_adapter(connections))
     window: Params = {
         param: f"{d.isoformat()}T00:00:00Z"
         for param, d in (("end_date_min", end_date_min), ("end_date_max", end_date_max))
