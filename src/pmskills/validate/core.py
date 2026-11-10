@@ -127,9 +127,12 @@ def fingerprint(files: Sequence[Path], code: tuple[str, ...] = ()) -> str:
         return f"{f}\0{st.st_size}\0{st.st_mtime_ns}\n".encode()
 
     h = hashlib.sha256(code_hash(code).encode())
-    with ThreadPoolExecutor(STAT_WORKERS) as pool:
+    pool = ThreadPoolExecutor(STAT_WORKERS)
+    try:
         for part in pool.map(one, sorted(files)):
             h.update(part)
+    finally:  # a file that vanished, or Ctrl-C, stops the stats still queued
+        pool.shutdown(cancel_futures=True)
     return h.hexdigest()
 
 

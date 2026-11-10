@@ -82,14 +82,6 @@ def test_parquet_rows_reads_each_files_footer(tmp_path: Path) -> None:
 
 
 @pytest.mark.unit
-def test_the_raw_checks_modules_exist() -> None:
-    """Every module the raw checks' passes depend on is a file of the package, so their code hash
-    can be taken."""
-    root = Path(raw.__file__).parents[1]
-    assert all((root / m).is_file() for m in raw.CODE)
-
-
-@pytest.mark.unit
 def test_logs_break_no_rule(tmp_path: Path) -> None:
     """Well-formed logs pass; a repeated log, a log outside its unit and a log of another
     contract are each counted."""

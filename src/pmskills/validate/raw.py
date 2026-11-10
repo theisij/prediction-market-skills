@@ -52,6 +52,7 @@ CODE = (
     "validate/raw.py",
     "validate/core.py",
     "download/logs.py",
+    "download/rpc.py",
     "contracts.py",
     "config.py",
     "paths.py",
