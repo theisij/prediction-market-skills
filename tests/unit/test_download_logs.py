@@ -2,6 +2,7 @@
 log source, the guards that keep units valid, the month grid and the manifests."""
 
 import json
+import os
 from datetime import UTC, date, datetime
 from pathlib import Path
 
@@ -28,6 +29,7 @@ from pmskills.download.logs import (
     todo,
     unit_name,
     units,
+    write_range,
 )
 from pmskills.download.rpc import RPC, RPCError
 
@@ -241,3 +243,15 @@ def test_batch_error_for_the_whole_batch(monkeypatch: pytest.MonkeyPatch) -> Non
     monkeypatch.setattr(rpc.session, "post", lambda *a, **k: Answer())
     with pytest.raises(RPCError, match="too many"):
         rpc.batch([("eth_blockNumber", [])] * 2)
+
+
+@pytest.mark.unit
+def test_write_range_leaves_an_unchanged_range(tmp_path: Path) -> None:
+    """The same range leaves _range.json as it was (its time too); a new one replaces it."""
+    f = tmp_path / "_range.json"
+    write_range(tmp_path, {"first": 1, "last": 10, "unit": 10})
+    os.utime(f, (1, 1))
+    write_range(tmp_path, {"first": 1, "last": 10, "unit": 10})
+    assert f.stat().st_mtime == 1
+    write_range(tmp_path, {"first": 1, "last": 20, "unit": 10})
+    assert json.loads(f.read_text())["last"] == 20

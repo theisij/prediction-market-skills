@@ -27,6 +27,12 @@ and each release is tagged `vX.Y.Z`.
   table bumps its number in `config.BUILD_VERSIONS`, and `process` rebuilds that table whole. An interrupted
   rebuild resumes; `status` shows the rebuilt table and those built from it as stale.
 - Fills on a market's Protocol V2 `positionIds` link to the market, so a migrated market keeps its fills (#39).
+- `pmskills validate`: PASS or FAIL checks of every layer (raw units and logs against their manifests, the trade
+  table reconciled with the raw fills, the rules of the classification files, month-to-month consistency), with
+  a JSON report in `validation/`; it exits with 1 on a failure, and `slurm/pipeline.sbatch` runs it after `run`.
+  `status` shows the last run (#55).
+- The node downloads leave a month's `_range.json` untouched when its range is unchanged, so `validate` keeps
+  the checks of the months already downloaded.
 
 ### Changed
 - `polygon_poc/` is now `polygon_node/` (the node's setup and the checks of its data) and `slurm/`, sample
@@ -54,6 +60,9 @@ and each release is tagged `vX.Y.Z`.
 ### Removed
 - `pmskills download trades` (the Polymarket subgraph through The Graph gateway), `pmskills connect` and the
   `GRAPH_API_KEY` setting: no source needs a key (#44).
+- The one-week data integrity report of `polygon_node/` and its scripts (`run_validation.sh`, the comparisons
+  with the subgraph and the wzsg dataset, `validate_months.sbatch`, `extract_week.sbatch`); `pmskills validate`
+  replaces them (#55).
 
 ### Fixed
 - `download markets`: later runs make three passes, since a record updated during a pass jumped behind the

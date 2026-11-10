@@ -1,9 +1,10 @@
-"""Command line: `pmskills download | process | classify | run | status`.
+"""Command line: `pmskills download | process | classify | validate | run | status`.
 
 Every command reads and writes under one data folder, `--data-dir` (default the repo's data/).
 Each stage runs in a `ui.stage`, which prints its inputs, its outputs and its time.
 """
 
+import json
 import math
 from datetime import UTC, date, datetime
 from importlib.metadata import version
@@ -37,6 +38,8 @@ from pmskills.process.trades import (
     process_trades,
     stale,
 )
+from pmskills.validate import CHECKS
+from pmskills.validate.core import Result, run_checks
 
 PIPELINE, INSPECT = "Pipeline", "Inspect"
 PROCESS_STEPS = ["process markets", "process trades", "process account-events"]
@@ -51,7 +54,7 @@ class PipelineOrder(TyperGroup):
 
     def list_commands(self, ctx: object) -> list[str]:
         """The command names, in pipeline order."""
-        order = ["download", "process", "classify", "run", "status"]
+        order = ["download", "process", "classify", "validate", "run", "status"]
         return sorted(self.commands, key=lambda c: order.index(c) if c in order else len(order))
 
 
@@ -408,6 +411,86 @@ def run_command(
         run_classify(paths, last)
 
 
+def print_results(report: dict, results: list[Result]) -> None:
+    """One row per check (scopes passed, failed, kept from the last run), then every failure with
+    its detail and first examples, then the run's status."""
+    table = Table(box=None, header_style="bold", pad_edge=False)
+    for column in ("check", "severity", "scopes", "pass", "fail", "kept"):
+        table.add_column(column, justify="left" if column in ("check", "severity") else "right")
+    for check in dict.fromkeys(r.check for r in results):
+        rs = [r for r in results if r.check == check]
+        fails = sum(r.status == "FAIL" for r in rs)
+        table.add_row(
+            check, rs[0].severity, str(len(rs)), str(len(rs) - fails),
+            f"[red]{fails}" if fails else "0", str(sum(r.cached for r in rs)),
+        )  # fmt: skip
+    ui.console.print(table)
+    for r in results:
+        if r.status == "FAIL":
+            tag = "accepted" if r.accepted else ("FAIL" if r.severity == "error" else "WARN")
+            ui.console.print(f"[bold red]{tag}[/] {r.check} {r.scope}: {r.detail}", highlight=False)
+            for example in r.examples[:3]:
+                ui.console.print(f"  [dim]{example}[/]", highlight=False)
+    color = "green" if report["status"] == "PASS" else "red"
+    ui.console.print(
+        f"[bold {color}]{report['status']}[/] {report['counts']['PASS']} passed, "
+        f"{report['counts']['FAIL']} failed; report validation/{report['run_id']}.json",
+        highlight=False,
+    )
+
+
+Accept = Annotated[
+    list[str] | None,
+    typer.Option(
+        "--accept",
+        help="CHECK, or CHECK:SCOPE for one scope, whose failures do not stop the run (recorded in "
+        "the report; a later run that finds the same failure keeps it accepted).",
+    ),
+]
+
+
+@app.command("validate", rich_help_panel=PIPELINE)
+def validate_command(
+    ctx: typer.Context,
+    rerun: Annotated[
+        bool,
+        typer.Option("--all", help="Check every scope again, even those passed and unchanged."),
+    ] = False,
+    accept: Accept = None,
+) -> None:
+    """Check every layer: raw downloads, trade table and classification files, each rule PASS or
+    FAIL with its numbers, into **validation/<run id>.json**. Exits 1 on a failed error check, so
+    the pipeline and the publication stop there."""
+    paths: DataPaths = ctx.obj
+    with ui.stage("validate", paths.base_dir) as run:
+        report, results = run_checks(paths, CHECKS, rerun, accept or [])
+        run.outputs = [paths.validation_dir / f"{report['run_id']}.json"]
+        print_results(report, results)
+        if report["status"] != "PASS":
+            raise typer.Exit(1)
+
+
+def validation_line(paths: DataPaths) -> str:
+    """The last validation's status, time and failures, or that none has run; stale when a
+    classification file was added, removed or changed (size or modification time) since."""
+    try:
+        report = json.loads((paths.validation_dir / "latest.json").read_text())
+        done = datetime.fromisoformat(report["finished"])
+        checked = {k: (v["size"], v["mtime_ns"]) for k, v in report["outputs"].items()}
+        failed = report["counts"]["FAIL"]
+    except (OSError, ValueError, KeyError, TypeError):
+        return "validation: [yellow]never run[/] (pmskills validate)"
+    now = {
+        f.name: (f.stat().st_size, f.stat().st_mtime_ns)
+        for f in paths.processed_dir.glob("classification_*.parquet")
+    }
+    changed = now != checked
+    color = "yellow" if changed else ("green" if report["status"] == "PASS" else "red")
+    flag = "stale: a classification file changed since" if changed else report["status"]
+    when = done.astimezone().strftime("%Y-%m-%d %H:%M")
+    return f"validation: [{color}]{flag}[/] at {when}, {failed} failed"
+
+
 def latest(files: list[Path]) -> str:
     """The date in the newest file name: the part after the last `_` and before the suffix."""
     return max(f.name.split(".")[0].split("_")[-1] for f in files) if files else ""
@@ -531,3 +614,4 @@ def status_command(ctx: typer.Context) -> None:
         rows_text = f"{rows:,}" if rows is not None else ""
         table.add_row(name, str(n), ui.size(n_bytes), rows_text, newest, flag)
     ui.console.print(table)
+    ui.console.print(validation_line(paths), highlight=False)

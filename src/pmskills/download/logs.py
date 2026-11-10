@@ -150,6 +150,18 @@ def off_grid(existing: set[str], grid: list[tuple[int, int]]) -> list[str]:
     return sorted(existing - {unit_name(a, b) for a, b in grid})
 
 
+def write_range(folder: Path, rng: dict) -> None:
+    """Write a folder's _range.json, unless it already holds `rng`: a run that adds no block leaves
+    the file, and with it the checks of the folder that `pmskills validate` keeps, untouched."""
+    f = folder / "_range.json"
+    try:
+        if json.loads(f.read_text()) == rng:
+            return
+    except (OSError, ValueError):
+        pass
+    f.write_text(json.dumps(rng))
+
+
 def fetch_range(
     url: str,
     start: int,
@@ -177,8 +189,7 @@ def fetch_range(
             f"{len(stray)} files in {out} (e.g. {stray[0]}) are not on this run's grid: "
             "rerun with the same start and unit, or use a new folder"
         )
-    with open(os.path.join(out, "_range.json"), "w") as f:
-        json.dump({"first": start, "last": end, "unit": unit}, f)
+    write_range(Path(out), {"first": start, "last": end, "unit": unit})
     jobs = [(x, y, out, source) for x, y in todo(Path(out), grid)]
     t0, n, failed = time.time(), 0, 0
     with (

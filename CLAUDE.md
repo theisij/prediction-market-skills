@@ -21,7 +21,7 @@ uv run pytest                              # tests with coverage
 uv run pytest tests/unit/test_skill.py::test_name --no-cov   # one test
 uv run pytest -m unit                      # by marker: unit, integration, regression
 PMSKILLS_REFERENCE_DIR=~/ReferenceFilesForFernando uv run pytest -m regression --no-cov   # #11, Yale: paper's reference files, full data
-uv run pmskills --help                     # the pipeline: download markets|trades-v1|trades-v2|fee-refunds, process, classify, run, status
+uv run pmskills --help                     # the pipeline: download markets|trades-v1|trades-v2|fee-refunds, process, classify, run, validate, status
 ```
 
 CI (`.github/workflows/ci.yml`) runs `uv lock --check` and the five checks above on every push and
@@ -66,7 +66,8 @@ Four stages, one module each, each reading only the previous stage's folder:
 3. **Skill test** (`skill.py`, `classify.py`): pure functions on the account-event table.
 4. **Output** → `data/processed/classification_YYYY-MM-DD.parquet`, one file per month-end from
    2023-01-31. `cli.py` (typer) exposes `pmskills download | process | classify | run | status`;
-   `ui.py` holds the display (rich progress bars on a terminal, plain log lines in Slurm logs).
+   `validate/` holds the production checks of every layer (`pmskills validate`, PASS or FAIL,
+   a JSON report in `data/validation/`), which gate a run. `ui.py` holds the display (rich progress bars on a terminal, plain log lines in Slurm logs).
    Stage code reports progress through `ui.progress`, never by printing.
 
 ## Decisions that differ from the legacy code
@@ -150,10 +151,10 @@ fill's block by timestamp (binary search on `eth_getBlockByNumber`) and read its
 `eth_getLogs` on `--rpc`, default `127.0.0.1:8545`), so the node downloads (`trades-v1`,
 `trades-v2`, `fee-refunds`) run inside the node's Slurm allocation (`srun --jobid --overlap`). Each month
 is a grid of 1000-block units anchored at its first block (16 workers fetched 38M logs in 228 s in
-the validation week); the current month stops at the node's `finalized` block, so the grid never moves and
+the week of 2026-07-13); the current month stops at the node's `finalized` block, so the grid never moves and
 later runs only add units. Only RPC clients belong in the node job: a 144 GB check there
-OOM-killed Bor and Heimdall. `decode_dir` (`polygon_node/validation/decode_dir.py`) finishes each batch of 100 unit files on its own
-(token ids, sort), since a month-wide pass needs 221 GB (May 2026, 191M logs). Exchange V2 took
+OOM-killed Bor and Heimdall. `process/fills.py` decodes one unit file at a time, since a month-wide
+pass needs 221 GB (May 2026, 191M logs). Exchange V2 took
 fills from 2026-04-03, before the cutover (7,769 fills, ~$102k); they are kept. The Hugging Face
 dataset `wzsg/polymarket-orderfilled-v2` (blocks 86,127,122 to 91,397,218) matches every fill but
 lacks 354 whole blocks of 2026-05-03 (45,883 fills; dRPC and 1RPC return our counts), and its

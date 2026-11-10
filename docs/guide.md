@@ -56,6 +56,7 @@ set. `-h` on any command shows its options.
 | `pmskills process` | | the three above, in order |
 | `pmskills classify` | `interim/account_events.parquet` | `processed/classification_YYYY-MM-DD.parquet` |
 | `pmskills run` | | `download markets`, `process` and `classify`, then a summary; not the node downloads |
+| `pmskills validate` | every layer | `validation/<run id>.json`, `validation/latest.json` |
 | `pmskills status` | file listings only | nothing |
 
 What each prints, on a terminal:
@@ -211,13 +212,50 @@ assessment of a person.
 The whole pipeline but the node downloads in one command: `download markets`, `process` and
 `classify`, with their options. Run the node downloads first, in the node's allocation (section 5).
 
+### `validate`
+
+Checks every layer and gives PASS or FAIL; it exits with 1 on a failure, so a job that runs it
+after `run` fails instead of leaving bad files to publish. Each check tests one rule on one scope
+(a month folder, a trade month, a classification file or a pair of consecutive files):
+
+| Check | Fails when |
+|---|---|
+| `raw.units` | a unit is missing, off its month's grid, failed, or differs from its manifest record (rows, SHA-256) |
+| `raw.logs` | a log is of another event or contract, malformed, outside its unit, removed, or repeated; a null field counts as breaking the rule |
+| `raw.months` | a month is missing or extra (exchange V2 fills are due up to the current month, counted from a day ago, so a node download that stopped fails), a month does not start where the last ended, or the layers cover different blocks |
+| `trades.reconcile` | the trade table month does not hold every raw fill but the parlays, or a unit is not converted |
+| `trades.rows` | a fill has a null key, a bad direction, amount, price or address, or a time outside its month; a maker fill's price is at most 1, and at most `TAKER_ABOVE_ONE_MAX` (100) taker-order records a month may be above it (23 in all now, whose USDC is what the account got) |
+| `trades.unmatched` | more than `UNMATCHED_MAX_SHARE` (0.05%) of all fills match no market (0.011% now; up to 58% in a month of 2023) |
+| `trades.unmatched_rise` | a month's share of fills of no market rises more than `UNMATCHED_MAX_RISE` (0.1 pp) over its newest accepted run, else its first passing one, so small rises add up |
+| `outputs.files` | a complete month-end has no file, a file is not of a complete month-end, or a file's columns differ |
+| `outputs.rows` | a row breaks a rule of the test: repeated account, counts, p outside its bounds, a class its numbers do not give |
+| `outputs.monotone` | an account of a file is not in the next, or has fewer fills or events there |
+| `outputs.drift` | a class share moves by more than `DRIFT_MAX_CHANGE` between consecutive files |
+
+Every check is an `error` check; a `warn` check would be reported without failing the run. A check
+that raises, or whose inputs cannot be listed or read, fails. A PASS is kept while the scope's
+input files (names, sizes and modification times; the content of files under 64 KiB, such as a
+folder's `_range.json`) and the package's code are unchanged: a monthly
+run checks the new raw months again, and the trade table and classification files, which the
+pipeline rebuilds (about 5 minutes); a first run, or one after a code change, takes about 40.
+`--all` checks everything again. `--accept CHECK` or `--accept CHECK:SCOPE` (repeatable) passes a
+run despite those failures, after you have looked at them; the report records it, and a later run
+that finds the same failure (same detail and numbers) keeps it accepted. A classification file
+that changes while the checks run fails the run (`run.outputs`).
+
+Each run writes `validation/<run id>.json` and `validation/latest.json`: the status, the commit
+(and whether the checkout had changes), the hash of the code that ran, every result with its
+numbers and up to ten examples, and the SHA-256, size and modification time of every
+classification file. `status` shows the last run, and `stale` once a classification file changed.
+
 ### `status`
 
 A table of every layer: files, size, rows (for parquet), the latest date in the file names, and
 a state: `ok`, `missing`, `stale` (an input changed after the output was built: rerun the
 stage). Rows of the raw node layers come from their manifests. The trade table is judged month
 by month, each file against its own raw files and the market table, as `process trades` decides
-what to rebuild.
+what to rebuild. A last line gives the last `validate` run: PASS or FAIL, when, and `stale`
+when a classification file is newer.
 
 ## 4. A small trial run
 
@@ -252,8 +290,7 @@ memory and time but no partition or account: add `-p` and `-A` on the `sbatch` l
 | `sbatch slurm/snapshot.sbatch <part>` | Streams PublicNode's Bor snapshot into `$NODE/bor`: the base once, the newest part every month |
 | `sbatch --dependency=afterok:<snapshot job> slurm/node.sbatch` | Installs Bor and Heimdall-v2 on first start, then serves RPC on `127.0.0.1:8545`; it refuses to start while a snapshot job runs |
 | `bash slurm/node_downloads.sh <node job>` | `download trades-v1`, `fee-refunds` and `trades-v2` inside the node's allocation (from a login node, in tmux) |
-| `sbatch slurm/pipeline.sbatch` | `pmskills run`: `download markets`, `process` and `classify`, then a summary |
-| `WZSG=<folder> sbatch --export=ALL slurm/validate_months.sbatch RAW OUT` | The checks of the exchange V2 fills (see [`polygon_node/`](../polygon_node)) |
+| `sbatch slurm/pipeline.sbatch` | `pmskills run`, then `pmskills validate`; the job fails, and Slurm mails you, when a check fails |
 
 The first full run: the snapshot (about 3 hours for each of its two files), the node, then
 `node_downloads.sh`. The full `download trades-v1` took about 2.5 hours with `--workers 32`

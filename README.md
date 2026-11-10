@@ -170,12 +170,13 @@ uv run pmskills download fee-refunds
 uv run pmskills download trades-v2
 uv run pmskills process
 uv run pmskills classify
+uv run pmskills validate
 uv run pmskills status
 ```
 
 The three trade and refund download commands require the Polygon node and run inside its Slurm job in our setup. Run `trades-v1` and `fee-refunds` for the initial historical download, then `trades-v2` for monthly updates.
 
-Each stage reports its inputs, progress, outputs, and execution time; repeated runs resume from where processing stopped. `pmskills run` executes the stages **except** the three node-based downloads. Classification output is written to `data/processed/classification_YYYY-MM-DD.parquet`; `pmskills status` reports completed and stale work.
+Each stage reports its inputs, progress, outputs, and execution time; repeated runs resume from where processing stopped. `pmskills run` executes the stages **except** the three node-based downloads. Classification output is written to `data/processed/classification_YYYY-MM-DD.parquet`; `pmskills validate` checks every layer and exits non-zero on a failure ([guide](docs/guide.md#validate)); `pmskills status` reports completed and stale work and the last validation.
 
 See [`docs/guide.md`](docs/guide.md) for all CLI options, data sources, a trial run, a complete Slurm workflow, and troubleshooting.
 
@@ -193,7 +194,7 @@ sbatch --dependency=afterok:$J slurm/node.sbatch
 # Run the node downloads once the node job is running.
 bash slurm/node_downloads.sh <node job id>
 
-# Download markets, process data, and classify accounts.
+# Download markets, process data, classify accounts, and validate.
 sbatch slurm/pipeline.sbatch
 ```
 
@@ -204,7 +205,7 @@ sbatch slurm/pipeline.sbatch
 | Path | Contents |
 | --- | --- |
 | [`docs/guide.md`](docs/guide.md) | CLI reference, sources, small and full runs, Slurm instructions, and troubleshooting |
-| [`polygon_node/`](polygon_node) | Self-hosted Polygon node setup, hardware requirements, and validation; see the [data integrity report](polygon_node/DATA_INTEGRITY_REPORT.md) |
+| [`polygon_node/`](polygon_node) | Self-hosted Polygon node setup, hardware requirements, and chain checks |
 | [`slurm/`](slurm) | Example Slurm jobs for the Polygon node and processing pipeline |
 | [`src/pmskills/cli.py`](src/pmskills/cli.py) | `pmskills` command-line interface |
 | [`src/pmskills/download/`](src/pmskills/download) | Gamma API and Polygon log downloads |

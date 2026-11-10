@@ -61,22 +61,17 @@ then `sbatch slurm/pipeline.sbatch`.
 | `bor_config.toml` | Bor's configuration: full node, PBSS and pebble (the snapshot's layout), RPC on localhost. |
 | `fetch.py` | Downloads one large file over many parallel HTTP range requests, to a file or streamed to stdout. |
 | `unlz4.py` | Decompresses the snapshot's LZ4 stream, so no `lz4` binary is needed. |
-| `validation/` | The integrity checks of the extracted logs, and their results for one week. |
-| `DATA_INTEGRITY_REPORT.md` | That week (2026-07-13 to 2026-07-20, 38.1M exchange V2 fills): complete, no duplicates, decoded correctly, reproducible, and the chain data authentic against the roots Polygon's validators committed to Ethereum. |
+| `validation/` | Chain checks: receipts against each block's `receiptsRoot` (`chain.py`), and block hashes against the checkpoint roots Polygon's validators commit to Ethereum (`canonical.py`). |
 | `tests/` | Tests of the checks, on fixtures. They need packages CI does not install (below). |
 
 ## Checks of the data
 
-- `slurm/validate_months.sbatch` runs the file checks on every month of `download trades-v2` and
-  compares the fills with the Hugging Face dataset
-  [`wzsg/polymarket-orderfilled-v2`](https://huggingface.co/datasets/wzsg/polymarket-orderfilled-v2)
-  (set `WZSG` to its folder). Our fills match it field for field to its last block, except 354
-  blocks of 2026-05-03 that it lacks and two public RPCs confirm.
-- `slurm/extract_week.sbatch` and `validation/run_validation.sh` reproduce the week of the
-  integrity report: two independent extractions, the chain checks and the comparisons.
+- `pmskills validate` checks every downloaded and built file in production (see
+  [the guide](../docs/guide.md#validate)); the chain checks above are run by hand until they move into `pmskills validate --deep` (#66).
+  `chain.py --decoded` reads decoded fills that no remaining script builds; #66 gives it its input.
 - The tests:
 
   ```bash
-  uv run --with eth-abi --with pycryptodome --with rlp --with trie --with lz4 \
+  uv run --with pycryptodome --with rlp --with trie --with lz4 \
       pytest polygon_node/tests --no-cov -p no:cacheprovider
   ```

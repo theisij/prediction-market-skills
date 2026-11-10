@@ -79,6 +79,18 @@ TRADES_V2_FIRST_MONTH: date = date(2026, 4, 1)
 NODE_UNIT: int = 1000
 NODE_WORKERS: int = 16
 
+# Thresholds of the data checks (validate/). The trade table fails when more than
+# UNMATCHED_MAX_SHARE of its fills are of no market (0.011% on 2026-11-09), and a month fails when
+# its share rises by more than UNMATCHED_MAX_RISE over its last passing result. Between consecutive
+# classification files of at least DRIFT_MIN_ACCOUNTS accounts each, no class's share of the
+# accounts may move by more than DRIFT_MAX_CHANGE.
+UNMATCHED_MAX_SHARE: float = 0.0005
+UNMATCHED_MAX_RISE: float = 0.001
+# A month may have this many taker-order records priced above 1 (at most 10 a month to 2026-11).
+TAKER_ABOVE_ONE_MAX: int = 100
+DRIFT_MIN_ACCOUNTS: int = 100_000
+DRIFT_MAX_CHANGE: float = 0.05
+
 # Version of the code that builds each interim layer, recorded in interim/_versions/<layer> when
 # a rebuild of the layer starts (`paths.start_rebuild`). A code change that alters a layer's output bumps its number here, and `process`
 # rebuilds that layer whole; later layers follow because their inputs are then newer.
