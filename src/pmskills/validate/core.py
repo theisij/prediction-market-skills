@@ -331,7 +331,7 @@ def run_checks(
     for r in results:
         r.accepted = r.status == "FAIL" and (accepts(accept, r) or accepted_before(paths, r))
     finished = datetime.now(UTC)
-    run_id = started.strftime("%Y%m%dT%H%M%S%fZ")
+    run_id = f"{started:%Y%m%dT%H%M%S%fZ}-{os.getpid()}"  # runs at once, as node_validate.sh starts
     report = {
         "run_id": run_id,
         "status": "FAIL" if any(r.blocking for r in results) else "PASS",

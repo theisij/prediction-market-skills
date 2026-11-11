@@ -102,6 +102,9 @@ and each release is tagged `vX.Y.Z`.
   those months. An accepted `raw.deep` from before this change needs `--accept` once more (its numbers now
   list the months), as may a failure of `outputs.monotone` or `trades.unmatched`, whose examples came in no fixed
   order.
+- Each validation report is named by its start time and process id: two `validate --deep --month` runs that
+  `slurm/node_validate.sh` started in the same microsecond wrote one file, so one month's deep results were lost
+  and `raw.deep` failed on it until that month ran again.
 - `raw.months` accepts the current month's `trades_v2` folder on the first day of a month, when the download may
   already have made it.
 - `deep.receipts` compares the stored logs with the receipts the header commits to: when the root matches with the

@@ -2,6 +2,7 @@
 
 import json
 import os
+from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
@@ -211,6 +212,44 @@ def test_an_accepted_failure_with_other_examples_or_of_the_runner_blocks_again(
     examples[0] = "account 0xb"
     assert run_checks(paths, check[:1])[0]["status"] == "FAIL"
     assert run_checks(paths, check[1:])[0]["status"] == "FAIL"
+
+
+@pytest.mark.unit
+def test_runs_started_at_once_keep_their_own_reports(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Two deep runs of different months started in the same microsecond, as node_validate.sh's
+    can be, write two reports, and each month's result stays the newest of its scope."""
+    paths = DataPaths(tmp_path)
+    now = datetime(2026, 11, 11, 17, 18, 43, 189029, tzinfo=UTC)
+
+    class Frozen(datetime):
+        """`datetime` whose `now` is `now`."""
+
+        @classmethod
+        def now(cls, tz: object = None) -> datetime:  # type: ignore[override]
+            """The frozen time."""
+            return now
+
+    monkeypatch.setattr(core, "datetime", Frozen)
+    check = [
+        Check(
+            "t.ok",
+            "error",
+            lambda p: {"a/2026-08": [], "a/2026-11": []},
+            lambda p, s: Outcome(True, s),
+        )
+    ]
+    for pid, month in ((101, "2026-11"), (102, "2026-08")):
+        monkeypatch.setattr(core.os, "getpid", lambda pid=pid: pid)
+        run_checks(paths, check, rerun=True, month=month, latest=False)
+    assert len(list(paths.validation_dir.glob("2*.json"))) == 2
+    assert {
+        s: core.newest_results(paths)[("t.ok", s)]["detail"] for s in ("a/2026-08", "a/2026-11")
+    } == {
+        "a/2026-08": "a/2026-08",
+        "a/2026-11": "a/2026-11",
+    }
 
 
 @pytest.mark.unit
