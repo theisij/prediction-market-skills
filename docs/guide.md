@@ -274,10 +274,10 @@ and classification files, which the pipeline rebuilds (a few minutes); a first r
 change to the raw checks' code, takes about 15.
 `--all` checks everything again. `--accept CHECK` or `--accept CHECK:SCOPE` (repeatable) passes a
 run despite those failures, after you have looked at them; the report records it, and a later run
-that finds the same failure (same detail, numbers and examples) keeps it accepted. An accepted `raw.deep`
-covers the months it lists whatever their files hold later (`raw.units` still checks each file against its
-manifest record). A classification file
-that changes while the checks run fails the run (`run.outputs`).
+that finds the same failure (same detail, numbers and examples, the examples in any order) keeps it
+accepted. An accepted `raw.deep` covers the months it lists whatever their files hold later
+(`raw.units` still checks each file against its manifest record). A classification file that
+changes while the checks run fails the run (`run.outputs`).
 
 #### `validate --deep`
 

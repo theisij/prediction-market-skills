@@ -79,6 +79,7 @@ def test_an_accepted_gate_failure_covers_only_its_months(tmp_path: Path) -> None
     month(paths, "trades_v1", "2024-02", 120)
 
     def deep_month(m: str, ok: bool) -> None:
+        """Record the deep checks of month `m` as passed (`ok`) or failed."""
         checks = [
             Check(c.id, c.severity, c.scopes, lambda p, s: Outcome(ok, "chain" if ok else "lost"))
             for c in deep.DEEP_CHECKS

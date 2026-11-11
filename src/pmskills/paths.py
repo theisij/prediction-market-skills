@@ -3,6 +3,7 @@
 import math
 import os
 import time
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import date
 from pathlib import Path
@@ -10,15 +11,16 @@ from pathlib import Path
 from pmskills.config import BUILD_VERSIONS
 
 
-def default_data_dir(package_file: Path, cwd: Path) -> Path:
+def default_data_dir(package_file: Path, cwd: Callable[[], Path] = Path.cwd) -> Path:
     """The command line's default base directory: data/ of the repo when the package runs from a
-    checkout (`package_file` is src/pmskills/<module>.py beside pyproject.toml), else data/ in
-    `cwd`, as an installed package must not keep its data inside its environment."""
+    checkout (`package_file` is src/pmskills/<module>.py beside pyproject.toml), else data/ in the
+    working folder (`cwd()`, read only then), as an installed package must not keep its data
+    inside its environment."""
     checkout = package_file.resolve().parents[2]
-    return (checkout if (checkout / "pyproject.toml").exists() else cwd) / "data"
+    return (checkout if (checkout / "pyproject.toml").exists() else cwd()) / "data"
 
 
-DEFAULT_DATA_DIR: Path = default_data_dir(Path(__file__), Path.cwd())
+DEFAULT_DATA_DIR: Path = default_data_dir(Path(__file__))
 
 
 def sql_path(path: Path) -> str:

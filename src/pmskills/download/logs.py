@@ -146,6 +146,16 @@ def check_range(rpc: RPC, start: int, end: int) -> str | None:
     return None
 
 
+def answers(url: str) -> bool:
+    """Whether the node at `url` answers a call: a run whose units keep failing stops only when it
+    does not."""
+    try:
+        RPC(url).call("eth_blockNumber", [])
+    except Exception:  # noqa: BLE001 - any failure is no answer
+        return False
+    return True
+
+
 def off_grid(existing: set[str], grid: list[tuple[int, int]]) -> list[str]:
     """Existing unit files that are not units of the current grid (another start block or unit size)."""
     return sorted(existing - {unit_name(a, b) for a, b in grid})
@@ -178,8 +188,9 @@ def fetch_range(
     once it is written.
 
     Raises ValueError, before fetching anything, if the node cannot serve the range or `out` holds
-    units of another grid; RuntimeError once twice `workers` units in a row have failed, as when
-    the node went down (the failures are in the manifest, so a rerun fetches them).
+    units of another grid; RuntimeError once twice `workers` units in a row have failed and the
+    node does not answer, as when it went down (the failures are in the manifest, so a rerun
+    fetches them).
     """
     if why := check_range(RPC(url), start, end):
         raise ValueError(why)
@@ -221,11 +232,13 @@ def fetch_range(
             failed += rec["status"] != "ok"
             streak = streak + 1 if rec["status"] != "ok" else 0
             on_unit(rec)
-            if streak >= 2 * workers:  # each unit spends ~2 min failing: stop rather than go on
-                raise RuntimeError(
-                    f"{streak} units in a row failed ({rec['error']}): is the node up? "
-                    "A rerun fetches the failed units"
-                )
+            if streak >= 2 * workers:  # each unit spends minutes failing: stop if the node is down
+                if not answers(url):
+                    raise RuntimeError(
+                        f"{out}: {streak} units in a row failed ({rec['error']}) and the node does "
+                        "not answer: is it up? A rerun fetches the failed units"
+                    )
+                streak = 0  # the node is up: these blocks fail, not the node, so go on
     dt = time.time() - t0
     return {
         "workers": workers,

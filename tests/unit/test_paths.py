@@ -164,7 +164,9 @@ def test_default_data_dir_is_the_checkouts_or_the_working_folders(tmp_path: Path
     repo = tmp_path / "repo"
     (repo / "src" / "pmskills").mkdir(parents=True)
     (repo / "pyproject.toml").touch()
-    assert default_data_dir(repo / "src/pmskills/paths.py", tmp_path) == repo / "data"
+    assert default_data_dir(repo / "src/pmskills/paths.py", lambda: tmp_path) == repo / "data"
     site = tmp_path / "venv/lib/python3.12/site-packages/pmskills"
     site.mkdir(parents=True)
-    assert default_data_dir(site / "paths.py", tmp_path / "work") == tmp_path / "work" / "data"
+    assert (
+        default_data_dir(site / "paths.py", lambda: tmp_path / "work") == tmp_path / "work" / "data"
+    )

@@ -76,7 +76,7 @@ Without `--extra deep` (as CI installs), pyright reports the deep checks' import
    ```bash
    uv lock --check
    uv run ruff check src/ tests/ polygon_node/
-   uv run ruff format --check src/ tests/
+   uv run ruff format --check src/ tests/ polygon_node/
    uv run pyright src/
    uv run vulture
    uv run pytest

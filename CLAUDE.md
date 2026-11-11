@@ -15,7 +15,7 @@ Open work is in the GitHub issues (`gh issue view <n>`), each with its definitio
 ```bash
 uv sync                                    # install, test and lint groups included
 uv run ruff check src/ tests/ polygon_node/   # lint
-uv run ruff format --check src/ tests/     # format check
+uv run ruff format --check src/ tests/ polygon_node/   # format check
 uv run pyright src/                        # type check
 uv run vulture                             # dead code in src/pmskills and polygon_node (config in pyproject.toml)
 uv run pytest                              # tests with coverage

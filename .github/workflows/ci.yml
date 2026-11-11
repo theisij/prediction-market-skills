@@ -46,7 +46,7 @@ jobs:
         run: uv run ruff check --output-format=github src/ tests/ polygon_node/
 
       - name: Ruff format check
-        run: uv run ruff format --check src/ tests/
+        run: uv run ruff format --check src/ tests/ polygon_node/
 
       - name: Type check (pyright)
         run: uv run pyright src/

@@ -290,7 +290,10 @@ def test_a_log_in_an_uncommitted_last_receipt_fails(
     extra = fill(115, 7) | {"transactionHash": "0x" + "ee" * 32}
 
     class Uncommitted(FakeNode):
+        """A node whose block 115 holds a receipt its header does not commit to."""
+
         def receipts(self, n: int) -> list[dict]:
+            """The block's receipts, with one more in block 115."""
             out = super().receipts(n)
             if n != 115:
                 return out
@@ -299,6 +302,7 @@ def test_a_log_in_an_uncommitted_last_receipt_fails(
             return [*out, last]
 
         def call(self, method: str, params: list) -> Any:
+            """The node's answer; block 115's header has the root of the receipts without it."""
             h = super().call(method, params)
             if method == "eth_getHeaderByNumber" and int(params[0], 16) == 115:
                 h["receiptsRoot"] = chain.receipts_root(super().receipts(115))

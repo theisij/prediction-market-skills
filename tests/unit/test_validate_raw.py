@@ -1,7 +1,7 @@
 """Tests of the raw download checks: units against their manifest, the logs, the months."""
 
 import json
-from datetime import date
+from datetime import UTC, date, datetime
 from pathlib import Path
 from typing import Any
 
@@ -116,11 +116,25 @@ def test_a_null_field_breaks_its_rules(tmp_path: Path) -> None:
     ) == (1, 1, 1)
 
 
+def clock(monkeypatch: pytest.MonkeyPatch, now: datetime) -> None:
+    """Freeze the checks' clock at `now`."""
+
+    class Frozen(datetime):
+        """`datetime` whose `now` is `now`."""
+
+        @classmethod
+        def now(cls, tz: object = None) -> datetime:  # type: ignore[override]
+            """The frozen time."""
+            return now
+
+    monkeypatch.setattr(raw, "datetime", Frozen)
+
+
 @pytest.fixture
 def window(monkeypatch: pytest.MonkeyPatch) -> None:
     """A sample of three months: exchange V1 fills and fee refunds in 2024-01 and 2024-02,
     exchange V2 fills from 2024-02 to the current month, 2024-03."""
-    monkeypatch.setattr(raw, "this_month", lambda: date(2024, 3, 1))
+    clock(monkeypatch, datetime(2024, 3, 2, 12, tzinfo=UTC))
     monkeypatch.setattr(raw, "SAMPLE_START", date(2024, 1, 1))
     monkeypatch.setattr(raw, "TRADES_V1_LAST_DAY", date(2024, 2, 10))
     monkeypatch.setattr(raw, "TRADES_V2_FIRST_MONTH", date(2024, 2, 1))
@@ -170,7 +184,7 @@ def test_a_new_month_folder_passes_on_its_first_day(
     though not yet required; a folder of a later month still fails."""
     paths = DataPaths(tmp_path)
     months(paths)
-    monkeypatch.setattr(raw, "now_month", lambda: date(2024, 4, 1))
+    clock(monkeypatch, datetime(2024, 4, 1, 0, 30, tzinfo=UTC))
     month(paths, "trades_v2", "2024-04", 160)
     assert raw.check_months(paths, "all").ok
     month(paths, "trades_v2", "2024-05", 180)
@@ -186,5 +200,5 @@ def test_a_download_that_stopped_fails(tmp_path: Path, monkeypatch: pytest.Monke
     paths = DataPaths(tmp_path)
     months(paths)
     assert len(raw.month_scopes(paths)) == 6
-    monkeypatch.setattr(raw, "this_month", lambda: date(2024, 4, 1))
+    clock(monkeypatch, datetime(2024, 4, 2, tzinfo=UTC))
     assert "trades_v2: no month 2024-04" in raw.check_months(paths, "all").examples

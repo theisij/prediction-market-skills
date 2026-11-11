@@ -190,34 +190,70 @@ def test_fetch_range_with_every_unit_done_starts_no_pool(
     assert summary["units"] == 0 and summary["failed_units"] == 0
 
 
-def test_fetch_range_stops_when_every_unit_fails(
+def fake_pool(status: str) -> type:
+    """A stand-in for `multiprocessing.Pool` that starts no process: every unit's record has
+    `status`, "ok" or "failed" (as when the node refuses connections)."""
+
+    class FakePool:
+        """The pool: runs no `fetch_unit`, yields one record per unit in order."""
+
+        def __init__(self, *a: object) -> None:
+            """Ignore the pool's arguments."""
+
+        def __enter__(self) -> "FakePool":
+            """The pool itself."""
+            return self
+
+        def __exit__(self, *a: object) -> None:
+            """Nothing to close."""
+
+        def imap_unordered(self, fn: object, jobs: list) -> object:
+            """Each unit's record."""
+            for a, b, _, _ in jobs:
+                rec = {"first": a, "last": b, "status": status}
+                yield rec | ({"logs": 0} if status == "ok" else {"error": "ConnectionError()"})
+
+    return FakePool
+
+
+def offline_run(monkeypatch: pytest.MonkeyPatch, status: str, node_up: bool = False) -> None:
+    """Run `fetch_range` with no node: every unit's record has `status`, and the node answers its
+    probe when `node_up`."""
+    monkeypatch.setattr(fetch, "RPC", lambda url: None)
+    monkeypatch.setattr(fetch, "check_range", lambda rpc, start, end: None)
+    monkeypatch.setattr(fetch, "Pool", fake_pool(status))
+    monkeypatch.setattr(fetch, "answers", lambda url: node_up)
+
+
+@pytest.mark.unit
+def test_fetch_range_stops_when_the_node_is_down(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """With the node down, the run stops after twice `workers` failed units in a row instead of
     failing every unit of the month; the failures are in the manifest, for the next run."""
-
-    class DeadPool:
-        """A pool whose every unit fails, as when the node refuses connections."""
-
-        def __init__(self, *a: object) -> None:
-            pass
-
-        def __enter__(self) -> "DeadPool":
-            return self
-
-        def __exit__(self, *a: object) -> None:
-            pass
-
-        def imap_unordered(self, fn: object, jobs: list) -> object:
-            for a, b, _, _ in jobs:
-                yield {"first": a, "last": b, "status": "failed", "error": "ConnectionError()"}
-
-    monkeypatch.setattr(fetch, "RPC", lambda url: None)
-    monkeypatch.setattr(fetch, "check_range", lambda rpc, start, end: None)
-    monkeypatch.setattr(fetch, "Pool", DeadPool)
+    offline_run(monkeypatch, "failed")
     with pytest.raises(RuntimeError, match="4 units in a row failed"):
         fetch.fetch_range("x", 0, 99, 10, 2, str(tmp_path))
     assert [r["status"] for r in fetch.latest_records(tmp_path).values()] == ["failed"] * 4
+
+
+@pytest.mark.unit
+def test_fetch_range_goes_on_while_the_node_answers(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Units that fail on a node that answers (blocks it cannot serve) do not stop the run: every
+    unit is tried and counted failed."""
+    offline_run(monkeypatch, "failed", node_up=True)
+    assert fetch.fetch_range("x", 0, 99, 10, 2, str(tmp_path))["failed_units"] == 10
+
+
+@pytest.mark.unit
+def test_answers_is_whether_the_node_replies(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A node that returns a block number answers; one whose call raises does not."""
+    monkeypatch.setattr(fetch, "RPC", lambda url: FakeNode(limit=10))
+    assert fetch.answers("x")
+    monkeypatch.setattr(fetch, "RPC", lambda url: UnitNode(down=True))
+    assert not fetch.answers("x")
 
 
 @pytest.mark.unit
@@ -226,26 +262,7 @@ def test_a_run_after_a_cut_off_record_keeps_its_own_records(
 ) -> None:
     """The run after a kill ends the cut-off line before it appends, so its first record is not
     glued to it and lost."""
-
-    class OkPool:
-        """A pool whose every unit succeeds."""
-
-        def __init__(self, *a: object) -> None:
-            pass
-
-        def __enter__(self) -> "OkPool":
-            return self
-
-        def __exit__(self, *a: object) -> None:
-            pass
-
-        def imap_unordered(self, fn: object, jobs: list) -> object:
-            for a, b, _, _ in jobs:
-                yield {"first": a, "last": b, "status": "ok", "logs": 0}
-
-    monkeypatch.setattr(fetch, "RPC", lambda url: None)
-    monkeypatch.setattr(fetch, "check_range", lambda rpc, start, end: None)
-    monkeypatch.setattr(fetch, "Pool", OkPool)
+    offline_run(monkeypatch, "ok")
     (tmp_path / "_manifest.jsonl").write_text('{"first": 0, "la')
     fetch.fetch_range("x", 0, 19, 10, 2, str(tmp_path))
     assert sorted(fetch.latest_records(tmp_path)) == [unit_name(0, 9), unit_name(10, 19)]
@@ -258,9 +275,11 @@ class UnitNode:
     url, bytes_in = "fake", 0
 
     def __init__(self, down: bool = False) -> None:
+        """A node that is up, or `down`."""
         self.down, self.latencies = down, []
 
     def call(self, method: str, params: list) -> list[dict]:
+        """The unit's two logs, or a refused connection."""
         self.latencies.append(0.5)
         if self.down:
             raise ConnectionError("refused")
@@ -270,6 +289,7 @@ class UnitNode:
         ]
 
     def batch(self, calls: list[tuple[str, list]]) -> list[dict]:
+        """The headers asked for, each with the timestamp 0x65."""
         return [{"number": p[0], "timestamp": "0x65"} for _, p in calls]
 
 
@@ -307,6 +327,7 @@ def test_fetch_unit_records_a_failure_and_writes_no_file(
     assert os.listdir(tmp_path) == []
 
 
+@pytest.mark.unit
 def test_a_manifest_line_cut_off_is_skipped(tmp_path: Path) -> None:
     """A record cut off mid-write, and the record appended after it on the same line, are skipped,
     so their units count as not fetched; the records before them stand."""
