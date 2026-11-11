@@ -178,6 +178,42 @@ def test_an_accepted_failure_stays_accepted_while_it_is_the_same(tmp_path: Path)
 
 
 @pytest.mark.unit
+def test_an_accepted_failure_with_other_examples_or_of_the_runner_blocks_again(
+    tmp_path: Path,
+) -> None:
+    """A failure with the same detail and numbers but other examples is a different failure (the
+    same examples in another order are not); a failure of the runner itself (scopes not listed, no
+    fingerprint) is never carried over."""
+    paths = DataPaths(tmp_path)
+    examples = ["account 0xa", "account 0xc"]
+
+    def same_counts(p: DataPaths, scope: str) -> Outcome:
+        """Two accounts gone, with the current `examples`."""
+        return Outcome(False, "2 accounts gone", {"gone": 2}, list(examples))
+
+    def broken(p: DataPaths) -> dict[str, list[Path]]:
+        """Scopes that cannot be listed."""
+        raise ValueError("bad file name")
+
+    def fine(p: DataPaths, s: str) -> Outcome:
+        """A pass, never reached."""
+        return Outcome(True, "fine")
+
+    check = [
+        Check("t.gone", "error", lambda p: {"a": []}, same_counts),
+        Check("t.list", "error", broken, fine),
+    ]
+    assert run_checks(paths, check, accept=["t.gone", "t.list"])[0]["status"] == "PASS"
+    _, results = run_checks(paths, check[:1])
+    assert results[0].accepted  # the same failure
+    examples.reverse()
+    assert run_checks(paths, check[:1])[1][0].accepted  # the same examples, in another order
+    examples[0] = "account 0xb"
+    assert run_checks(paths, check[:1])[0]["status"] == "FAIL"
+    assert run_checks(paths, check[1:])[0]["status"] == "FAIL"
+
+
+@pytest.mark.unit
 def test_a_classification_file_changed_during_the_run_fails(tmp_path: Path) -> None:
     """A file rewritten while the checks run fails the run, as the report would pair a PASS with
     content no check read."""

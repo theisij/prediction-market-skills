@@ -1,7 +1,6 @@
 """Put the node's scripts on sys.path.
 
-Run from the repo root (lz4 is not a dependency, and these tests are not in CI):
-    uv run --with lz4 pytest polygon_node/tests --no-cov -p no:cacheprovider
+They run with the package's tests (`uv run pytest`, in CI too); lz4 is in the test group.
 """
 
 import importlib.util

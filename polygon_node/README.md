@@ -50,6 +50,13 @@ scancel <node job id>
    `fee-refunds` about 30 minutes, and a month of `trades-v2` a few minutes. Finished units are
    skipped, so the monthly update only fetches new exchange V2 fills.
 
+   "The node's host only" does not mean private: any job of another user on the same compute
+   node reaches `127.0.0.1`. The RPC has no authentication and serves the `debug` namespace
+   (the deep checks need `debug_getRawReceipts`), which can rewind the chain (`debug_setHead`)
+   and write profile files wherever the job's user can write; Bor's gRPC port (`127.0.0.1:3131`)
+   is open the same way. On a shared cluster, run the node job on a host of its own
+   (`sbatch --exclusive`, or a partition that does not share nodes).
+
 Each month: a new snapshot (stop the node first), the node, `node_downloads.sh <job> trades-v2`,
 then `sbatch slurm/pipeline.sbatch`.
 
@@ -61,7 +68,7 @@ then `sbatch slurm/pipeline.sbatch`.
 | `bor_config.toml` | Bor's configuration: full node, PBSS and pebble (the snapshot's layout), RPC on localhost. |
 | `fetch.py` | Downloads one large file over many parallel HTTP range requests, to a file or streamed to stdout. |
 | `unlz4.py` | Decompresses the snapshot's LZ4 stream, so no `lz4` binary is needed. |
-| `tests/` | Tests of the snapshot tools. They need `lz4`, which CI does not install (below). |
+| `tests/` | Tests of the snapshot tools, run with the package's (`uv run pytest`, and in CI). |
 
 ## Checks of the data
 
@@ -75,8 +82,4 @@ then `sbatch slurm/pipeline.sbatch`.
   match two public Polygon RPCs and the roots on Ethereum. Run it after the downloads, inside the
   node's allocation: `bash slurm/node_validate.sh <node job>` (`uv sync --extra deep` once).
   `validate` fails, and `publish` refuses, while a month lacks its passes.
-- The tests of the snapshot tools:
-
-  ```bash
-  uv run --with lz4 pytest polygon_node/tests --no-cov -p no:cacheprovider
-  ```
+- The tests of the snapshot tools run with the package's: `uv run pytest polygon_node/tests --no-cov`.

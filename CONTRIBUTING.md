@@ -19,7 +19,9 @@ pipeline is in [docs/guide.md](docs/guide.md). Open work is tracked in the GitHu
 | `CHANGELOG.md` | Changes to the code, by semantic version (below). |
 | `CHANGELOG_DATA.md` | Changes to the classification files: coverage, columns, and anything that changes existing files. |
 | `pyproject.toml`, `uv.lock`, `.python-version` | The package, its pinned environment, and the ruff, pytest, coverage and pyright settings. |
-| `.github/workflows/ci.yml` | The checks run on every push and pull request to `main`. |
+| `SECURITY.md` | How to report a vulnerability privately. |
+| `.github/workflows/ci.yml` | The checks run on every push and pull request to `main`, on Python 3.11 and 3.12. |
+| `.github/dependabot.yml` | Weekly pull requests that bump the pinned actions and the locked dependencies. |
 
 ### Folders
 
@@ -28,14 +30,16 @@ pipeline is in [docs/guide.md](docs/guide.md). Open work is tracked in the GitHu
 | `src/pmskills/` | The package, one module per pipeline stage (below). |
 | `tests/` | The tests, mirroring the package: `unit/` (fast, synthetic data) and `regression/` (the paper's classification, on the full data). |
 | `docs/guide.md` | The user guide: install, every command, the output columns, the full run on a Slurm cluster, troubleshooting. |
-| `polygon_node/` | The Polygon node the fills come from: its setup and the checks of its chain data. |
+| `docs/architecture.md` | For changing the code: where each behaviour lives and which tests cover it, what must change together, how to add a check or a column. |
+| `polygon_node/` | The Polygon node the fills come from: its setup, and tests of its scripts that run with the package's. |
 | `slurm/` | Sample Slurm jobs for the node and the pipeline; site-specific settings go in `slurm/site.sh` (git-ignored). |
 | `documentation/figures/` | Figures used by the README. |
 | `data/raw/`, `data/interim/`, `data/processed/` | Written by the pipeline, never committed. |
 
 ### The package
 
-The pipeline has four stages; each reads only the previous stage's folder.
+The pipeline has four stages; each reads only the previous stage's folder. [docs/architecture.md](docs/architecture.md)
+maps each behaviour to its function and tests.
 
 | Module | Stage |
 |---|---|
@@ -47,6 +51,8 @@ The pipeline has four stages; each reads only the previous stage's folder.
 | `process/markets.py`, `process/trades.py`, `process/account_events.py` | The market, trade and account-event tables → `data/interim/`. |
 | `skill.py`, `classify.py` | The skill test and the four classes: pure functions on the account-event table. |
 | `monthly.py` | One classification file per month-end → `data/processed/`. |
+| `validate/` | The checks of every layer (`pmskills validate`), which gate the upload; `--deep` checks the raw months against the chain. |
+| `publish.py` | The upload of the classification files and the dataset card to Hugging Face. |
 | `cli.py`, `ui.py` | The `pmskills` command and its display (progress bars on a terminal, plain log lines in batch jobs). |
 
 ## Setup
@@ -54,10 +60,11 @@ The pipeline has four stages; each reads only the previous stage's folder.
 ```bash
 git clone https://github.com/theisij/prediction-market-skills.git
 cd prediction-market-skills
-uv sync                     # the package plus the test and lint groups
+uv sync --extra deep        # the package, the test and lint groups, and the deep checks' libraries
 ```
 
 Run everything through `uv run`, so the project's environment is used rather than whatever Python is active.
+Without `--extra deep` (as CI installs), pyright reports the deep checks' imports as missing and their tests skip.
 
 ## How to make a change
 
@@ -68,12 +75,13 @@ Run everything through `uv run`, so the project's environment is used rather tha
 4. **Run the checks locally**; CI runs the same ones and all must pass before merging:
    ```bash
    uv lock --check
-   uv run ruff check src/ tests/
-   uv run ruff format --check src/ tests/
+   uv run ruff check src/ tests/ polygon_node/
+   uv run ruff format --check src/ tests/ polygon_node/
    uv run pyright src/
    uv run vulture
    uv run pytest
    ```
+   While working, run the tests of one module: `uv run pytest tests/unit/test_skill.py --no-cov`.
 5. **Run it on real data** when the change touches the output. Full-data runs (the trades download, the
    processing, the monthly files and the regression test) run as batch jobs on a Slurm cluster
    (`slurm/`), not on a laptop. For a quick check, use a small window into a scratch folder:

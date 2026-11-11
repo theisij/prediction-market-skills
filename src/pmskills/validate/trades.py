@@ -199,7 +199,7 @@ def unmatched_by_month(files: list[Path]) -> pl.DataFrame:
             unmatched="unmatched",
             share=pl.col("unmatched") / pl.col("rows"),
         )
-        .sort("share", descending=True)
+        .sort(["share", "month"], descending=[True, False])  # ties in a fixed order
     )
 
 

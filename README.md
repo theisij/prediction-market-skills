@@ -6,7 +6,7 @@ This repository implements the skill test in [Gómez-Cram, Guo, Jensen, and Kung
 
 A classification is produced for each month-end beginning **January 31, 2023**. Each snapshot includes accounts that traded at least one market resolved by that date; unresolved markets are excluded.
 
-**Resources:** [Classification data (Hugging Face)](TODO-huggingface-url) · [Citable data releases (Zenodo)](TODO-zenodo-url) · [User guide](docs/guide.md) · [Data changelog](CHANGELOG_DATA.md) · [Paper](https://papers.ssrn.com/sol3/papers.cfm?abstract_id=6617059)
+**Resources:** [Classification data (Hugging Face)](TODO-huggingface-url) · [User guide](docs/guide.md) · [Data changelog](CHANGELOG_DATA.md) · [Paper](https://papers.ssrn.com/sol3/papers.cfm?abstract_id=6617059)
 
 > **Research use:** These labels are statistical classifications of trading records, not assessments of individual people. See [Licenses and terms](#licenses-and-terms) before redistributing or using the data.
 
@@ -24,7 +24,7 @@ A classification is produced for each month-end beginning **January 31, 2023**. 
 
 ## Get the classification data
 
-Monthly classification files are published on [Hugging Face](TODO-huggingface-url), with DOI-backed releases on [Zenodo](TODO-zenodo-url). Files are named `classification_YYYY-MM-DD.parquet`; the series begins with `classification_2023-01-31.parquet`.
+Monthly classification files are published on [Hugging Face](TODO-huggingface-url), with a DOI for citation. Files are named `classification_YYYY-MM-DD.parquet`; the series begins with `classification_2023-01-31.parquet`.
 
 Read a snapshot directly with [Polars](https://pola.rs/):
 
@@ -82,7 +82,7 @@ Raw and interim storage requirements increase with each monthly update. See the 
 
 ## Methodology
 
-The procedure separates an account's realized trading performance from what could arise under a no-skill benchmark. For each account, let $e$ index events and $k$ index trades within an event. Write $q_k$ for shares, $d_k = +1$ for a buy and $-1$ for a sell, $Y_k \in \{0,1\}$ for the realized outcome, and $p_k$ for the trade price. Actual PnL is
+The procedure separates an account's realized trading performance from what could arise under a no-skill benchmark. For each account, let $e$ index events and $k$ index trades within an event. Write $q_k$ for shares, $d_k = +1$ for a buy and $-1$ for a sell, $Y_k$ for the token's payoff (1 or 0; 0.5 each when a market resolves 50-50), and $p_k$ for the trade price. Actual PnL is
 
 $$
 \text{Actual PnL} = \sum_e \sum_{k \in e} q_k d_k (Y_k - p_k).
@@ -158,7 +158,7 @@ uv run pmskills status
 
 The three trade and refund download commands require the Polygon node and run inside its Slurm job in our setup. Run `trades-v1` and `fee-refunds` for the initial historical download, then `trades-v2` for monthly updates.
 
-Each stage reports its inputs, progress, outputs, and execution time; repeated runs resume from where processing stopped. `pmskills run` executes the stages **except** the three node-based downloads. Classification output is written to `data/processed/classification_YYYY-MM-DD.parquet`; `pmskills validate` checks every layer and exits non-zero on a failure ([guide](docs/guide.md#validate)); `pmskills status` reports completed and stale work and the last validation.
+Each stage reports its inputs, progress, outputs, and execution time; repeated runs resume from where processing stopped (except the first full markets download, which restarts). `pmskills run` executes the stages **except** the three node-based downloads. Classification output is written to `data/processed/classification_YYYY-MM-DD.parquet`; `pmskills validate` checks every layer and exits non-zero on a failure ([guide](docs/guide.md#validate)); `pmskills status` reports completed and stale work and the last validation.
 
 See [`docs/guide.md`](docs/guide.md) for all CLI options, data sources, a complete Slurm workflow, and troubleshooting.
 
@@ -186,6 +186,7 @@ sbatch slurm/pipeline.sbatch
 | Path | Contents |
 | --- | --- |
 | [`docs/guide.md`](docs/guide.md) | CLI reference, sources, full runs, Slurm instructions, and troubleshooting |
+| [`docs/architecture.md`](docs/architecture.md) | Where each behaviour lives in the code, and how to change it |
 | [`polygon_node/`](polygon_node) | Self-hosted Polygon node setup, hardware requirements, and chain checks |
 | [`slurm/`](slurm) | Example Slurm jobs for the Polygon node and processing pipeline |
 | [`src/pmskills/cli.py`](src/pmskills/cli.py) | `pmskills` command-line interface |
@@ -194,6 +195,7 @@ sbatch slurm/pipeline.sbatch
 | [`src/pmskills/skill.py`](src/pmskills/skill.py) | Randomization test and p-value computation |
 | [`src/pmskills/classify.py`](src/pmskills/classify.py) | Account-label assignment |
 | [`src/pmskills/monthly.py`](src/pmskills/monthly.py) | Monthly classification snapshots |
+| [`src/pmskills/validate/`](src/pmskills/validate) | Checks of every layer, which gate publication |
 | [`CHANGELOG.md`](CHANGELOG.md) | Code changes |
 | [`CHANGELOG_DATA.md`](CHANGELOG_DATA.md) | Changes to published datasets |
 | [`CONTRIBUTING.md`](CONTRIBUTING.md) | Repository structure and contribution guidance |

@@ -120,8 +120,8 @@ def test_scan_ids_finds_every_record(caplog: pytest.LogCaptureFixture) -> None:
     with caplog.at_level("INFO"):
         got = list(markets.scan_ids(session, "markets", top))  # type: ignore[arg-type]
     assert [r["id"] for r in got] == ["0", "3", "4", "7"]
-    blocks = [p for _, p in session.calls if "id" in p]
-    assert [b["id"] for b in blocks] == [["0", "1"], ["2", "3"], ["4", "5"], ["6", "7"]]
+    blocks = [p for _, p in session.calls if "id" in p]  # in the order the threads sent them
+    assert sorted(b["id"] for b in blocks) == [["0", "1"], ["2", "3"], ["4", "5"], ["6", "7"]]
     assert all(b["closed"] == "any" for b in blocks)
     assert "markets id blocks: 4/4 (100%), 4 records" in caplog.text
 

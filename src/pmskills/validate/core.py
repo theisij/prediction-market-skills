@@ -3,8 +3,9 @@
 A check has an id, a severity and, for each scope (a month folder, a month, a file), the input
 files the scope reads. A FAIL of an `error` check blocks the pipeline, unless the run accepts it
 (`--accept CHECK` or `--accept CHECK:SCOPE`), which the report records; a later run that finds the
-same failure (same detail and numbers) keeps it accepted, so an accepted failure does not block
-every later run. A FAIL of a `warn` check is reported only. A check that
+same failure (same detail, numbers and examples, the examples in any order) keeps it accepted,
+so an accepted failure does not block every later run; a failure of the runner itself (inputs
+that cannot be read) is never carried over. A FAIL of a `warn` check is reported only. A check that
 raises fails, so a crash never passes for a PASS.
 
 A PASS is kept for its scope while it is the newest result of its check and scope in the reports,
@@ -222,10 +223,15 @@ def baseline(paths: DataPaths, check: str, scope: str) -> dict | None:
 
 def accepted_before(paths: DataPaths, result: Result) -> bool:
     """Whether the newest accepted failure of the result's check and scope is this same failure:
-    the same detail and numbers."""
+    the same detail, numbers and examples (in any order), so another failure with the same counts is not
+    accepted. A failure of the runner (no fingerprint: the scopes or inputs could not be read, or
+    the classification files changed during the run) is never carried over."""
+    if not result.fingerprint:
+        return False
     for r in results_of(paths, result.check, result.scope):
         if r.get("accepted"):
-            return (r.get("detail"), r.get("observed")) == (result.detail, result.observed)
+            same = (r.get("detail"), r.get("observed"), sorted(r.get("examples") or []))
+            return same == (result.detail, result.observed, sorted(result.examples))
     return False
 
 

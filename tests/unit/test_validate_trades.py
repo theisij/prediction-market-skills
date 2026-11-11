@@ -85,6 +85,28 @@ def test_rows_follow_the_rules(paths: DataPaths) -> None:
 
 
 @pytest.mark.unit
+@pytest.mark.parametrize(
+    ("rule", "column", "row", "value"),
+    [
+        ("null_key", "fee", 0, None),
+        ("negative_amount", "shares", 1, -1.0),
+        ("bad_address", "counterparty", 2, "0x12"),
+        ("non_finite", "usdc", 1, float("inf")),
+    ],
+)
+def test_each_row_rule_counts_its_row(
+    paths: DataPaths, rule: str, column: str, row: int, value: object
+) -> None:
+    """One fill broken in one field fails the month, counted under its rule."""
+    f = trades.month_file(paths, "2024-01")
+    df = pl.read_parquet(f)
+    col = pl.when(pl.int_range(pl.len()) == row).then(pl.lit(value, df.schema[column]))
+    df.with_columns(col.otherwise(pl.col(column)).alias(column)).write_parquet(f)
+    out = trades.check_rows(paths, "2024-01")
+    assert not out.ok and out.observed[rule] == 1
+
+
+@pytest.mark.unit
 def test_unmatched_share_is_limited(paths: DataPaths, monkeypatch: pytest.MonkeyPatch) -> None:
     """One fill of the table's four matches no market: over the limit, under a limit of one half;
     its month comes first in the examples."""

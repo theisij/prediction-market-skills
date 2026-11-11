@@ -7,14 +7,15 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 Monthly skill classification of Polymarket accounts, using the skill test of Gómez-Cram, Guo,
 Jensen and Kung (2026), "Prediction Market Accuracy: Crowd Wisdom or Informed Minority?".
 `README.md` holds the data, the output columns, the skill test and the quickstart; read it first.
+`docs/architecture.md` maps each behaviour to its function and tests, and lists the changes that must go together.
 Open work is in the GitHub issues (`gh issue view <n>`), each with its definition of done.
 
 ## Commands
 
 ```bash
 uv sync                                    # install, test and lint groups included
-uv run ruff check src/ tests/              # lint
-uv run ruff format --check src/ tests/     # format check
+uv run ruff check src/ tests/ polygon_node/   # lint
+uv run ruff format --check src/ tests/ polygon_node/   # format check
 uv run pyright src/                        # type check
 uv run vulture                             # dead code in src/pmskills and polygon_node (config in pyproject.toml)
 uv run pytest                              # tests with coverage
@@ -29,8 +30,8 @@ uv run pmskills publish                    # upload new or changed classificatio
 srun --jobid=<node job> --overlap -n1 -c32 uv run --no-sync pmskills download all-data --workers 32 --connections 32   # trades-v1, fee-refunds, trades-v2, then markets, inside the node's allocation
 ```
 
-CI (`.github/workflows/ci.yml`) runs `uv lock --check` and the five checks above on every push and
-pull request to `main`.
+CI (`.github/workflows/ci.yml`) runs `uv lock --check` and the five checks above on Python 3.11 and 3.12,
+on every push and pull request to `main`.
 
 Always go through `uv run`. On the maintainers' machine conda `base` is active, so bare `python`, `pytest` and
 `ruff` are conda's. The repo and `.venv` live in iCloud-synced `~/Documents`, and iCloud sets the

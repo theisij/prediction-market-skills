@@ -192,9 +192,11 @@ def check_logs(paths: DataPaths, scope: str) -> Outcome:
     )
 
 
-def this_month() -> date:
-    """The first day of the UTC month of a day ago: the latest month whose first unit must be in."""
-    return (datetime.now(UTC) - timedelta(days=1)).date().replace(day=1)
+def this_month(lag: timedelta = timedelta(days=1)) -> date:
+    """The first day of the UTC month of `lag` ago. With the default day, the latest month whose
+    first unit must be in; with no lag, the current month, whose folder may already exist on its
+    first day (the download makes it once a whole unit is final)."""
+    return (datetime.now(UTC) - lag).date().replace(day=1)
 
 
 def expected_months(layer: str) -> list[str]:
@@ -227,8 +229,11 @@ def check_months(paths: DataPaths, scope: str) -> Outcome:
     for layer in LAYERS:
         dirs = month_dirs(paths, layer)
         want = expected_months(layer)
+        allowed = (
+            {*want, f"{this_month(timedelta(0)):%Y-%m}"} if layer == "trades_v2" else set(want)
+        )
         problems += [f"{layer}: no month {m}" for m in want if m not in dirs]
-        problems += [f"{layer}: month {m} is outside its months" for m in dirs if m not in want]
+        problems += [f"{layer}: month {m} is outside its months" for m in dirs if m not in allowed]
         ranges[layer] = {}
         for month, d in dirs.items():
             if not (d / "_range.json").exists():
