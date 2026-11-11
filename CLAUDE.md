@@ -1,246 +1,45 @@
-# CLAUDE.md
+# Project guidance for Claude Code
 
-This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
+`pmskills` reconstructs Polymarket trades from Gamma market metadata and Polygon contract logs, applies an event-level skill test, and publishes monthly account classifications. Start with the [README](README.md) for the method, [command guide](docs/guide.md) for operations, and [architecture](docs/architecture.md) for module ownership and changes that span modules.
 
-## What this is
+## Work in this repository
 
-Monthly skill classification of Polymarket accounts, using the skill test of Gómez-Cram, Guo,
-Jensen and Kung (2026), "Prediction Market Accuracy: Crowd Wisdom or Informed Minority?".
-`README.md` holds the data, the output columns, the skill test and the quickstart; read it first.
-`docs/architecture.md` maps each behaviour to its function and tests, and lists the changes that must go together.
-Open work is in the GitHub issues (`gh issue view <n>`), each with its definition of done.
+- Keep changes focused. Follow existing code patterns and update the relevant documentation in the same change.
+- Treat the CLI and generated data formats as public interfaces. There is no stable Python API. Record user-visible code changes in [CHANGELOG.md](CHANGELOG.md) and changes to published data in [CHANGELOG_DATA.md](CHANGELOG_DATA.md).
+- Use `uv run` for project commands. Run small checks locally; use the Slurm jobs in `slurm/` for full data runs and node operations. Keep site-specific settings in ignored `slurm/site.sh`.
+- Keep secrets in environment variables. Do not add credentials to code, scripts, logs, or generated files.
+- Use `paths.DataPaths` for data paths and `paths.sql_path` when inserting a path into DuckDB SQL. Stage code reports progress through `ui.progress`.
+- Prefer Polars, DuckDB, or numba for data processing. Add type hints, docstrings, and tests that would catch a real output error. See [CONTRIBUTING.md](CONTRIBUTING.md) for the full workflow.
 
-## Commands
+## Common commands
 
 ```bash
-uv sync                                    # install, test and lint groups included
-uv run ruff check src/ tests/ polygon_node/   # lint
-uv run ruff format --check src/ tests/ polygon_node/   # format check
-uv run pyright src/                        # type check
-uv run vulture                             # dead code in src/pmskills and polygon_node (config in pyproject.toml)
-uv run pytest                              # tests with coverage
-uv run pytest tests/unit/test_skill.py::test_name --no-cov   # one test
-uv run pytest -m unit                      # by marker: unit, integration, regression
-PMSKILLS_REFERENCE_DIR=<folder of the paper's reference files> uv run pytest -m regression --no-cov   # #11, full data
-uv run pmskills --help                     # the pipeline: download markets|trades-v1|trades-v2|fee-refunds|all-data, process, classify, run, validate, status
-uv run pmskills validate                   # production pass/fail checks of every layer; exits 1 on failure; reports in data/validation/
-uv sync --extra deep                       # the libraries of validate --deep (pycryptodome, rlp, trie); CI installs them
-bash slurm/node_validate.sh <node job>     # validate --deep (#66): the raw folders against the chain, inside the node's allocation, month by month
-uv run pmskills publish                    # upload new or changed classification files and the card to Hugging Face (#64); needs a PASS and HF login or HF_TOKEN; --dry-run
-srun --jobid=<node job> --overlap -n1 -c32 uv run --no-sync pmskills download all-data --workers 32 --connections 32   # trades-v1, fee-refunds, trades-v2, then markets, inside the node's allocation
+uv sync --extra deep
+uv lock --check
+uv run ruff check src/ tests/ polygon_node/
+uv run ruff format --check src/ tests/ polygon_node/
+uv run pyright src/
+uv run vulture
+uv run pytest
+uv run pytest tests/unit/test_skill.py --no-cov
+uv run pmskills --help
 ```
 
-CI (`.github/workflows/ci.yml`) runs `uv lock --check` and the five checks above on Python 3.11 and 3.12,
-on every push and pull request to `main`.
+The regression tests require the paper's reference files:
 
-Always go through `uv run`. On the maintainers' machine conda `base` is active, so bare `python`, `pytest` and
-`ruff` are conda's. The repo and `.venv` live in iCloud-synced `~/Documents`, and iCloud sets the
-macOS `hidden` flag on `.pth` files, which Python skips. pytest is unaffected (`pythonpath = ["src"]`);
-if `uv run python -c "import pmskills"` fails, run
-`chflags nohidden .venv/lib/python3.12/site-packages/*.pth`.
+```bash
+PMSKILLS_REFERENCE_DIR=<reference directory> uv run pytest -m regression --no-cov
+```
 
-`download all-data` is the one-command alternative to the single `download <source>` commands. The
-documented monthly flow is `slurm/node_downloads.sh`, then `slurm/pipeline.sbatch`. `run` leaves out
-the node downloads.
+The `deep` extra supplies dependencies for `validate --deep`. CI runs the lock, lint, format, type, dead-code, and test checks. See the [guide](docs/guide.md) for pipeline commands and Slurm order.
 
-## How to run things
+## Data and correctness rules
 
-- Small checks and unit tests run locally through `uv run`. Full-data builds, benchmarks and the
-  node run as Slurm jobs from `slurm/`; nothing heavy on a login node.
-- Partitions and accounts are site-specific: pass `sbatch -p/-A`, or put them in the ignored
-  `slurm/site.sh` (sourced by `slurm/env.sh`); never write them into the repo.
-- Order of the jobs (`docs/guide.md`, "The full run on a Slurm cluster"): snapshot, node, node
-  downloads (`slurm/node_downloads.sh <node job>`, `srun --jobid --overlap` inside the node's
-  allocation; only RPC clients belong in the node job), the deep checks
-  (`slurm/node_validate.sh <node job>`, capped at 16 GB), then `slurm/pipeline.sbatch`
-  (`pmskills run`, then `pmskills validate`, then `pmskills publish`).
-- No multi-TB downloads without the user's approval.
+- Node downloads populate `raw/trades_v1/`, `raw/trades_v2/`, and `raw/fee_refunds/`. `pmskills run` downloads markets, processes data, and classifies accounts; it does not fetch node logs. Validation gates publication, and deep validation checks raw months against the chain.
+- A classification file includes an event on the markets resolved by that file's month-end. Still-open markets are excluded. `n_events` counts distinct events.
+- Accounts are proxy wallet addresses. The four labels are `skilled`, `lucky`, `unlucky`, and `anti-skilled`; there is no separate market-maker label.
+- PnL and the skill test are gross of fees. Fees are reported separately. PnL is summed in integer nano-dollars, and deterministic sign draws are keyed by account, event, and draw number. The p-value is the mid-p of exact counts, ties included; the 0.05 and 0.95 class cutoffs are strict and compared on integer counts.
+- Exchange V1 fees are net of fee-module refunds. Exchange V2 fees are recorded as charged. ExchangeV3 parlay fills are excluded from the trade table; migrated markets can join by `positionIds`.
+- Rebuilding a cached layer after a change to its output requires a `config.BUILD_VERSIONS` bump. Keep the trade-month rebuild rule in `process/trades.py` and `cli.trade_table_state` aligned. Update `monthly.COLUMNS`, `validate/outputs.SCHEMA`, the README and guide when changing output columns.
 
-### Parallelism knobs
-
-- Node downloads: `--workers` (default `config.NODE_WORKERS`, 16; `node_downloads.sh` passes 32;
-  64 was slower, as the node is bound by its disk reads; timings in `docs/guide.md`).
-- Markets: `--connections` (default `config.GAMMA_CONNECTIONS`, 32; the first, full download only;
-  `run` takes it too, from #68). The per-endpoint rate cap (`config.GAMMA_RATE`) stays.
-- Processing: DuckDB and Polars use every core of the allocation, so size `-c` in the sbatch
-  scripts (`pipeline.sbatch` asks for 32; a full rebuild of the trade table wants `-c 64`).
-
-## Layout
-
-- `src/pmskills/` is the package.
-- "Legacy" is the paper's research code (pandas notebooks and the `pmlib` package), which the
-  package reproduces. It left the repo after e29daf9 (read it with
-  `git show e29daf9:legacy_code/skill_test/pmlib/data.py`); docstrings cite its functions by
-  module, such as `pmlib/data.py` `load_trades`.
-- `data/raw/`, `data/interim/`, `data/processed/` are generated by the pipeline and never committed.
-- `tests/` mirrors the package.
-
-## Pipeline
-
-Four stages, one module each, each reading only the previous stage's folder:
-
-1. **Download** → `data/raw/`: markets and events from the Gamma API; and from our Polygon node
-   (`download/logs.py`, one folder per month, one file per 1000-block unit) the exchange V1 and V2
-   trades (`OrderFilled` logs, `raw/trades_v1/YYYY-MM/`, `raw/trades_v2/YYYY-MM/`) and the exchange
-   V1 fee refunds (`raw/fee_refunds/YYYY-MM/`). Raw data is stored as it arrives and never modified; runs resume
-   from a checkpoint and extend from the last stored timestamp.
-2. **Process** → `data/interim/`: market table, trade table (one row per fill, one file per month,
-   DuckDB for the scan and the join to the markets; each raw log unit is decoded once
-   (`process/fills.py`) into `interim/trades_v1|v2/`, which the month builds read) and the account-event table (one row per
-   account and event). The account-event table is the input to the test and the source of every
-   output column. The market table and each trade-table month are rebuilt only when an input is
-   newer (`paths.is_current`; a month file is dated by the start of its build, so raw files landing
-   during it count next run); the account-event table is always rebuilt. A code change that alters
-   a layer's output bumps its number in `config.BUILD_VERSIONS`, which rebuilds that layer whole;
-   `process --force` rebuilds everything. A rebuild first writes `interim/_versions/<layer>`, and
-   files not newer than it are stale, so an interrupted rebuild resumes (`paths.start_rebuild`).
-   Rebuilds and month builds are dated by the file system's clock (`paths.fs_now`).
-3. **Skill test** (`skill.py`, `classify.py`): pure functions on the account-event table.
-4. **Output** → `data/processed/classification_YYYY-MM-DD.parquet`, one file per month-end from
-   2023-01-31. `cli.py` (typer) exposes `pmskills download | process | classify | validate | publish | run | status`;
-   `validate/` holds the production checks of every layer (`pmskills validate`, PASS or FAIL,
-   a JSON report in `data/validation/`), which gate a run; `validate --deep` (`validate/chain.py`,
-   `canonical.py`, `deep.py`) checks each raw month (headers and checkpoints once a month, receipts
-   per folder) against the node's headers and receipts and against public RPCs and the Ethereum
-   checkpoints, and `validate` fails (`raw.deep`) while a month lacks its passes. A PASS
-   depends only on its scope's files and the code its check uses (`validate/source.py`); one with `recheck` (blocks past the newest
-   checkpoint) is run again by the next deep run. `ui.py` holds the display (rich progress bars on a terminal, plain log lines in Slurm logs).
-   Stage code reports progress through `ui.progress`, never by printing.
-
-## Decisions that differ from the legacy code
-
-These are settled; do not reintroduce the legacy behaviour.
-
-- Each file applies the paper's market rule at its own month-end (#32): an event enters on its
-  markets resolved by that date, and markets still open are left out. The account-event table has
-  one row per account, event and month of market resolution; an event's rows share its draws, and
-  `n_events` counts distinct events (`skill._counts`). Legacy applied the rule once, at 2025-12-31.
-- The account id is the `maker` address of the fill records (the user's proxy wallet), not the
-  legacy integer id mappings.
-- No market-maker class. Legacy `classify.py` labels market makers first; here they go through the
-  test like any other account. The four classes are `skilled`, `lucky`, `unlucky`, `anti-skilled`.
-- Each sign draw is a deterministic function of (account, event, draw number). Legacy `make_flips`
-  draws from one `RandomState` stream in the row order of the account-event table, so adding rows
-  changes every draw. `skill.py` hashes the key with splitmix64 in UInt64 Polars arithmetic, not
-  `Expr.hash`, which may change between Polars versions.
-- PnLs are summed as integer multiples of 1e-9 dollars (`PNL_SCALE`), not as floats: each fill's
-  PnL is rounded to nano-dollars, the account-event table holds the event sums as Int64
-  `pnl_nano`, and the skill test sums those. Float sums depend on thread and
-  engine order (two DuckDB builds differed for 8.6M of 153M event PnLs; 0.2% of accounts changed
-  counts between Polars engines), and exact sums count ties that cancel in exact arithmetic
-  (e.g. 0.1 + 0.2 − 0.3). This replaces the legacy `|PnL| < 1e-9` zero rule.
-- No train/test event split; that was for the paper's persistence analysis.
-- PnL and the test are gross of fees, as in the paper (no fees in its sample); `fees` is a column
-  of its own (#40). Exchange V1 fees are the `OrderFilled` log's charged fee (in tokens on a buy, valued
-  at the fill price) less the fee modules' `FeeRefunded` refunds, fetched from our node: the 2026
-  module's by (transaction, order hash); the 2023-2025 module's, which has no order hash, by
-  (transaction, account, fee asset), split over those fills by fee. Exchange V2 fees are pUSD set
-  at match time.
-- ExchangeV3 parlay fills (token module 03) are left out of the trade table until a decision on
-  parlays (#41).
-
-## Legacy details worth porting
-
-Where the legacy code made a deliberate numerical choice, keep it:
-
-- Maker PnL per fill is `direction × shares × (outcome − price)`; direction is +1 when the maker
-  pays USDC (buys the token). Exchange V2 logs carry the maker's `side` instead of asset ids:
-  BUY (0) gives makerAmount pUSD (6 decimals, like USDC) for takerAmount tokens, SELL the reverse. `pmlib/data.py` `load_trades`, `link_trades`.
-- A fill is a taker order when its `taker` is one of the two exchange contracts (CTF and NegRisk,
-  addresses in `pmlib/config.py`; `contracts.EXCHANGES_V1` here); for exchange V2, one of
-  `contracts.EXCHANGES_V2`.
-- Trade amounts are cast to Float64 before summing (Float32 sums lose up to 1.6%).
-- The actual PnL is summed exactly like the simulated ones, so ties are detected; p is the mid-p
-  `(gt + 0.5 eq) / N`, clipped to `[2^-(E+1), 1 − 2^-(E+1)]` (`pmlib/skill.py` `pvalues`).
-- The 0.05 and 0.95 cutoffs are strict and evaluated on integer counts
-  (`10 (2 gt + eq) < N`), so floating point cannot decide boundary accounts
-  (`pmlib/classify.py` `skill_flags`, `exact=True`).
-
-The Gamma API changed since the legacy download: `/events` and `/markets` reject offsets above a few
-thousand, so `download/markets.py` uses `/events/keyset` and `/markets/keyset` (cursor
-`after_cursor`, 100 per page). These return only protocol v1 records unless asked for
-`version=v1&version=v2`, and `/markets/keyset` hides closed markets unless `closed` is given.
-There is no filter for a missing end date, so the first download requests every id in blocks of
-100 (`closed=any`, 32 connections, each endpoint capped below its documented rate); later runs
-page by `updatedAt` in `GAMMA_PASSES` passes: Gamma rewrites `updatedAt` in batches, a record updated
-mid-pass jumps behind the cursor (the 2026-11-02 run missed 12,138 open markets this way), and there
-is no `updated_at_min` filter to page oldest first. Gamma's responses sit in CloudFront for 300 s
-(`x-cache`, `age` headers), so a repeated URL returns the same page; each pass adds a `nocache` value
-the API ignores. The live spec is at
-`https://gamma-api.polymarket.com/openapi.json`. The list endpoints leave out inactive markets
-(`active: false`), even when asked by id or with `active=false`; only `/markets/{id}` returns them.
-The legacy `/markets` download missed them too, so the market universe is the markets file, as in
-legacy `load_markets`. Events embed full copies of these markets (97k, 282 with trades, $2.7M
-volume in the 2026-10-21 download) if they are ever wanted.
-
-`download trades-v1` reads exchange V1 `OrderFilled` logs (topic `0xd0a08e8c…`, the CTF and NegRisk
-exchanges) from our node with the fetcher of exchange V2 (`LOG_SOURCES` in `contracts.py`); the
-converted units have the columns the subgraph's typed days had (plus the log's key, `block_number` and
-`log_index`, for `trades.reconcile`), so the month build is unchanged. It
-replaced the Polymarket subgraph through The Graph gateway (#44), which billed per request, needed a
-key and had one indexer left (Ellipfra; StakeSquid down since about May 2026). The node's fills
-match the subgraph's field for field (1.20B), but the subgraph lacks 13 blocks of 2026-04-03
-(85,059,618 to 85,059,631 but for 85,059,630; 2,813 fills, $43k; dRPC and 1RPC return our counts).
-Bor keeps no transaction index, so `eth_getTransactionReceipt` returns null on our node: find a
-fill's block by timestamp (binary search on `eth_getBlockByNumber`) and read its logs with
-`eth_getLogs`.
-
-`download/logs.py` reads the logs from our own Polygon node (Bor + Heimdall, `polygon_node/`, jobs in `slurm/`;
-`eth_getLogs` on `--rpc`, default `127.0.0.1:8545`), so the node downloads (`trades-v1`,
-`trades-v2`, `fee-refunds`) run inside the node's Slurm allocation (`srun --jobid --overlap`). Each month
-is a grid of 1000-block units anchored at its first block (16 workers fetched 38M logs in 228 s in
-the week of 2026-07-13); the current month stops at the node's `finalized` block, so the grid never moves and
-later runs only add units. Only RPC clients belong in the node job: a 144 GB check there
-OOM-killed Bor and Heimdall. `process/fills.py` decodes one unit file at a time, since a month-wide
-pass needs 221 GB (May 2026, 191M logs). Exchange V2 took
-fills from 2026-04-03, before the cutover (7,769 fills, ~$102k); they are kept. The Hugging Face
-dataset `wzsg/polymarket-orderfilled-v2` (blocks 86,127,122 to 91,397,218) matches every fill but
-lacks 354 whole blocks of 2026-05-03 (45,883 fills; dRPC and 1RPC return our counts), and its
-`builder` and `metadata` fields are zero to early May. `0xe333…` is ExchangeV3, the exchange of
-Polymarket's "Protocol V2" (proxy; github.com/Polymarket/polymarket-v2-external), same
-`OrderFilled`. The top byte of its token ids is the module: 01 binary, 02 neg-risk, 03
-combinatorial (parlays, from June 2026, in no Gamma market; dropped in `fills.v2_fills`). Its
-binary markets (Gamma `version: v2`, test from October 2026) link by `clobTokenIds`, and markets
-migrated to it by `positionIds` (#39). Polymarket announced, tentatively, that new markets would move to it from
-2026-11-02, but on 2026-11-04 only 394 of the 1,200 newest open markets were `v2`. Since 2026-05-28 it has registered
-markets for migration on its modules (`MigrationConditionRegistered`; 2,755,187 up to 2026-11-04, including every market
-in our table whose `positionIds` differ from `clobTokenIds` and 1,011,660 of the 1,315,059 created in October).
-Registering does not move a market, and no date for moving existing ones is public. Gamma's `positionIds` match the
-registered ids for all 2,740,992 such markets, and `getLegacyPositionId` returned `clobTokenIds[i]` on 120 sampled
-markets of both modules. 13 wallets have migrated positions (`PositionMigrated`, 2.44M shares), and no fill is on a
-registered position id up to 2026-11-04 (#52). Its fills on ordinary markets are verified against their pUSD and PositionManager
-transfers (#38): a BUY pays `makerAmountFilled` plus the fee for `takerAmountFilled` tokens, a SELL gives
-`makerAmountFilled` tokens for `takerAmountFilled` less the fee, and the taker order's fill has the exchange as
-`taker`. That holds on both implementations that have carried such fills: `0x641b…` (the published source) and, since
-2026-10-28 18:22 UTC, `0x862f…` `MigratableExchange` (on Sourcify, not in the repo; same settlement and `OrderFilled`,
-plus orders signed for exchange V2). No fill under such an order has been seen yet (#52). 14,445 binary fills of
-2026-09-15 to 2026-10-15 ($36k, 98% between two wallets) are on tokens in no market and look like test trading. `download fee-refunds` uses the same fetcher with the `fee_refunded`
-log source (`LOG_SOURCES`; topic only, no address filter), for the months of exchange V1 fills
-(2023-01 to 2026-04).
-
-"V2" means three things at Polymarket; never write a bare "V2":
-- **Exchange V1 / exchange V2** (Polymarket: "CLOB V2"): the exchange contracts trades settle on.
-  Exchange V2 went live 2026-04-28 ~11:00 UTC; the V1 exchanges have emitted no `OrderFilled`
-  since, so V1 sources (the legacy subgraph `81Dm16…`) end there. V2 fills carry `side` and one
-  `tokenId`, and fees are set at match time.
-- **Gamma market version** (`version=v1|v2` on events and markets): a protocol and oracle label,
-  unrelated to the exchange; most markets created after the cutover are still `v1`.
-- **Data API v2**: a REST API version, not used here.
-
-## Code conventions
-
-- Speed first: Polars (lazy by default), DuckDB or numba, whichever is fastest for the job; memory on
-  Yale is not a constraint. The skill test sums its draws in a numba kernel (`skill._counts`). No
-  pandas in new code.
-- Type hints and a docstring on every function.
-- Paths come from one paths object; no relative path strings, no `os.chdir`. A path goes into
-  DuckDB SQL through `paths.sql_path` (quotes doubled), never quoted by hand.
-- Secrets come from environment variables only; nothing in the repo holds a key.
-- Every new function comes with a unit test.
-
-## Keep it clean
-
-Keep the repo clean, modular and small. jkp-data has grown a single large `aux_functions.py` and a
-test suite full of low-value tests; this repo must do better. Before adding anything, check whether
-the code could be cleaner, more modular or less bloated: one module per stage, small functions with
-one job, and tests that would catch a real error in the output.
+Use [architecture](docs/architecture.md) for the source and test map. Check the actual implementation and tests before changing numerical rules or data-source handling; historical research notes belong in issues and changelogs, not in this file.

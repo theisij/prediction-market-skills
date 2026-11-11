@@ -1,21 +1,10 @@
-# Guide to the `pmskills` command line
+# `pmskills` command-line guide
 
-`pmskills` runs the pipeline from the terminal. It has four stages, each reading only the previous
-stage's folder:
+`pmskills` downloads Polymarket market data and Polygon logs, builds trade and account-event tables, classifies accounts, validates the results, and publishes monthly files. Its data directory contains `raw/`, `interim/`, `processed/`, and `validation/`.
 
-```
-download markets ─────┐
-download trades-v1 ───┤
-download trades-v2 ───┼─► raw/ ──► process ──► interim/ ──► classify ──► processed/
-download fee-refunds ─┘
-```
+Most work can be resumed with the same command after an interruption. The initial full `download markets` is the exception: it starts over. Use `pmskills status` to see what is available or stale.
 
-Every stage resumes where the last run stopped, so a run that dies (network, Slurm time limit,
-Ctrl-C) is restarted with the same command. The one exception is the first, full `download markets`,
-which starts over. `pmskills status` shows what has been built at any
-time.
-
-## 1. Install
+## Install
 
 ```bash
 git clone https://github.com/theisij/prediction-market-skills.git
@@ -24,372 +13,182 @@ uv sync
 uv run pmskills --help
 ```
 
-`uv sync --extra deep` also installs the libraries of `validate --deep` (Keccak-256, RLP, the
-Merkle-Patricia trie and snappy: pycryptodome, rlp, trie, cramjam).
+Run commands with `uv run` to use the project's environment. For `validate --deep`, install its optional dependencies with `uv sync --extra deep` (`pycryptodome`, `rlp`, `trie`, and `cramjam`).
 
-Run every command through `uv run`, so the project's environment is used rather than whatever
-Python is first on the `PATH`.
+## Data sources
 
-## 2. Data sources
+| Source | Commands | Credentials |
+| --- | --- | --- |
+| Gamma API (`gamma-api.polymarket.com`) | `download markets` | None |
+| Polygon node JSON-RPC ([`polygon_node/`](../polygon_node)) | `download trades-v1`, `download trades-v2`, `download fee-refunds` | None |
 
-| Source | Used by | Key |
-|---|---|---|
-| Gamma API (`gamma-api.polymarket.com`) | `download markets` | none |
-| A Polygon node's JSON-RPC ([`polygon_node/`](../polygon_node)) | `download trades-v1`, `download trades-v2`, `download fee-refunds` | none |
+The Polygon downloads read public contract logs. Public RPC services often cap `eth_getLogs`; use a node that serves the full range, or supply another endpoint with `--rpc URL`.
 
-No source needs a key. The fills and fee refunds are logs of Polymarket's contracts on Polygon,
-read from our own node, as public RPC endpoints cap `eth_getLogs`; any endpoint that serves the
-whole range works too (`--rpc URL`).
+## Commands and data layout
 
-## 3. The commands
+All commands accept `--data-dir DIR` **before** the command name. It defaults to `$PMSKILLS_DATA_DIR` when set; otherwise to `data/` in a checkout, or `data/` in the current directory for an installed package. Use `-h` on a command for its options.
 
-All commands take `--data-dir DIR` (before the command name), the base folder holding `raw/`,
-`interim/` and `processed/`. It defaults to `data/` in the repo (`data/` in the current folder
-when the package is installed rather than run from a checkout), or to `$PMSKILLS_DATA_DIR` if
-set. `-h` on any command shows its options.
-
-| Command | Reads | Writes |
-|---|---|---|
-| `pmskills download all-data` | Polygon node, Gamma API | the four below, in the order trades-v1, fee-refunds, trades-v2, markets |
+| Command | Reads | Writes or does |
+| --- | --- | --- |
+| `pmskills download all-data` | Polygon node, Gamma API | Runs `trades-v1`, `fee-refunds`, `trades-v2`, then `markets` |
 | `pmskills download markets` | Gamma API | `raw/markets/{events,markets,tags}_<stamp>.jsonl.gz` |
 | `pmskills download trades-v1` | Polygon node | `raw/trades_v1/YYYY-MM/<first>_<last>.parquet` |
 | `pmskills download trades-v2` | Polygon node | `raw/trades_v2/YYYY-MM/<first>_<last>.parquet` |
 | `pmskills download fee-refunds` | Polygon node | `raw/fee_refunds/YYYY-MM/<first>_<last>.parquet` |
-| `pmskills process markets` | `raw/markets/` | `interim/markets.parquet` |
-| `pmskills process trades` | `raw/trades_v1/`, `raw/fee_refunds/`, `raw/trades_v2/`, market table | `interim/trades_v1/`, `interim/trades_v2/`, `interim/trades/YYYY-MM.parquet` |
-| `pmskills process account-events` | trade and market tables | `interim/account_events.parquet` |
-| `pmskills process account-events --last YYYY-MM-DD` | trade and market tables | `interim/account_events_YYYY-MM-DD.parquet` |
-| `pmskills process` | | the three above, in order |
-| `pmskills classify` | `interim/account_events.parquet` | `processed/classification_YYYY-MM-DD.parquet` |
-| `pmskills run` | | `download markets`, `process` and `classify`, then a summary; not the node downloads |
-| `pmskills validate` | every layer | `validation/<run id>.json`, `validation/latest.json` |
-| `pmskills validate --deep` | raw node downloads, the Polygon node, public RPCs | `validation/<run id>.json`, one a month |
-| `pmskills publish` | `processed/`, `validation/latest.json` | the Hugging Face dataset: new or changed files and its card |
-| `pmskills status` | file listings only | nothing |
+| `pmskills process markets` | Raw markets | `interim/markets.parquet` |
+| `pmskills process trades` | Raw logs, market table | `interim/trades_v1/`, `interim/trades_v2/`, `interim/trades/YYYY-MM.parquet` |
+| `pmskills process account-events` | Trade and market tables | `interim/account_events.parquet` |
+| `pmskills process account-events --last YYYY-MM-DD` | Trade and market tables | `interim/account_events_YYYY-MM-DD.parquet` |
+| `pmskills process` | Raw data | Runs the three processing steps in order |
+| `pmskills classify` | Account-event table | `processed/classification_YYYY-MM-DD.parquet` |
+| `pmskills run` | Raw node logs, Gamma API | Downloads markets, processes, then classifies; **does not download node logs** |
+| `pmskills validate` | Every local data layer | `validation/<run id>.json`, `validation/latest.json` |
+| `pmskills validate --deep` | Raw node logs, Polygon node, public RPCs | `validation/<run id>.json` per checked month |
+| `pmskills publish` | Processed files, latest validation report | New or changed Hugging Face dataset files and card |
+| `pmskills status` | Local file listings | Prints layer and validation status; writes nothing |
 
-What each prints, on a terminal:
+On a terminal, stages show progress and a final summary; `run` and `process` also show a task list. Routine logs are hidden unless `-v` is set (for example, `uv run pmskills -v process`); warnings and errors remain visible. In noninteractive logs, progress and log messages are written as lines and the task list appears once at the end.
 
-- a line per stage with its inputs (`← raw/markets · 3 files · 622.0 kB`), a progress bar while it
-  runs (percentage, count, live numbers such as rows and retries, elapsed ‹ time left), and when
-  it ends one line with its time and outputs:
-  `✓ process trades  0.1 s  → interim/trades/2023-01.parquet · 175.4 kB · 6.7k rows`;
-- for `run` and `process`, a task list at the bottom of the screen: every stage with ○ pending,
-  a spinner while running, ● done or ✗ failed, its time (ticking while it runs) and the total.
-  It stays on screen at the end as the summary of the run.
+### Download data
 
-Routine log lines are hidden on a terminal, since the bars show the same; `-v` (`pmskills -v
-process`) shows them. Warnings and errors always show. Off a terminal (a Slurm log) there are no
-bars: every log line is kept, progress comes as a line per percent or once a minute, and the
-task list is printed once at the end.
+`download all-data` runs the three node downloads before the Gamma download. This order lets a market created during the node download enter the market table. It is suitable for an initial download or a monthly update, and must run inside the node job's allocation. Individual `download` commands are available when only one source needs updating.
 
-### `download all-data`
-
-Runs `download trades-v1`, `fee-refunds`, `trades-v2` and then `markets`, with a task list of
-the four. Markets come last so the market table is newer than the fills: a market created while
-the node downloads ran would otherwise leave its fills without a market. Each layer resumes and adds only what is new, so the same command serves the
-first download and every monthly update. It needs the Polygon node, so run it inside the node
-job's allocation (see "The full run on a Slurm cluster"); the single `download <source>` commands
-remain for one source.
-Options: `--rpc` (node URL), `--workers` (block units fetched in parallel for the three node
-downloads, default 16), `--connections` (Gamma threads for markets, default 32), `--last-month`
-(for `trades-v1` and `fee-refunds` only: `trades-v2` always runs from 2026-04 to the node's
-finalized block), and the markets window `--end-date-min` and `--end-date-max`. `pmskills run`
-takes `--connections` too. The monthly flow below stays `node_downloads.sh` and `pipeline.sbatch`;
-`all-data` is the one-command alternative when the markets download should run in the node's job.
+Options for `all-data` include `--rpc`, `--workers` (parallel block units; default 16), `--connections` (Gamma threads; default 32), `--last-month`, and the markets window `--end-date-min`/`--end-date-max`. `--last-month` limits `trades-v1` and `fee-refunds`; `trades-v2` always extends from 2026-04 through the node's finalized block. `run` also accepts `--connections`.
 
 ```bash
 srun --jobid=<node job> --overlap -n1 -c32 uv run --no-sync pmskills download all-data --workers 32
 ```
 
-### `download markets`
+`download markets` first fetches all event and market IDs in batches of 100. Subsequent runs fetch updated records and all tags. It makes three update passes so records changed during pagination are not missed, and writes new timestamped files without changing previous downloads. `--connections` must be at least 1; high values can cause larger bursts of HTTP retries despite the per-endpoint rate cap. The default is 32.
 
-The first run asks for every event and market id, 100 per request over `--connections` threads
-(default 32, at least 1). The per-endpoint rate cap spaces the requests, but the retries of the
-HTTP layer bypass it, so more connections can mean larger retry bursts; the default is right for
-Gamma.
-Later runs fetch only the records updated since the previous run, and
-always all tags. They make three passes, because a record updated while a pass pages jumps behind
-its cursor: the first pass takes minutes, the others about a minute each. Each run writes new files named by its start time and never touches old ones.
+`--end-date-min` and `--end-date-max` restrict markets and events by closing date for development. **Use a separate `--data-dir` for a restricted download:** the next incremental cutoff comes from file names and does not record the date window.
 
-`--end-date-min` and `--end-date-max` restrict the download to events and markets ending in that
-window, a small universe for development. Use them only with a separate `--data-dir`: the next
-run's cutoff is read from the file names and does not know about the window.
+`download trades-v1` reads `OrderFilled` logs from the two exchange V1 contracts (CTF and NegRisk), from 2023-01 through the 2026-04-28 exchange V2 cutover. Use `--last-month` to stop earlier. `download trades-v2` reads exchange V2 logs from 2026-04 through the finalized block and extends them on later runs. It also fetches ExchangeV3 (`0xe333…`, Polymarket's “Protocol V2” exchange), to which Polymarket announced new markets would move from 2026-11-02. ExchangeV3 parlay fills (token module 03) have no market and are omitted from the trade table.
 
-### `download trades-v1` and `download trades-v2`
+`download fee-refunds` reads exchange V1 `FeeRefunded` logs from the fee modules used through 2025 and from 2026, for the months of V1 fills (2023-01 through 2026-04, or `--last-month`). The fill's charged fee must be netted against its refund. Processing stops if a month with V1 fills has no corresponding fee refunds.
 
-Exchange fills: the `OrderFilled` logs of the exchange contracts, read with `eth_getLogs` from a
-Polygon node. `trades-v1` fetches the two exchange V1 contracts (CTF and NegRisk) from 2023-01 to
-the cutover to exchange V2 on 2026-04-28, a one-time download (1.2 billion fills); `--last-month`
-stops it earlier, which is how to try it out cheaply. `trades-v2` fetches the exchange V2
-contracts from 2026-04 to the node's finalized block, and each run extends it.
+All three node downloads use the same month layout: one Parquet file per 1,000-block unit, measured from the month's first block. `_manifest.jsonl` records each unit's status, event count, `eth_getLogs` calls, and SHA-256; `_range.json` records the intended range before fetching starts. The current month stops at the last complete unit below the finalized block. A month with failed units makes the download exit nonzero after that month, so later months wait for a rerun. Failed or missing units, including those an interrupted run never reached, also stop `process trades`. Rerun the command to retry them; completed units are skipped. `--workers` controls parallel units (default 16).
 
-Both write one folder per month, one Parquet file per unit of 1000 blocks counted from the
-month's first block, with a `_manifest.jsonl` of every unit (event count, SHA-256, retries).
-`--workers` units are fetched in parallel (default 16). The current month stops at the last whole
-unit below the node's finalized block, so later runs only add units. A unit whose calls keep
-failing is recorded as failed, never as empty, and the run exits non-zero; rerun it. Until then
-`process trades` refuses that month. The folder's `_range.json`, written before any unit, holds
-the range the run set out to fetch, so the units an interrupted run never reached count as
-failed too.
-
-The node ([`polygon_node/`](../polygon_node), about 7 TB) runs as a Slurm job and its RPC listens
-on its host only, so the downloads run inside the node job's allocation ("The full run on a Slurm cluster"):
+The repository's [Polygon node](../polygon_node) listens only on its host, so run node downloads in its Slurm allocation:
 
 ```bash
 sbatch slurm/node.sbatch
 srun --jobid=<node job> --overlap -n1 -c32 uv run --no-sync pmskills download trades-v2
-```
-
-ExchangeV3 (`0xe333…`, Polymarket's "Protocol V2" exchange, where new markets move from
-2026-11-02) is fetched with exchange V2. Its parlay fills (token module 03), which belong to no
-market, are left out of the trade table.
-
-### `download fee-refunds`
-
-Exchange V1 fee refunds: the `FeeRefunded` logs of Polymarket's fee modules (one to 2025, one
-from 2026), which charge an order's fee at its signed rate and refund the part above the
-operator's fee in the same transaction. An exchange V1 fill holds the charged fee only, so
-`process trades` needs the refunds of every month of exchange V1 fills and stops at a month
-without them. It fetches the months of exchange V1 fills, 2023-01 to 2026-04 (about 30 minutes),
-or to `--last-month`. Same node, same layout (units of 1000 blocks) and same retry rules as the
-trades downloads; run it inside the node's allocation:
-
-```bash
 srun --jobid=<node job> --overlap -n1 -c32 uv run --no-sync pmskills download fee-refunds
 ```
 
-### `process`
+### Process and classify
 
-Builds the market table, then the trade table (one file per month, exchange V1 and V2 fills
-together), then the account-event table
-(one row per account, event and month in which some of the event's markets resolved). The market
-table is kept while it is newer than its raw files, and a trade-table month while its file is newer
-than its raw files and the market table, so a new markets download rebuilds every month and new
-units only their own. The raw units are decoded once: each exchange V1 unit into
-`interim/trades_v1/YYYY-MM/` and each exchange V2 unit into `interim/trades_v2/YYYY-MM/` (its
-fills, typed), each kept while newer than its raw file. Month builds read these and the raw fee
-refunds as Parquet, so DuckDB streams a month through its joins and sort instead of holding it,
-and a new markets download rebuilds the months without decoding the raw logs again. A month with
-failed or missing exchange V1, exchange V2 or fee refund units, or with exchange V1 fills and no
-fee refunds, stops the step; run the download first, and wait for a running one to finish. The account-event table is always rebuilt. A code version that builds a
-table differently rebuilds it whole on the next run, and `status` shows it, and the tables built
-from it, as stale; `--force` (`uv run pmskills process --force`) rebuilds every table regardless.
-Such a rebuild is dated in `interim/_versions/` before it starts, so after an interruption the next
-run resumes it instead of starting over. `process markets`, `process trades` and
-`process account-events` run one step, for example after a new markets download only:
+`process` builds markets, monthly trades, then account-events. A market table is reused while newer than its raw inputs; a trade month is reused while newer than its raw inputs and the market table. New market data therefore rebuilds trade months, while new log units affect their own months. Raw V1 and V2 units are decoded once into `interim/trades_v1/YYYY-MM/` and `interim/trades_v2/YYYY-MM/`; monthly builds reuse those files and read fee refunds as Parquet. The account-event table is always rebuilt. A missing or failed V1, V2, or refund unit in any month, or a month of V1 fills without fee refunds, stops `process trades` before it builds anything; wait for any running download or rerun it first.
 
-A fill links to its market by token id. An outcome can have two ids: its `clobTokenIds` entry and,
-where different, its `positionIds` entry, its id in Protocol V2's PositionManager. A market that
-migrates to Protocol V2 trades on ExchangeV3 under the second, so its fills stay on the market; no
-fill up to 2026-11-01 uses one. A fill whose token is in no market keeps a null `market_id` and
-`event_id` in the trade table and enters no classification file.
+Code changes that alter a table's build version trigger its rebuild and make it and downstream tables appear stale in `status`. The rebuild is recorded in `interim/_versions/` before work starts so an interrupted run resumes. `--force` rebuilds all tables regardless. You can also run individual steps:
 
 ```bash
+uv run pmskills process --force
 uv run pmskills process markets && uv run pmskills process account-events
 ```
 
-`process account-events --last YYYY-MM-DD` builds the account-event table of a sample ending at a
-month-end and writes it to its own file, leaving the full table as it is. `--last 2025-12-31` gives
-the paper's sample:
+Trades join markets by token ID. Both a market's `clobTokenIds` and, when different, its PositionManager `positionIds` are recognized; ExchangeV3 uses the latter after migration. No fill through 2026-11-01 uses a `positionIds` ID. An unmatched fill stays in the trade table with null `market_id` and `event_id`, but enters no classification.
+
+`process account-events --last YYYY-MM-DD` writes a separate sample table and leaves the full table intact. The paper sample ends on 2025-12-31:
 
 ```bash
-uv run pmskills process account-events --last 2025-12-31   # → interim/account_events_2025-12-31.parquet
+uv run pmskills process account-events --last 2025-12-31
 ```
 
-The sample is defined as in the paper: markets closed by that date, fills up to it, and the events
-of those markets only. An event's markets that close later are left out, so the event counts on
-the rest. Every classification file applies the same rule at its own month-end, so the sample of a
-month-end holds the full table's rows resolved by then.
+That sample includes fills through the cutoff in markets closed by then, and the events of those markets. Markets within those events that close later are excluded. Each classification month-end uses the same rule. The full account-event table also has a row per account and event for fills in still-open markets.
 
-Both tables have one row per account, event and month in which some of the event's markets
-resolved; the full table has one more row per account and event for fills in markets still open:
-
-| Column | Definition |
-|---|---|
-| `account` | the account's proxy wallet address |
-| `event_id` | the Gamma event id |
-| `pnl_nano` | profit and loss on the event's markets resolved that month, in units of 1e-9 dollars (divide by 1e9 for dollars); null for open markets |
-| `n_trades`, `n_taker` | number of fills, and of fills that are taker orders |
+| Account-event column | Meaning |
+| --- | --- |
+| `account` | Proxy wallet address |
+| `event_id` | Gamma event ID |
+| `pnl_nano` | PnL for the event's markets resolved that month, in 10⁻⁹ dollars; null for open markets |
+| `n_trades`, `n_taker` | Fill count and taker-fill count |
 | `volume` | USDC traded |
-| `fee_nano` | fees paid on those fills, in units of 1e-9 dollars, open markets included |
-| `resolved_at` | when the last of those markets closed; null for open markets |
+| `fee_nano` | Fees on those fills, in 10⁻⁹ dollars, including open markets |
+| `resolved_at` | Latest close among those markets; null for open markets |
 
-### `classify`
+`classify` writes one file per month-end from 2023-01-31 through `--last`. By default, it stops at the last complete trade month: the month-end before the latest month present in the trade table. A newly ended month therefore waits until the next month's first fills are available. `--last` must be a month-end for `classify`, `run`, and `process account-events`.
 
-Runs the skill test and writes one file per month-end, from 2023-01-31 to `--last` (default: the
-last complete month of trades: the month-end before the latest month of the trade table, so a
-month that has just ended waits for the next month's first fills, about 30 minutes in). `--last` must be a month-end, here, in `run` and in
-`process account-events`; any other day is refused. Each file has one row per account with a market resolved by that
-date, each event counted on its markets resolved by then:
+Each classification file has one row per account with a market resolved by that date, counting only the event's markets resolved by then.
 
-| Column | Definition |
-|---|---|
-| `account_id` | the account's proxy wallet address |
-| `n` | number of fills |
-| `n_events` | number of resolved events traded |
-| `taker_share` | share of the fills that are taker orders |
-| `pnl` | profit and loss in dollars, on resolved events, gross of fees |
-| `fees` | fees paid in dollars on the same fills: an exchange V1 fee (in tokens on a buy, valued at the fill price) net of its refund, an exchange V2 fee as charged; 0 before 2026 but for $23k in 2023-05 to 2023-09 and $121 in 2024. A refund can exceed the fee charged: 18 exchange V1 taker sells in 2026-02 to 2026-04 have a negative fee, $2.90 in all, the cash the account received |
-| `p` | p-value of the skill test (1000 sign draws) |
-| `class` | `skilled` (p < 0.05), `anti-skilled` (p > 0.95), both only with at least 10 events; otherwise `lucky` (PnL > 0) or `unlucky` |
+| Classification column | Meaning |
+| --- | --- |
+| `account_id` | Proxy wallet address |
+| `n` | Number of fills |
+| `n_events` | Number of resolved events traded |
+| `taker_share` | Share of fills that are taker orders |
+| `pnl` | PnL in dollars on resolved events, gross of fees |
+| `fees` | Fees in dollars on the same fills: V1 fees valued at fill price and net of refunds; V2 fees as charged. A V1 refund can exceed its charged fee, producing a negative fee. |
+| `p` | Skill-test p-value from 1,000 sign draws |
+| `class` | `skilled` if `p < 0.05`, `anti-skilled` if `p > 0.95`, each requiring at least 10 events; otherwise `lucky` for positive PnL or `unlucky` |
 
-The files are licensed under CC BY-NC 4.0 ([`DATA_LICENSE`](../DATA_LICENSE)); if you use them, cite the paper
-(see the [README](../README.md)). `class` is the outcome of a statistical test on trading records, not an
-assessment of a person.
+The output is licensed [CC BY-NC 4.0](../DATA_LICENSE); cite the paper as described in the [README](../README.md). A `class` describes a statistical test on trading records, not a person.
 
-### `run`
+`run` combines `download markets`, `process`, and `classify`. Run the node downloads first.
 
-The whole pipeline but the node downloads in one command: `download markets`, `process` and
-`classify`, with their options. Run the node downloads first, in the node's allocation ("The full run on a Slurm cluster").
+## Validate
 
-### `validate`
+`validate` checks local data layers and exits with status 1 on a failed error check. Checks run per month, output file, or adjacent file pair. A warning-level check would be reported without failing the run; the current checks are error-level.
 
-Checks every layer and gives PASS or FAIL; it exits with 1 on a failure, so a job that runs it
-after `run` fails instead of leaving bad files to publish. Each check tests one rule on one scope
-(a month folder, a trade month, a classification file or a pair of consecutive files):
+| Check | Rule |
+| --- | --- |
+| `raw.units` | Units must match the month grid and their manifest row counts and SHA-256; none may be missing or failed. |
+| `raw.logs` | Logs must have the expected event and contract, valid non-null fields, a block inside their unit, and no removed or duplicate records. |
+| `raw.months` | Required months must be present without extras or gaps, and layers must cover matching block ranges. V2 is expected through the current month, counted from one day ago. |
+| `raw.deep` | Each raw month needs current passes from the deep checks below. |
+| `trades.reconcile` | Converted units must match raw fills by block number and log index, excluding parlays; each trade month must have the expected row count. |
+| `trades.rows` | Required keys, direction, amount, price, address, and month timestamp must be valid. Maker prices must be at most 1; at most `TAKER_ABOVE_ONE_MAX` (100) taker records per month may exceed 1. |
+| `trades.unmatched` | At most `UNMATCHED_MAX_SHARE` (0.05%) of all fills may have no market. |
+| `trades.unmatched_rise` | A month's unmatched share may not rise more than `UNMATCHED_MAX_RISE` (0.1 percentage point) over its newest accepted run, or its first passing run. |
+| `outputs.files` | Every complete month-end must have a file; no other dates or schema differences are allowed. |
+| `outputs.rows` | Account IDs must be unique and counts, p-values, and classes must follow their rules. |
+| `outputs.monotone` | Accounts cannot disappear, and their fill and event counts cannot decrease in the next file. |
+| `outputs.drift` | Between consecutive files of at least `DRIFT_MIN_ACCOUNTS` (100,000) accounts each, no class's share of accounts may move by more than `DRIFT_MAX_CHANGE` (5 percentage points). |
 
-| Check | Fails when |
-|---|---|
-| `raw.units` | a unit is missing, off its month's grid, failed, or differs from its manifest record (rows, SHA-256) |
-| `raw.logs` | a log is of another event or contract, malformed, outside its unit, removed, or repeated; a null field counts as breaking the rule |
-| `raw.months` | a month is missing or extra (exchange V2 fills are due up to the current month, counted from a day ago, so a node download that stopped fails), a month does not start where the last ended, or the layers cover different blocks |
-| `raw.deep` | a raw month lacks a PASS of a deep check (below) on its current files |
-| `trades.reconcile` | the converted units do not hold every raw fill but the parlays, by the log's key (block number, log index), so a fill dropped and another repeated fails too; the trade table month has another number of rows; or a unit is not converted |
-| `trades.rows` | a fill has a null key, a bad direction, amount, price or address, or a time outside its month; a maker fill's price is at most 1, and at most `TAKER_ABOVE_ONE_MAX` (100) taker-order records a month may be above it (23 in all now, whose USDC is what the account got) |
-| `trades.unmatched` | more than `UNMATCHED_MAX_SHARE` (0.05%) of all fills match no market (0.011% now; up to 58% in a month of 2023) |
-| `trades.unmatched_rise` | a month's share of fills of no market rises more than `UNMATCHED_MAX_RISE` (0.1 pp) over its newest accepted run, else its first passing one, so small rises add up |
-| `outputs.files` | a complete month-end has no file, a file is not of a complete month-end, or a file's columns differ |
-| `outputs.rows` | a row breaks a rule of the test: repeated account, counts, p outside its bounds, a class its numbers do not give |
-| `outputs.monotone` | an account of a file is not in the next, or has fewer fills or events there |
-| `outputs.drift` | a class share moves by more than `DRIFT_MAX_CHANGE` between consecutive files |
+An exception or unreadable input fails a check. Passing scopes are cached while their inputs and the relevant check code remain unchanged: an input counts by its name, size, and modification time, or by its name and contents when smaller than 64 KiB (such as `_range.json` and `_manifest.jsonl`), so rewriting a small file unchanged keeps the pass. Use `--all` to recheck everything. `--accept CHECK` or repeatable `--accept CHECK:SCOPE` lets a reviewed failure pass; the report records it and later identical failures remain accepted, including identical details, numbers, and examples in any order. An accepted `raw.deep` covers its listed months even if their files later change; `raw.units` still checks those files. If a classification file changes during validation, `run.outputs` fails.
 
-Every check is an `error` check; a `warn` check would be reported without failing the run. A check
-that raises, or whose inputs cannot be listed or read, fails. A PASS is kept while the scope's
-input files (names, sizes and modification times; the content of files under 64 KiB, such as a
-folder's `_range.json`) and the code the check runs are unchanged: its function and every
-definition of the package it uses, directly or through others (`validate/source.py`, which reads
-the source, not the running code), so a change to the runner, to another check or to a constant it
-does not read keeps its passes. A monthly run checks the new raw months again, and the trade table
-and classification files, which the pipeline rebuilds (a few minutes); a first run, or one after a
-change to the raw checks' code, takes about 15.
-`--all` checks everything again. `--accept CHECK` or `--accept CHECK:SCOPE` (repeatable) passes a
-run despite those failures, after you have looked at them; the report records it, and a later run
-that finds the same failure (same detail, numbers and examples, the examples in any order) keeps it
-accepted. An accepted `raw.deep` covers the months it lists whatever their files hold later
-(`raw.units` still checks each file against its manifest record). A classification file that
-changes while the checks run fails the run (`run.outputs`).
+### Deep chain validation
 
-#### `validate --deep`
+The ordinary raw checks compare downloaded logs with downloader manifests. `validate --deep` checks them against the chain, inside the node allocation. `slurm/node_validate.sh <node job>` checks four months at a time, newest first, with a separate report per month; `--month YYYY-MM` checks one. The deep dependencies are installed with `uv sync --extra deep`.
 
-The checks above compare the raw files with the manifest the downloader wrote, so a unit written
-from an `eth_getLogs` answer with too few logs passes them. The deep checks compare each raw month
-with the chain. They need the node, so they run inside the node's allocation
-(`slurm/node_validate.sh <node job>`), four months at a time, newest first, each month in its own
-report; `--month YYYY-MM` checks one. `deep.blocks` reads every block of the month, and the
-receipts of each block whose bloom may hold a source's log (in 2026, nearly all of them), from Bor's
-freezer: the files where the node keeps finalized blocks (`config.POLYGON_FREEZER`, under `$NODE`),
-read directly by one process per CPU of the step, as the RPC serves only about 365 blocks a second.
-Only the newest blocks, not frozen yet, come from the RPC. With 32 CPUs, 2023-06 took 17 seconds
-and 2026-03, with 563 million logs, 134 seconds (2026-11). `deep.blocks` and `deep.canonical` check a month (all its layers'
-folders at once, so each block and public call is read once); `deep.receipts` checks each folder. A scope
-whose files and check code (as above) are unchanged keeps its PASS, so a monthly run checks the new
-exchange V2 month only (a change to the code a deep check uses, such as the freezer reader, checks
-every month again), and a run that keeps every PASS writes no report. Until every month has its passes, `validate` fails (`raw.deep`) and `publish` refuses.
+| Check | Rule |
+| --- | --- |
+| `deep.blocks` | Headers must form a complete parent-linked chain; stored log hashes and timestamps must match headers; each source's stored log count must match the block receipts. It reads finalized blocks and receipts from Bor's freezer (`config.POLYGON_FREEZER` under `$NODE`) and newer blocks via RPC (`debug_getRawReceipts`). Receipt reads are limited to blocks whose bloom may contain source logs; a missing receipt or stored log in a bloom-negative block fails. The first frozen block must have the node's hash. |
+| `deep.receipts` | On up to 252 sampled blocks—200 seeded random blocks, the 50 with most logs, and the first and last—receipt roots must match headers and source logs must match stored logs. |
+| `deep.canonical` | Ten sampled block hashes and receipt roots, including endpoints, must match two public Polygon RPCs. Four range checkpoints, including endpoints, must match roots from two Ethereum RPCs. An unavailable source remains unverified and is retried. Blocks newer than Ethereum's checkpoints can pass using public RPCs and parent links, but are rechecked later. Public endpoint calls are serialized and spaced apart. |
 
-| Check | Fails when |
-|---|---|
-| `deep.blocks` | a header of the month's range (the union of its folders') is missing or its `parentHash` is not the previous block's hash; a stored log's block hash or timestamp is not its header's; or a block's receipts hold more or fewer logs of a source's topic and contract (an exchange's `OrderFilled`, `FeeRefunded` of any contract) than are stored. Only the receipts of blocks whose `logsBloom` may hold a source's log are read; a bloom never misses a log, so the others have none, and a stored log in one fails. Frozen blocks come from Bor's freezer, whose first block of the month must have the node's hash; newer ones from the RPC (`debug_getRawReceipts`). A block whose bloom shows a source's log but that has no receipts, as in a node that lacks them, fails |
-| `deep.receipts` | on 250 sampled blocks (seeded random ones, the 50 with the most logs, the first and the last), the receipts do not give the header's `receiptsRoot`, or their logs of the source differ from the stored ones |
-| `deep.canonical` | the block hash and `receiptsRoot` of 10 sampled blocks (first and last included) differ from those of two public Polygon RPCs, or 4 checkpoints of the range (those of the first and last blocks included), read from two Ethereum RPCs, differ from the roots of the node's headers; a source that does not answer leaves it not verified, a failure the next run checks again. Blocks past Ethereum's newest checkpoint (the tail of the month being downloaded) are verified by the public RPCs and the parent links only: the check passes, names them, and is run again by the next deep run instead of being kept, so the current month does not block the pipeline and gets its checkpoints later. Public endpoints get one call at a time, a quarter second apart, about 60 a month |
+Together these checks establish chain continuity, canonical-chain agreement, and complete source-log counts. Exact log fields and receipt-root agreement are sampled rather than checked for every receipt; `trades.reconcile` separately checks conversion from raw logs. Deep passes are cached by scope, inputs, and relevant code. A run with all passes retained writes no report. Until all raw months have deep passes, `raw.deep` makes ordinary validation fail and publication is blocked.
 
-What they prove: every stored log sits in a block of the node's chain with its header's hash and
-time; that chain, linked block to block, has the hashes the public RPCs and Polygon's validators
-(through the Ethereum checkpoints) give, so the node is on the canonical chain; and every block
-holds as many logs of each source's topic and contract as are stored, so no log was lost or added.
-What they leave to sampling: a stored log with the right count but a field that differs from the
-chain's is caught only among the receipts sample. They trust the node's receipts in the freezer
-to be those its headers' `receiptsRoot` commits to, which the receipts sample checks. That the converted fills are the raw logs is
-`trades.reconcile`'s.
+Each ordinary run writes `validation/<run id>.json` and `validation/latest.json`; deep runs write only their per-month reports. Reports include status, commit and dirty-checkout flag, code hash, results with counts and examples, and each classification file's SHA-256, size, and modification time. `status` reports the last run and marks it stale if classification files change.
 
-Each run writes `validation/<run id>.json` and, but for `--deep`, `validation/latest.json`: the status, the commit
-(and whether the checkout had changes), the hash of the code that ran, every result with its
-numbers and up to ten examples, and the SHA-256, size and modification time of every
-classification file. `status` shows the last run, and `stale` once a classification file changed.
+## Publish
 
-### `publish`
+`publish` sends new or changed classification files and the dataset card to the Hugging Face dataset `FFRDLL/prediction-market-skills` in one commit. Authenticate with `hf auth login` or `HF_TOKEN`. Use `--repo OWNER/NAME` for another dataset; it must already have a card with the same layout. `--dry-run` lists planned file and card changes without uploading.
 
-Uploads the classification files that are new or changed to the Hugging Face dataset
-`FFRDLL/prediction-market-skills`, with its card, in one commit. The token is the Hugging Face login
-(`hf auth login`) or `HF_TOKEN`; nothing else holds a key. `--repo OWNER/NAME` is the dataset
-(default `FFRDLL/prediction-market-skills`; use your own when you run the pipeline yourself, with a
-card of the same layout already there). `--dry-run` lists what would go up, says whether the card
-changes, and sends nothing. The commit is made on the hub revision the card was read at, so an edit
-made on the hub meanwhile makes it fail instead of being overwritten.
+Publication requires the latest ordinary validation to be a PASS and to record the current SHA-256 of **every** classification file in `processed/`, including files that need no upload. Revalidate after adding or changing a file. Changed files are identified against hashes on the hub, so an unchanged rerun uploads nothing. A concurrent hub edit causes the commit to fail instead of overwriting it.
 
-It refuses (exit 1) unless the last `validate` is a PASS that recorded each file to upload with the
-SHA-256 the file has now, for every classification file in `processed/` (the card counts their
-accounts), not only the ones uploaded: a file changed, or added, after the checks has to be validated first.
-New or changed is decided against the hub, from the SHA-256 it keeps for each file, not from local
-state, so a rerun with nothing new uploads nothing. The card is the one on the hub; only its
-configurations (one per month-end, the latest the default), the example dates, the end of the
-period ("through <Month YYYY>") and the accounts table (the first month-end, each December and the
-latest) change, so edit the rest of the text on the hub or in a commit of your own. The dataset's
-visibility is never touched.
+The publisher updates the card's per-month configurations, latest default, example dates, period end, and account table (first month-end, each December, latest). Edit other card text on the hub or in your own commit. Publication never changes dataset visibility.
 
-### `status`
+## Status and Slurm operations
 
-A table of every layer: files, size, rows (for parquet), the latest date in the file names, and
-a state: `ok`, `missing`, `stale` (an input changed after the output was built: rerun the
-stage). Rows of the raw node layers come from their manifests. The trade table is judged month
-by month, each file against its own raw files and the market table, as `process trades` decides
-what to rebuild. A line gives the last `validate` run: PASS or FAIL, when, and `stale`
-when a classification file is newer; the last line, the raw months that lack a PASS of the deep
-checks.
+`status` lists each layer's files, size, Parquet row count, latest file-name date, and state (`ok`, `missing`, or `stale`). Node-layer row counts come from manifests. It checks trade months against their own inputs and the market table, and reports the latest validation state and raw months lacking deep passes.
 
-## 4. The full run on a Slurm cluster
+The sample jobs in [`slurm/`](../slurm) are run from the repository root. Supply site partition and account through `sbatch -p`/`-A` or job directives. [`slurm/env.sh`](../slurm/env.sh) sets `$NODE` (default `~/polygon_node`) and adds `uv` to `PATH`; put local module loads and other site settings in ignored `slurm/site.sh`. Keep heavy work off login nodes.
 
-[`slurm/`](../slurm) holds sample jobs; submit them from the repo root. They carry their cores,
-memory and time but no partition or account: add `-p` and `-A` on the `sbatch` line, or
-`#SBATCH` lines. [`slurm/env.sh`](../slurm/env.sh) sets the node's folder (`NODE`, default
-`~/polygon_node`) and puts uv on the `PATH`; put module loads and other site-specific lines in
-`slurm/site.sh`, which is git-ignored. Run nothing heavy on a login node.
+| Job | Purpose |
+| --- | --- |
+| `sbatch slurm/snapshot.sbatch <part>` | Stream a PublicNode Bor snapshot to `$NODE/bor`: base initially, newest part monthly |
+| `sbatch --dependency=afterok:<snapshot job> slurm/node.sbatch` | Install Bor and Heimdall-v2 on first start, then run Bor offline against PublicNode's Heimdall and serve RPC at `127.0.0.1:8545`; refuses to start while a snapshot job runs |
+| `bash slurm/node_downloads.sh <node job>` | Run V1, refunds, and V2 downloads inside the node allocation; launch from a login node in tmux |
+| `bash slurm/node_validate.sh <node job>` | Run deep validation inside the node allocation, four months at a time; each step requests 12 CPUs and 16 GB; launch in tmux |
+| `sbatch slurm/pipeline.sbatch` | Run `pmskills run`, `validate`, then `publish`; failed validation fails the job and prevents upload |
 
-| Job | What it does |
-|---|---|
-| `sbatch slurm/snapshot.sbatch <part>` | Streams PublicNode's Bor snapshot into `$NODE/bor`: the base once, the newest part every month |
-| `sbatch --dependency=afterok:<snapshot job> slurm/node.sbatch` | Installs Bor and Heimdall-v2 on first start, then serves RPC on `127.0.0.1:8545`; it refuses to start while a snapshot job runs |
-| `bash slurm/node_downloads.sh <node job>` | `download trades-v1`, `fee-refunds` and `trades-v2` inside the node's allocation (from a login node, in tmux) |
-| `bash slurm/node_validate.sh <node job>` | `validate --deep` inside the node's allocation, four months at a time, each step 12 CPUs and 16 GB (from a login node, in tmux) |
-| `sbatch slurm/pipeline.sbatch` | `pmskills run`, `pmskills validate`, then `pmskills publish`; the job fails, and Slurm mails you, when a check fails, and nothing is uploaded then |
+For the first run, fetch the snapshot, start the node, run `node_downloads.sh`, then submit `pipeline.sbatch`. For a monthly update, stop the node (`scancel`), fetch the new snapshot part, restart the node after the snapshot finishes, run `node_downloads.sh <node job> trades-v2` and `node_validate.sh <node job>`, stop the node, then submit `pipeline.sbatch`. Its `run` fetches markets after the fills. `download all-data` inside the node allocation is an alternative, though following it with `pipeline.sbatch` fetches markets again. Follow jobs with `tail -f <name>_<jobid>.log`. Resubmit a time-limited job to resume it. If a snapshot job fails, cancel the dependent node job and submit both again.
 
-The first full run: the snapshot (about 3 hours for each of its two files), the node, then
-`node_downloads.sh`. The full `download trades-v1` took about 2.5 hours with `--workers 32`
-(91 GB; 64 workers were slower, as the node is bound by its disk reads), `download fee-refunds`
-about 30 minutes, and a month of `download trades-v2` a few minutes.
-Then `pipeline.sbatch`, which fetches the markets: the first full `download markets` took 82 minutes (1 CPU), a
-later run with 12 days of updates 26 minutes, and one a day after the previous run about 8 minutes.
-Follow a job with `tail -f <name>_<jobid>.log`. If a job hits its time limit, submit it again:
-it resumes. A node queued behind a snapshot job that failed never starts: `scancel` it and submit
-both again.
+## Troubleshooting
 
-Each month: stop the node (`scancel`), fetch the new part with `snapshot.sbatch`, start the node once that job has finished,
-run `node_downloads.sh <node job> trades-v2` and `node_validate.sh <node job>`, stop the node, then `pipeline.sbatch`, whose `run`
-downloads the markets incrementally (a few minutes), after the fills. (`download all-data` inside
-the node job, then `pipeline.sbatch`, does the same and fetches the markets twice.) A full
-rebuild of the trade table, the account-event table and the classification files takes about
-12 minutes; building the market table peaked at 25 GB.
-
-## 5. Troubleshooting
-
-- **A stage stopped half-way.** Run the same command again. Downloads resume from their
-  checkpoints, and process and classify write to a temporary file renamed at the end, so no
-  partial table is ever left in place.
-- **Gamma API errors (HTTP 429 or 5xx).** Requests are retried with backoff and spaced below the
-  rate limits; if a run still fails, rerun it later.
-- **`status` says `stale`.** An input is newer than the output: rerun that stage and the ones
-  after it.
-- **`process trades` stops at a month with failed or missing units.** Some units of that month
-  could not be fetched, or a download is still running; rerun `download trades-v1` or
-  `download trades-v2` (it retries them, and skips finished units), then `process`.
-- **`process trades` says a month has no fee refunds or failed fee refund units.** Run
-  `download fee-refunds` in the node's allocation (it skips finished units), then `process`.
+- **A stage was interrupted:** rerun its command. Downloads resume from checkpoints; processing and classification replace temporary output files only when complete.
+- **Gamma returns HTTP 429 or 5xx:** requests are retried with backoff. If the run still fails, try again later.
+- **`status` shows `stale`:** rerun that stage and downstream stages.
+- **`process trades` finds failed or missing units:** finish or rerun the relevant `download trades-v1`, `download trades-v2`, or `download fee-refunds` in the node allocation, then rerun `process`. V1 fills also require that month's fee-refund download.
