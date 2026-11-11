@@ -36,7 +36,7 @@ The intermediate data can also be used independently: `data/raw/` contains Gamma
 
 ## Method
 
-For each account, let $e$ index events and $k$ index fills in an event. Let $q_k$ be shares, $d_k$ be $+1$ for a buy or $-1$ for a sell, $Y_k$ be the token payoff, and $p_k$ be the fill price. A token pays 1 or 0, or 0.5 when its market resolves 50–50. Realized PnL is
+For each account, let $e$ index events and $k$ index fills in an event. Let $q_k$ be shares, $d_k$ be $+1$ for a buy or $-1$ for a sell, $Y_k$ be the token payoff, and $p_k$ be the fill price. A token pays its market's resolved price from Gamma's `outcomePrices`: 1 or 0, or a split such as 0.5 when a market resolves 50–50. For 14 markets resolved 50–50, Gamma reports 1 for both outcomes where the chain pays 0.5, and the files use Gamma's value; see [#76](https://github.com/theisij/prediction-market-skills/issues/76). Realized PnL is
 
 $$
 \text{Actual PnL} = \sum_e \sum_{k \in e} q_k d_k (Y_k-p_k).
@@ -67,7 +67,7 @@ The paper's sample ends on 2025-12-31. This implementation's [regression test](t
 
 ## Install and run
 
-The package supports Linux and macOS and uses [`uv`](https://docs.astral.sh/uv/getting-started/installation/) to install Python and pinned dependencies. A full reconstruction needs a Polygon RPC endpoint that serves historical `eth_getLogs`; the sample processing jobs request up to 400 GB of RAM, and local data uses roughly 400 GB of storage, increasing over time. Slurm is optional for the pipeline. The [node guide](polygon_node/README.md) describes the separate node setup and capacity requirements. Data sources need no API key; publication needs a Hugging Face login or `HF_TOKEN`.
+The package supports Linux and macOS and uses [`uv`](https://docs.astral.sh/uv/getting-started/installation/) to install Python and pinned dependencies. A full reconstruction needs a Polygon RPC endpoint that serves historical `eth_getLogs`; the sample processing jobs request up to 400 GB of RAM, and local data used about 360 GB in November 2026, growing each month. Slurm is optional for the pipeline. The [node guide](polygon_node/README.md) describes the separate node setup and capacity requirements. Data sources need no API key; publication needs a Hugging Face login or `HF_TOKEN`.
 
 ```bash
 git clone https://github.com/theisij/prediction-market-skills.git

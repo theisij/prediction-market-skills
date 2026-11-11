@@ -63,6 +63,6 @@ For a new output column, calculate it in `monthly.account_months`, add it to `mo
 
 ## Correctness and performance
 
-The highest-risk paths are the exact draw sums in `skill.py`, cutoff comparisons in `classify.p_below`, V1 fee netting and token-to-market join in `process/trades.v1_fills_sql` (guarded by a row-count assertion), rebuild clocks in `paths.is_current`, `start_rebuild`, and `fs_now`, and dependency tracking in `validate/source.closure`. A clock error can silently retain stale data; a missed dependency can retain a stale validation PASS. Run the full suite after changing these paths. The end-to-end paper regression in `tests/regression/` needs its reference files.
+The highest-risk paths are the exact draw sums in `skill.py`, cutoff comparisons in `classify.p_below`, V1 fee netting and the token-to-market join in `process/trades.v1_fills_sql` (`build_month` asserts the month's row count), rebuild clocks in `paths.is_current`, `start_rebuild`, and `fs_now`, and dependency tracking in `validate/source.closure`. A clock error can silently retain stale data; a missed dependency can retain a stale validation PASS. Run the full suite after changing these paths. The end-to-end paper regression in `tests/regression/` needs its reference files.
 
 The main cost centers are DuckDB trade-month builds and the numba skill-test kernel over account-event rows. The latter's peak memory grows approximately linearly; synthetic runs from 1M to 10M rows measured about 830 bytes per row. Review memory and query plans when changing either path.

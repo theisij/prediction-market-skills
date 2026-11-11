@@ -63,11 +63,11 @@ srun --jobid=<node job> --overlap -n1 -c32 uv run --no-sync pmskills download al
 
 `--end-date-min` and `--end-date-max` restrict markets and events by closing date for development. **Use a separate `--data-dir` for a restricted download:** the next incremental cutoff comes from file names and does not record the date window.
 
-`download trades-v1` reads `OrderFilled` logs from the two exchange V1 contracts (CTF and NegRisk), from 2023-01 through the 2026-04-28 exchange V2 cutover. Use `--last-month` to stop earlier. `download trades-v2` reads exchange V2 logs from 2026-04 through the finalized block and extends them on later runs. It also fetches ExchangeV3 (`0xe333…`, Polymarket's “Protocol V2” exchange), where new markets began moving on 2026-11-02. ExchangeV3 parlay fills (token module 03) have no market and are omitted from the trade table.
+`download trades-v1` reads `OrderFilled` logs from the two exchange V1 contracts (CTF and NegRisk), from 2023-01 through the 2026-04-28 exchange V2 cutover. Use `--last-month` to stop earlier. `download trades-v2` reads exchange V2 logs from 2026-04 through the finalized block and extends them on later runs. It also fetches ExchangeV3 (`0xe333…`, Polymarket's “Protocol V2” exchange), to which Polymarket announced new markets would move from 2026-11-02. ExchangeV3 parlay fills (token module 03) have no market and are omitted from the trade table.
 
 `download fee-refunds` reads exchange V1 `FeeRefunded` logs from the fee modules used through 2025 and from 2026, for the months of V1 fills (2023-01 through 2026-04, or `--last-month`). The fill's charged fee must be netted against its refund. Processing stops if a month with V1 fills has no corresponding fee refunds.
 
-All three node downloads use the same month layout: one Parquet file per 1,000-block unit, measured from the month's first block. `_manifest.jsonl` records each unit's event count, SHA-256, and retries; `_range.json` records the intended range before fetching starts. The current month stops at the last complete unit below the finalized block. Missing or repeatedly failing units cause a nonzero exit and block processing of that month, including units an interrupted run never reached. Rerun the command to retry them; completed units are skipped. `--workers` controls parallel units (default 16).
+All three node downloads use the same month layout: one Parquet file per 1,000-block unit, measured from the month's first block. `_manifest.jsonl` records each unit's status, event count, `eth_getLogs` calls, and SHA-256; `_range.json` records the intended range before fetching starts. The current month stops at the last complete unit below the finalized block. A month with failed units makes the download exit nonzero after that month, so later months wait for a rerun. Failed or missing units, including those an interrupted run never reached, also stop `process trades`. Rerun the command to retry them; completed units are skipped. `--workers` controls parallel units (default 16).
 
 The repository's [Polygon node](../polygon_node) listens only on its host, so run node downloads in its Slurm allocation:
 
@@ -79,7 +79,7 @@ srun --jobid=<node job> --overlap -n1 -c32 uv run --no-sync pmskills download fe
 
 ### Process and classify
 
-`process` builds markets, monthly trades, then account-events. A market table is reused while newer than its raw inputs; a trade month is reused while newer than its raw inputs and the market table. New market data therefore rebuilds trade months, while new log units affect their own months. Raw V1 and V2 units are decoded once into `interim/trades_v1/YYYY-MM/` and `interim/trades_v2/YYYY-MM/`; monthly builds reuse those files and read fee refunds as Parquet. The account-event table is always rebuilt. A missing or failed V1, V2, or refund unit stops the affected month; wait for any running download or rerun it first.
+`process` builds markets, monthly trades, then account-events. A market table is reused while newer than its raw inputs; a trade month is reused while newer than its raw inputs and the market table. New market data therefore rebuilds trade months, while new log units affect their own months. Raw V1 and V2 units are decoded once into `interim/trades_v1/YYYY-MM/` and `interim/trades_v2/YYYY-MM/`; monthly builds reuse those files and read fee refunds as Parquet. The account-event table is always rebuilt. A missing or failed V1, V2, or refund unit in any month, or a month of V1 fills without fee refunds, stops `process trades` before it builds anything; wait for any running download or rerun it first.
 
 Code changes that alter a table's build version trigger its rebuild and make it and downstream tables appear stale in `status`. The rebuild is recorded in `interim/_versions/` before work starts so an interrupted run resumes. `--force` rebuilds all tables regardless. You can also run individual steps:
 
@@ -144,9 +144,9 @@ The output is licensed [CC BY-NC 4.0](../DATA_LICENSE); cite the paper as descri
 | `outputs.files` | Every complete month-end must have a file; no other dates or schema differences are allowed. |
 | `outputs.rows` | Account IDs must be unique and counts, p-values, and classes must follow their rules. |
 | `outputs.monotone` | Accounts cannot disappear, and their fill and event counts cannot decrease in the next file. |
-| `outputs.drift` | Class shares cannot change more than `DRIFT_MAX_CHANGE` between consecutive files. |
+| `outputs.drift` | Between consecutive files of at least `DRIFT_MIN_ACCOUNTS` (100,000) accounts each, no class's share of accounts may move by more than `DRIFT_MAX_CHANGE` (5 percentage points). |
 
-An exception or unreadable input fails a check. Passing scopes are cached while their input names, sizes, and modification times—and the contents of files smaller than 64 KiB—and relevant check code remain unchanged. Use `--all` to recheck everything. `--accept CHECK` or repeatable `--accept CHECK:SCOPE` lets a reviewed failure pass; the report records it and later identical failures remain accepted, including identical details, numbers, and examples in any order. An accepted `raw.deep` covers its listed months even if their files later change; `raw.units` still checks those files. If a classification file changes during validation, `run.outputs` fails.
+An exception or unreadable input fails a check. Passing scopes are cached while their inputs and the relevant check code remain unchanged: an input counts by its name, size, and modification time, or by its name and contents when smaller than 64 KiB (such as `_range.json` and `_manifest.jsonl`), so rewriting a small file unchanged keeps the pass. Use `--all` to recheck everything. `--accept CHECK` or repeatable `--accept CHECK:SCOPE` lets a reviewed failure pass; the report records it and later identical failures remain accepted, including identical details, numbers, and examples in any order. An accepted `raw.deep` covers its listed months even if their files later change; `raw.units` still checks those files. If a classification file changes during validation, `run.outputs` fails.
 
 ### Deep chain validation
 
@@ -155,7 +155,7 @@ The ordinary raw checks compare downloaded logs with downloader manifests. `vali
 | Check | Rule |
 | --- | --- |
 | `deep.blocks` | Headers must form a complete parent-linked chain; stored log hashes and timestamps must match headers; each source's stored log count must match the block receipts. It reads finalized blocks and receipts from Bor's freezer (`config.POLYGON_FREEZER` under `$NODE`) and newer blocks via RPC (`debug_getRawReceipts`). Receipt reads are limited to blocks whose bloom may contain source logs; a missing receipt or stored log in a bloom-negative block fails. The first frozen block must have the node's hash. |
-| `deep.receipts` | On 250 sampled blocks—seeded random blocks, the 50 with most logs, and the first and last—receipt roots must match headers and source logs must match stored logs. |
+| `deep.receipts` | On up to 252 sampled blocks—200 seeded random blocks, the 50 with most logs, and the first and last—receipt roots must match headers and source logs must match stored logs. |
 | `deep.canonical` | Ten sampled block hashes and receipt roots, including endpoints, must match two public Polygon RPCs. Four range checkpoints, including endpoints, must match roots from two Ethereum RPCs. An unavailable source remains unverified and is retried. Blocks newer than Ethereum's checkpoints can pass using public RPCs and parent links, but are rechecked later. Public endpoint calls are serialized and spaced apart. |
 
 Together these checks establish chain continuity, canonical-chain agreement, and complete source-log counts. Exact log fields and receipt-root agreement are sampled rather than checked for every receipt; `trades.reconcile` separately checks conversion from raw logs. Deep passes are cached by scope, inputs, and relevant code. A run with all passes retained writes no report. Until all raw months have deep passes, `raw.deep` makes ordinary validation fail and publication is blocked.
@@ -179,7 +179,7 @@ The sample jobs in [`slurm/`](../slurm) are run from the repository root. Supply
 | Job | Purpose |
 | --- | --- |
 | `sbatch slurm/snapshot.sbatch <part>` | Stream a PublicNode Bor snapshot to `$NODE/bor`: base initially, newest part monthly |
-| `sbatch --dependency=afterok:<snapshot job> slurm/node.sbatch` | Start Bor and Heimdall-v2 and serve RPC at `127.0.0.1:8545`; refuses to start while a snapshot job runs |
+| `sbatch --dependency=afterok:<snapshot job> slurm/node.sbatch` | Install Bor and Heimdall-v2 on first start, then run Bor offline against PublicNode's Heimdall and serve RPC at `127.0.0.1:8545`; refuses to start while a snapshot job runs |
 | `bash slurm/node_downloads.sh <node job>` | Run V1, refunds, and V2 downloads inside the node allocation; launch from a login node in tmux |
 | `bash slurm/node_validate.sh <node job>` | Run deep validation inside the node allocation, four months at a time; each step requests 12 CPUs and 16 GB; launch in tmux |
 | `sbatch slurm/pipeline.sbatch` | Run `pmskills run`, `validate`, then `publish`; failed validation fails the job and prevents upload |

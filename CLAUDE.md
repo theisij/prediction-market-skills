@@ -38,7 +38,7 @@ The `deep` extra supplies dependencies for `validate --deep`. CI runs the lock, 
 - Node downloads populate `raw/trades_v1/`, `raw/trades_v2/`, and `raw/fee_refunds/`. `pmskills run` downloads markets, processes data, and classifies accounts; it does not fetch node logs. Validation gates publication, and deep validation checks raw months against the chain.
 - A classification file includes an event on the markets resolved by that file's month-end. Still-open markets are excluded. `n_events` counts distinct events.
 - Accounts are proxy wallet addresses. The four labels are `skilled`, `lucky`, `unlucky`, and `anti-skilled`; there is no separate market-maker label.
-- PnL and the skill test are gross of fees. Fees are reported separately. PnL is summed in integer nano-dollars, and deterministic sign draws are keyed by account, event, and draw number. The p-value uses strict cutoffs and counts exact ties.
+- PnL and the skill test are gross of fees. Fees are reported separately. PnL is summed in integer nano-dollars, and deterministic sign draws are keyed by account, event, and draw number. The p-value is the mid-p of exact counts, ties included; the 0.05 and 0.95 class cutoffs are strict and compared on integer counts.
 - Exchange V1 fees are net of fee-module refunds. Exchange V2 fees are recorded as charged. ExchangeV3 parlay fills are excluded from the trade table; migrated markets can join by `positionIds`.
 - Rebuilding a cached layer after a change to its output requires a `config.BUILD_VERSIONS` bump. Keep the trade-month rebuild rule in `process/trades.py` and `cli.trade_table_state` aligned. Update `monthly.COLUMNS`, `validate/outputs.SCHEMA`, the README and guide when changing output columns.
 

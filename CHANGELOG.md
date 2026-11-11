@@ -19,7 +19,7 @@ User-visible code changes are recorded here; changes to classification data are 
 ### Changed
 
 - Classification files count an event on markets resolved by each file's month-end. The account-event table records resolution months, and the skill test counts distinct events. Previously an event waited until all its markets had resolved. (#32)
-- The trade table combines V1 and V2 fills, including both in April 2026. Market and trade tables rebuild only when inputs or build versions require it; trade freshness and failures are assessed month by month. `classify` defaults to the month-end before the latest trade-table month. (#13)
+- The trade table combines V1 and V2 fills, including both in April 2026. Market and trade tables rebuild only when inputs or build versions require it; a trade month is rebuilt when its file is older than its raw files or the market table, and `process trades` stops before building when a month has failed or missing V1, V2, or fee-refund units (#44). `classify` defaults to the month-end before the latest trade-table month. (#13)
 - ExchangeV3 parlay fills are excluded from the trade table. Processing stops when a month with V1 fills lacks fee refunds. (#40)
 - `trades.reconcile` compares raw and converted fills by block number and log index, as well as month row counts. Converted V1/V2 units are rebuilt under their new build versions. (#66)
 - Validation caches a passing check while its scope's inputs and relevant source definitions are unchanged. The raw-unit check reads Parquet footer counts in batches; fingerprints avoid redundant file metadata reads. Existing `_range.json` files remain untouched when their range is unchanged.
@@ -28,13 +28,14 @@ User-visible code changes are recorded here; changes to classification data are 
 
 ### Fixed
 
-- `validate --accept` carries an accepted failure only when its detail, numbers, and examples match, regardless of example order; runner failures cannot be accepted. `raw.deep` identifies the covered months. Previously accepted failures may need acceptance once more after this change.
-- Deep reports include a process identifier in their names, preventing concurrent month checks from overwriting one another.
+- `validate --accept` carries an accepted failure only when its detail, numbers, and examples match, regardless of example order; a failure of the runner itself is never carried over. `raw.deep` identifies the covered months. Previously accepted failures may need acceptance once more after this change.
+- Validation reports include the process id in their names, so concurrent `validate --deep --month` runs, as `slurm/node_validate.sh` starts them, no longer overwrite each other's reports.
 - `deep.receipts` compares all stored logs with receipts committed by the header, including logs in the final receipt. Its changed check code requires deep receipt checks to run again.
 - `raw.months` accepts a new current-month V2 folder on the month's first day.
 - Installed packages default to `data/` in the current directory rather than next to `site-packages`.
-- Node downloads stop early when repeated unit failures indicate an unresponsive node, recover a truncated manifest tail, and accept mixed timestamp presence in a node response. Reruns retry failed units.
-- Market and trade outputs are dated from build start, so inputs arriving during a build are picked up next time. Gamma incremental downloads use multiple passes and fresh URLs to avoid missed updates and cached pages. (#39)
+- Node downloads stop with an error once twice as many units in a row as there are workers have failed and the node does not answer `eth_blockNumber`; before, a down node cost minutes per unit to the end of the month. They also recover a manifest line cut off by a kill, and accept a node response in which only some logs carry a timestamp. Reruns retry failed units.
+- The market table is dated by the start of its build, as the trade-table months are, so a market download that lands during the build rebuilds it next run.
+- `download markets` makes three update passes with fresh URLs, so records updated during a pass and pages cached by Gamma's CDN are no longer missed. (#39)
 - A zero-share fill no longer stops account-event processing; its PnL is zero. Month-end options reject non-month-end dates, and a sample date before the first fill reports an error. DuckDB paths containing quotes are handled correctly.
 - Node jobs and documented commands run from the main checkout rather than the removed proof-of-concept worktree.
 
