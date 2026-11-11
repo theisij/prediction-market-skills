@@ -1,85 +1,43 @@
-# A Polygon node for the fills
+# Polygon node for trade logs
 
-The fills and fee refunds come from the logs of Polymarket's contracts on Polygon, read with
-`eth_getLogs`. Public RPC endpoints cap that call, so we run our own Polygon PoS full node (Bor and
-Heimdall-v2) on a Slurm cluster, restored from [PublicNode's snapshot](https://snapshots.publicnode.com/).
-This folder holds its setup and the checks of the data it serves. The sample Slurm jobs that run
-it are in [`slurm/`](../slurm). Any RPC endpoint that serves `eth_getLogs` over the whole range
-works instead: pass it to the downloads with `--rpc URL`.
+`pmskills` reads Polymarket fill and fee-refund logs through Polygon `eth_getLogs`. Public RPC services often limit historical log queries, so this repository includes a self-hosted Polygon PoS node using Bor and Heimdall-v2. Any endpoint that serves the full range can be supplied to downloads with `--rpc URL`. Sample jobs are in [`slurm/`](../slurm).
 
-## What it needs
+## Requirements
 
-- **Hardware.** A Linux x86-64 node for the node job, with 64 cores and 200 GB of memory
-  (`slurm/node.sbatch`), and about 7 TB of disk for the chain: the snapshot's base (blocks 0 to
-  75,817,088), which never changes, and its part (from block 75,817,089 to its head, 3.8 TB on
-  2026-11-02). A refresh holds two parts at once for a while.
-- **Software.** Slurm, [uv](https://docs.astral.sh/uv/getting-started/installation/) (run
-  `uv sync` once), and the standard Linux tools `curl`, GNU `tar`, `ar` (binutils) and coreutils
-  (`sha256sum`, `sha512sum`, `realpath`). Python 3.12 and the `lz4` decompressor come from uv,
-  and Bor and Heimdall-v2 from their release packages (`setup.sh`): no root, no conda.
-- **Network.** Outbound HTTPS to GitHub, Google Cloud Storage (Heimdall's genesis), PublicNode
-  (the snapshot and Heimdall's REST API) and PyPI.
-- `slurm/env.sh` sets `NODE`, the node's folder (default `~/polygon_node`), and puts uv on the
-  `PATH`. Put module loads and other site-specific lines in `slurm/site.sh` (git-ignored).
+- A Linux x86-64 host. The sample node job requests 64 cores and 200 GB of memory. Allow about 7 TB for the chain and enough additional space during a snapshot refresh to hold the old and new part together. Check current snapshot sizes before allocating storage.
+- Slurm, [uv](https://docs.astral.sh/uv/getting-started/installation/), `curl`, GNU `tar`, `ar`, and coreutils (`sha256sum`, `sha512sum`, `realpath`). `uv sync` supplies Python 3.12 and the LZ4 decompressor; `setup.sh` installs Bor and Heimdall-v2 from release packages without root or Conda.
+- Outbound HTTPS to GitHub, Google Cloud Storage for Heimdall's genesis, PublicNode for snapshots and Heimdall's REST API, and PyPI.
 
-## Running it
+[`slurm/env.sh`](../slurm/env.sh) sets `$NODE` (default `~/polygon_node`) and adds `uv` to `PATH`. Put module loads and other local settings in ignored `slurm/site.sh`.
 
-From the repo root:
+## Run the node
+
+From the repository root:
 
 ```bash
-J=$(sbatch --parsable slurm/snapshot.sbatch polygon-bor-part-75817089-<head>)  # once, then monthly
-sbatch --dependency=afterok:$J slurm/node.sbatch    # after the snapshot; installs Bor and Heimdall-v2
-bash slurm/node_downloads.sh <node job id>                       # trades-v1, fee-refunds, trades-v2
+J=$(sbatch --parsable slurm/snapshot.sbatch polygon-bor-part-75817089-<head>)
+sbatch --dependency=afterok:$J slurm/node.sbatch
+bash slurm/node_downloads.sh <node job id>
+bash slurm/node_validate.sh <node job id>
 scancel <node job id>
 ```
 
-1. **Snapshot.** Pick the newest part at [snapshots.publicnode.com](https://snapshots.publicnode.com/)
-   (`polygon-bor-part-75817089-<head>`). The first run streams the base and the part in parallel
-   into `$NODE/bor`, about 3 hours each at 340 MB/s.
-2. **Node.** `node.sbatch` runs `setup.sh` (Bor 2.10.3 and Heimdall-v2 0.12.2 from their
-   release packages, checked against the published checksums), then starts Bor with RPC on
-   `127.0.0.1:8545`. Bor runs offline from the stored chain and asks PublicNode's Heimdall for
-   spans: a node on network storage cannot keep up with the chain, so it ends at the snapshot's
-   head, and the next month's snapshot extends it. Only with `HEIMDALL_URL=` (empty, to sync from
-   peers) does it fetch Heimdall's 4 GB mainnet genesis and run a local Heimdall. If the snapshot
-   job fails or times out, the node queued behind it never starts: `scancel` it, then submit both
-   again; the snapshot job keeps whatever it had already downloaded.
-3. **Downloads.** The RPC listens on the node's host only, so the downloads run inside the node
-   job's allocation (`srun --jobid --overlap`); `node_downloads.sh` does that, from a login node
-   in tmux or screen. The full `trades-v1` took about 2.5 hours (1.2 billion fills, 91 GB),
-   `fee-refunds` about 30 minutes, and a month of `trades-v2` a few minutes. Finished units are
-   skipped, so the monthly update only fetches new exchange V2 fills.
+Select the newest `polygon-bor-part-75817089-<head>` at [PublicNode's snapshot index](https://snapshots.publicnode.com/). The first snapshot streams the fixed base and current part to `$NODE/bor`; later updates fetch a new part. `node.sbatch` verifies and installs Bor and Heimdall-v2 packages, then serves Bor RPC at `127.0.0.1:8545`. By default Bor reads the stored chain and uses PublicNode's Heimdall service for spans; it stops at the snapshot head. Setting `HEIMDALL_URL=` to empty instead starts a local Heimdall and fetches its mainnet genesis.
 
-   "The node's host only" does not mean private: any job of another user on the same compute
-   node reaches `127.0.0.1`. The RPC has no authentication and serves the `debug` namespace
-   (the deep checks need `debug_getRawReceipts`), which can rewind the chain (`debug_setHead`)
-   and write profile files wherever the job's user can write; Bor's gRPC port (`127.0.0.1:3131`)
-   is open the same way. On a shared cluster, run the node job on a host of its own
-   (`sbatch --exclusive`, or a partition that does not share nodes).
+The RPC is available only on the node host. Run downloads and deep validation inside the node job's allocation using the scripts above; start those scripts from a login node in tmux or screen. Finished download units are skipped. For a monthly update, stop the node, refresh the snapshot, restart the node, run `node_downloads.sh <node job> trades-v2` and `node_validate.sh <node job>`, then run `sbatch slurm/pipeline.sbatch` after stopping the node. If a snapshot job fails, cancel the dependent node job and submit both again; completed snapshot data is retained.
 
-Each month: a new snapshot (stop the node first), the node, `node_downloads.sh <job> trades-v2`,
-then `sbatch slurm/pipeline.sbatch`.
+### Shared-cluster access
 
-## What is here
+Loopback binding does **not** isolate the RPC from other jobs on the same compute host. The unauthenticated RPC exposes the `debug` namespace, including `debug_setHead` and `debug_getRawReceipts`; Bor's gRPC port at `127.0.0.1:3131` is similarly reachable. On a shared cluster, use an exclusive host (`sbatch --exclusive`) or a partition that does not share nodes.
 
-| File | What it does |
-|---|---|
-| `setup.sh` | Installs Bor and Heimdall-v2 without root and lays out the Heimdall home. Idempotent. |
-| `bor_config.toml` | Bor's configuration: full node, PBSS and pebble (the snapshot's layout), RPC on localhost. |
-| `fetch.py` | Downloads one large file over many parallel HTTP range requests, to a file or streamed to stdout. |
-| `unlz4.py` | Decompresses the snapshot's LZ4 stream, so no `lz4` binary is needed. |
-| `tests/` | Tests of the snapshot tools, run with the package's (`uv run pytest`, and in CI). |
+## Files and checks
 
-## Checks of the data
+| Path | Purpose |
+| --- | --- |
+| `setup.sh` | Install Bor and Heimdall-v2 and prepare Heimdall's home; safe to rerun |
+| `bor_config.toml` | Full-node PBSS/pebble configuration and localhost RPC |
+| `fetch.py` | Parallel HTTP-range download to a file or stdout |
+| `unlz4.py` | Stream LZ4 decompression without a system `lz4` binary |
+| `tests/` | Snapshot-tool tests, run with `uv run pytest polygon_node/tests --no-cov` |
 
-- `pmskills validate` checks every downloaded and built file in production (see
-  [the guide](../docs/guide.md#validate)).
-- `pmskills validate --deep` (`src/pmskills/validate/chain.py`, `canonical.py`) checks each raw
-  month against this node and other sources: the headers link block to block, each stored
-  log has its block's hash and time and is in its `logsBloom`, every block whose bloom shows a
-  contract's logs that we lack is read again through its receipts, sampled blocks' receipts give
-  their `receiptsRoot` and hold the stored logs, and sampled block hashes and checkpoint roots
-  match two public Polygon RPCs and the roots on Ethereum. Run it after the downloads, inside the
-  node's allocation: `bash slurm/node_validate.sh <node job>` (`uv sync --extra deep` once).
-  `validate` fails, and `publish` refuses, while a month lacks its passes.
-- The tests of the snapshot tools run with the package's: `uv run pytest polygon_node/tests --no-cov`.
+`pmskills validate` checks downloaded and derived files. `pmskills validate --deep` checks raw months against the node's headers and receipts, public Polygon RPCs, and Ethereum checkpoints; it samples receipts for exact contents and receipt roots. Run deep validation after downloads with `bash slurm/node_validate.sh <node job>` after installing `uv sync --extra deep`. Ordinary validation fails and publication is blocked while any raw month lacks its deep passes. See the [guide](../docs/guide.md#validate) for the individual checks.
