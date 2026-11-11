@@ -9,8 +9,16 @@ from pathlib import Path
 
 from pmskills.config import BUILD_VERSIONS
 
-# The repo's data/ folder, the default base directory of the command line.
-DEFAULT_DATA_DIR: Path = Path(__file__).resolve().parents[2] / "data"
+
+def default_data_dir(package_file: Path, cwd: Path) -> Path:
+    """The command line's default base directory: data/ of the repo when the package runs from a
+    checkout (`package_file` is src/pmskills/<module>.py beside pyproject.toml), else data/ in
+    `cwd`, as an installed package must not keep its data inside its environment."""
+    checkout = package_file.resolve().parents[2]
+    return (checkout if (checkout / "pyproject.toml").exists() else cwd) / "data"
+
+
+DEFAULT_DATA_DIR: Path = default_data_dir(Path(__file__), Path.cwd())
 
 
 def sql_path(path: Path) -> str:

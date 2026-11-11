@@ -473,15 +473,16 @@ def stored_logs(files: list[Path], blocks: list[int]) -> dict[int, set[tuple]]:
 def check_block(layer: str, n: int, root: str, ours: set[tuple]) -> tuple[str, bool]:
     """deep.receipts on block n: which of its receipts give `root`, its receiptsRoot (`all`;
     `last_excluded`, as Bor appends the state-sync receipt, which the header commits to from a fork
-    on; or `none`), and whether the source's logs in them equal `ours`."""
+    on; or `none`), and whether the source's logs in the receipts the root commits to equal `ours`
+    (a log in an uncommitted last receipt is checked against nothing, so it fails)."""
     receipts = node().call("eth_getBlockReceipts", [hex(n)])
     if receipts_root(receipts) == root:
-        variant = "all"
+        variant, committed = "all", receipts
     elif receipts and receipts_root(receipts[:-1]) == root:
-        variant = "last_excluded"
+        variant, committed = "last_excluded", receipts[:-1]
     else:
-        variant = "none"
-    return variant, source_logs(layer, receipts) == ours
+        variant, committed = "none", receipts
+    return variant, source_logs(layer, committed) == ours
 
 
 def check_receipts(paths: DataPaths, scope: str) -> Outcome:

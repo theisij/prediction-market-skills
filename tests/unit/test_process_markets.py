@@ -200,6 +200,20 @@ def test_market_table_is_rebuilt_only_after_a_new_download(
 
 
 @pytest.mark.unit
+def test_market_table_is_dated_by_the_start_of_its_build(
+    table: pl.DataFrame, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The table carries the time its build started, so a raw file written during the build is
+    newer than it and rebuilds it next run, as for the trade-table months."""
+    paths = DataPaths(tmp_path)
+    for raw in paths.raw_markets_dir.glob("*.jsonl.gz"):
+        os.utime(raw, (1e9, 1e9))
+    os.utime(paths.interim_markets_file, (1e9 - 1, 1e9 - 1))  # older than its inputs
+    monkeypatch.setattr(markets, "fs_now", lambda folder: 1e9 + 5)
+    assert markets.process_markets(paths).stat().st_mtime == 1e9 + 5
+
+
+@pytest.mark.unit
 def test_current_table_is_kept_unless_forced_or_outdated(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

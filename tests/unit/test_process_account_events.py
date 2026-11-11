@@ -212,6 +212,25 @@ def test_sample_ending_at_a_month_end(inputs: DataPaths) -> None:
 
 
 @pytest.mark.unit
+def test_sample_keeps_markets_closed_on_the_month_end_day(tmp_path: Path) -> None:
+    """A market closed in the last second of the month-end (UTC) is in its sample, one closed at
+    midnight after it is not; trade files up to the month-end's own month are kept."""
+    markets = pl.LazyFrame(
+        {
+            "market_id": [1, 2],
+            "closed_at": [
+                datetime(2024, 2, 29, 23, 59, 59, tzinfo=UTC),
+                datetime(2024, 3, 1, tzinfo=UTC),
+            ],
+        }
+    )
+    files = [tmp_path / f"2024-0{m}.parquet" for m in (1, 2, 3)]
+    kept, months = sample(markets, files, date(2024, 2, 29))
+    assert kept.collect()["market_id"].to_list() == [1]
+    assert months == files[:2]
+
+
+@pytest.mark.unit
 @pytest.mark.parametrize("last", [date(2024, 1, 31), date(2024, 2, 29), date(2024, 3, 31)])
 def test_sample_is_the_full_table_up_to_its_month_end(inputs: DataPaths, last: date) -> None:
     """The paper's sample ending at a month-end has the full table's rows resolved by then: each

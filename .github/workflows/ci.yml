@@ -7,22 +7,34 @@ on:
     branches: [main]
   workflow_dispatch:
 
+# The checks only read the repo: the job token gets no write scope.
+permissions:
+  contents: read
+
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
   checks:
-    name: Lint, type check and tests
+    name: Lint, type check and tests (Python ${{ matrix.python-version }})
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.11", "3.12"]  # requires-python is >=3.11; .python-version is 3.12
 
     steps:
-      - uses: actions/checkout@v5
+      # Actions are pinned by commit (Dependabot keeps them current, .github/dependabot.yml).
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09  # v5.1.0
+        with:
+          persist-credentials: false
 
-      - uses: astral-sh/setup-uv@v7
+      - uses: astral-sh/setup-uv@37802adc94f370d6bfd71619e3f0bf239e1f3b78  # v7.6.0
         with:
           enable-cache: true
+          python-version: ${{ matrix.python-version }}
 
       - name: Install dependencies (with the deep extra of `validate --deep`)
         run: uv sync --frozen --extra deep
@@ -31,7 +43,7 @@ jobs:
         run: uv lock --check
 
       - name: Ruff lint
-        run: uv run ruff check --output-format=github src/ tests/
+        run: uv run ruff check --output-format=github src/ tests/ polygon_node/
 
       - name: Ruff format check
         run: uv run ruff format --check src/ tests/

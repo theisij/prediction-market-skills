@@ -68,3 +68,27 @@ def test_a_month_needs_a_deep_pass_of_its_files(tmp_path: Path) -> None:
     assert "deep.blocks 2024-01: chain" in deep.check_gate(paths, "all").examples
     deep_run(paths, ok=False, accept=("deep.blocks", "deep.receipts", "deep.canonical"))
     assert deep.check_gate(paths, "all").ok
+
+
+@pytest.mark.unit
+def test_an_accepted_gate_failure_covers_only_its_months(tmp_path: Path) -> None:
+    """Accepting raw.deep while one month lacks its deep run does not accept a later deep FAIL of
+    another month, though the count of months lacking a PASS is the same."""
+    paths = DataPaths(tmp_path)
+    month(paths, "trades_v1", "2024-01", 100)
+    month(paths, "trades_v1", "2024-02", 120)
+
+    def deep_month(m: str, ok: bool) -> None:
+        checks = [
+            Check(c.id, c.severity, c.scopes, lambda p, s: Outcome(ok, "chain" if ok else "lost"))
+            for c in deep.DEEP_CHECKS
+        ]
+        run_checks(paths, checks, rerun=True, month=m, latest=False)
+
+    deep_month("2024-01", ok=True)  # 2024-02 never run: accepted once
+    assert run_checks(paths, GATE, accept=["raw.deep"])[0]["status"] == "PASS"
+    deep_month("2024-02", ok=True)
+    deep_month("2024-01", ok=False)  # still one month lacking, but another one
+    report, results = run_checks(paths, GATE)
+    assert report["status"] == "FAIL" and not results[0].accepted
+    assert results[0].observed["months_lacking"] == ["2024-01"]

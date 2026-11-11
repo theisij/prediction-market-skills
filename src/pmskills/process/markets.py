@@ -13,12 +13,13 @@ A market's `positionIds` are its token ids in Protocol V2's PositionManager, in 
 they link to the market too; on markets created on Protocol V2 they equal `clobTokenIds`.
 """
 
+import os
 from pathlib import Path
 
 import polars as pl
 
 from pmskills.config import SAMPLE_START, TAGS_MAIN
-from pmskills.paths import DataPaths, is_current, start_rebuild
+from pmskills.paths import DataPaths, fs_now, is_current, start_rebuild
 
 # The fields read from the raw files; the rest of each record is skipped by the parser.
 MARKET_SCHEMA: dict[str, pl.DataType] = {
@@ -217,6 +218,7 @@ def process_markets(paths: DataPaths) -> Path:
     if is_current(out, inputs, since):
         return out
     out.parent.mkdir(parents=True, exist_ok=True)
+    t0 = fs_now(out.parent)  # dated by its start, so a raw file landing during it counts next run
     markets, events = pl.collect_all(
         [scan_raw(raw, "markets", MARKET_SCHEMA), scan_raw(raw, "events", EVENT_SCHEMA)]
     )
@@ -224,4 +226,5 @@ def process_markets(paths: DataPaths) -> Path:
     tmp = out.with_suffix(".tmp")
     build_markets(latest(markets.lazy()), tags).sink_parquet(tmp)
     tmp.rename(out)
+    os.utime(out, (t0, t0))
     return out

@@ -285,7 +285,7 @@ def main(
         typer.Option(
             envvar="PMSKILLS_DATA_DIR",
             help="Base folder holding raw/, interim/ and processed/.",
-            show_default="data/ in the repo",
+            show_default="data/ in the repo; when installed, ./data",
         ),
     ] = DEFAULT_DATA_DIR,
     _version: Annotated[
@@ -302,7 +302,8 @@ def main(
 
     Run the stages in order: **download all-data** (the node downloads **trades-v1**,
     **fee-refunds** and **trades-v2**, then **markets**; each also runs alone), **process**,
-    **classify** (or markets, process and classify with **run**). Every stage resumes where the last run stopped. See docs/guide.md.
+    **classify** (or markets, process and classify with **run**). Every stage resumes where the last run stopped, but for the first full markets download,
+    which starts over. See docs/guide.md.
     """
     ui.setup_logging(verbose)
     ctx.obj = DataPaths(data_dir)
@@ -526,9 +527,9 @@ def validate_command(
     ] = None,
 ) -> None:
     """Check every layer: raw downloads, trade table and classification files, each rule PASS or
-    FAIL with its numbers, into **validation/<run id>.json**. Exits 1 on a failed error check, so
-    the pipeline and the publication stop there; that includes a raw month folder without a PASS
-    of the deep checks (`--deep`)."""
+    FAIL with its numbers, into a JSON report per run in **validation/**. Exits 1 on a failed error
+    check, so the pipeline and the publication stop there; that includes a raw month folder
+    without a PASS of the deep checks (`--deep`)."""
     paths: DataPaths = ctx.obj
     if month is not None and not deep:
         raise typer.BadParameter("--month needs --deep")

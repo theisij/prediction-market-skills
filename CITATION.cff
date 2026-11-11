@@ -4,7 +4,9 @@ message: "If you use the data or the code, please cite the paper as below."
 title: "Skill Classification of Polymarket Accounts"
 version: 0.1.0
 repository-code: "https://github.com/theisij/prediction-market-skills"
-license: MIT
+license:  # the code, and the classification files (DATA_LICENSE)
+  - MIT
+  - CC-BY-NC-4.0
 abstract: >
   Monthly skill classification of Polymarket accounts and the code that
   builds it, using the skill test of Gómez-Cram, Guo, Jensen and Kung (2026),

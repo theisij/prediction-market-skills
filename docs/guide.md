@@ -11,7 +11,8 @@ download fee-refunds ─┘
 ```
 
 Every stage resumes where the last run stopped, so a run that dies (network, Slurm time limit,
-Ctrl-C) is restarted with the same command. `pmskills status` shows what has been built at any
+Ctrl-C) is restarted with the same command. The one exception is the first, full `download markets`,
+which starts over. `pmskills status` shows what has been built at any
 time.
 
 ## 1. Install
@@ -43,7 +44,8 @@ whole range works too (`--rpc URL`).
 ## 3. The commands
 
 All commands take `--data-dir DIR` (before the command name), the base folder holding `raw/`,
-`interim/` and `processed/`. It defaults to `data/` in the repo, or to `$PMSKILLS_DATA_DIR` if
+`interim/` and `processed/`. It defaults to `data/` in the repo (`data/` in the current folder
+when the package is installed rather than run from a checkout), or to `$PMSKILLS_DATA_DIR` if
 set. `-h` on any command shows its options.
 
 | Command | Reads | Writes |
@@ -272,7 +274,9 @@ and classification files, which the pipeline rebuilds (a few minutes); a first r
 change to the raw checks' code, takes about 15.
 `--all` checks everything again. `--accept CHECK` or `--accept CHECK:SCOPE` (repeatable) passes a
 run despite those failures, after you have looked at them; the report records it, and a later run
-that finds the same failure (same detail and numbers) keeps it accepted. A classification file
+that finds the same failure (same detail, numbers and examples) keeps it accepted. An accepted `raw.deep`
+covers the months it lists whatever their files hold later (`raw.units` still checks each file against its
+manifest record). A classification file
 that changes while the checks run fails the run (`run.outputs`).
 
 #### `validate --deep`

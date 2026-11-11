@@ -17,6 +17,15 @@ authors = [
     { name = "Fernando Reyes de la Luz" },
 ]
 requires-python = ">=3.11"
+classifiers = [
+    "Intended Audience :: Science/Research",
+    "Operating System :: POSIX :: Linux",
+    "Operating System :: MacOS",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Topic :: Office/Business :: Financial :: Investment",
+    "Topic :: Scientific/Engineering :: Information Analysis",
+]
 dependencies = [
     "duckdb>=1.4",
     "huggingface-hub>=2.4.0",
@@ -29,6 +38,13 @@ dependencies = [
     "typer>=0.15",
     "urllib3>=2.0",
 ]
+
+[project.urls]
+Repository = "https://github.com/theisij/prediction-market-skills"
+Documentation = "https://github.com/theisij/prediction-market-skills/blob/main/docs/guide.md"
+Issues = "https://github.com/theisij/prediction-market-skills/issues"
+Changelog = "https://github.com/theisij/prediction-market-skills/blob/main/CHANGELOG.md"
+Paper = "https://papers.ssrn.com/sol3/papers.cfm?abstract_id=6617059"
 
 [project.optional-dependencies]
 # `pmskills validate --deep`: Keccak-256, RLP and the Merkle-Patricia trie of the chain checks,
@@ -48,6 +64,7 @@ where = ["src"]
 
 [dependency-groups]
 test = [
+    "lz4>=4.4.5",
     "pytest>=8.0",
     "pytest-cov>=4.1",
 ]
@@ -61,7 +78,7 @@ lint = [
 default-groups = ["test", "lint"]
 
 [tool.pytest.ini_options]
-testpaths = ["tests"]
+testpaths = ["tests", "polygon_node/tests"]
 pythonpath = ["src"]
 python_files = ["test_*.py"]
 python_functions = ["test_*"]

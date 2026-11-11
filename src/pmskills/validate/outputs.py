@@ -157,9 +157,9 @@ def check_monotone(paths: DataPaths, scope: str) -> Outcome:
     observed = {"accounts": before.height, "next_accounts": after.height, "missing_next": gone.height,
                 "fewer_next": fewer.height}  # fmt: skip
     if gone.height or fewer.height:
-        examples = [f"not in the next file: {a}" for a in gone["account_id"].head(5)] + [
-            f"fewer events or fills next: {a}" for a in fewer["account_id"].head(5)
-        ]
+        examples = [f"not in the next file: {a}" for a in gone["account_id"].sort().head(5)] + [
+            f"fewer events or fills next: {a}" for a in fewer["account_id"].sort().head(5)
+        ]  # sorted, as the join's order is not fixed and an accepted failure compares examples
         return Outcome(False, f"{gone.height:,} accounts gone, {fewer.height:,} with fewer events or fills",
                        observed, examples)  # fmt: skip
     return Outcome(

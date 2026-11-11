@@ -54,7 +54,7 @@ get() {
   echo "$(date -u +%FT%TZ) start $1 -> $2"
   n=$($PY polygon_node/fetch.py "https://snapshots.publicnode.com/$1.tar.lz4" - --conns 64 --chunk-mb 64 \
         2> >(sed -u "s/^/$1 /" >&2) \
-      | uv run --no-sync --with lz4 python polygon_node/unlz4.py | tar xv -C "$2" | grep -v '/$' \
+      | uv run --no-sync --with lz4==4.4.5 python polygon_node/unlz4.py | tar xv -C "$2" | grep -v '/$' \
       | tee "$3" | wc -l) || return  # explicit: set -e does not apply inside `get ... || P=$?`
   echo "$(date -u +%FT%TZ) done $1: $n files"
 }

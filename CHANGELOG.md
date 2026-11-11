@@ -53,6 +53,7 @@ and each release is tagged `vX.Y.Z`.
   the checks of the months already downloaded.
 
 ### Changed
+- `slurm/snapshot.sbatch` pins `lz4` (4.4.5); the package's metadata gains its classifiers and project URLs.
 - `pmskills validate` is faster: a full run took 15 minutes, down from 31. `raw.units` reads a folder's row counts
   from the Parquet footers in one DuckDB query instead of a Polars query per file (20 minutes to 2.5), and
   fingerprints stat a scope's files 32 at a time, with one stat a file instead of two (a run that keeps every
@@ -95,6 +96,25 @@ and each release is tagged `vX.Y.Z`.
   replaces them (#55).
 
 ### Fixed
+- `validate --accept` carries an accepted failure over only to the same failure (detail, numbers and examples),
+  and never a failure of the runner itself; before, a new failure with the same counts passed as accepted.
+  `raw.deep` lists the months that lack their deep PASS, so accepting it covers only those months.
+- `raw.months` accepts the current month's `trades_v2` folder on the first day of a month, when the download may
+  already have made it.
+- `deep.receipts` compares the stored logs with the receipts the header commits to: when the root matches with the
+  last receipt left out, a log in that receipt no longer passes. The check's code changed, so the next deep run
+  checks every month's receipts again.
+- Installed from a wheel rather than run from a checkout, `pmskills` defaults to `data/` in the current folder,
+  not a folder next to `site-packages`.
+- The node downloads stop with an error once twice as many units in a row as there are workers have failed (the
+  node is down); before, each unit spent minutes failing (about 2 when the node refuses connections) and the run
+  went on to the end of the month. A rerun fetches the failed units.
+- A manifest line cut off by a killed download no longer stops the next run, which ends that line before it
+  appends its own records.
+- `outputs.monotone` lists its example accounts sorted, so an accepted failure stays accepted from run to run.
+- A node response in which some logs carry their block's timestamp and others do not no longer fails the unit.
+- The market table is dated by the start of its build, like the trade-table months, so a market download that
+  lands during the build rebuilds it next run.
 - `download markets`: later runs make three passes, since a record updated during a pass jumped behind the
   cursor and was missed; the 2026-11-02 run missed 12,138 open markets. Each pass uses new URLs, since Gamma's
   CDN answers a repeated URL from its cache for 5 minutes (#39).

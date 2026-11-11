@@ -73,6 +73,28 @@ def test_rows_follow_the_rules(tmp_path: Path) -> None:
 
 
 @pytest.mark.unit
+@pytest.mark.parametrize(
+    ("rule", "column", "row", "value"),
+    [
+        ("null", "fees", 1, None),
+        ("bad_account_id", "account_id", 1, "0x12"),
+        ("bad_counts", "n", 0, 11),  # fewer fills than its 12 events
+        ("non_finite", "fees", 0, float("inf")),
+    ],
+)
+def test_each_row_rule_counts_its_row(
+    tmp_path: Path, rule: str, column: str, row: int, value: object
+) -> None:
+    """One row broken in one field fails the file, counted under its rule."""
+    paths = DataPaths(tmp_path)
+    bad = {k: list(v) for k, v in GOOD.items()}
+    bad[column][row] = value
+    write(paths, date(2024, 1, 31), bad)
+    out = outputs.check_rows(paths, "2024-01-31")
+    assert not out.ok and out.observed[rule] == 1
+
+
+@pytest.mark.unit
 def test_class_rule_agrees_with_classify() -> None:
     """The check's rule from the float p gives the class `classify` gives from the integer counts,
     at the cutoffs too (gt + eq / 2 of 50 and 950 in 1,000 draws) and below ten events."""

@@ -163,6 +163,23 @@ def test_months_are_complete_and_contiguous(tmp_path: Path) -> None:
 
 @pytest.mark.usefixtures("window")
 @pytest.mark.unit
+def test_a_new_month_folder_passes_on_its_first_day(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """On 2024-04-01 the download may already hold April's first unit: that folder is allowed,
+    though not yet required; a folder of a later month still fails."""
+    paths = DataPaths(tmp_path)
+    months(paths)
+    monkeypatch.setattr(raw, "now_month", lambda: date(2024, 4, 1))
+    month(paths, "trades_v2", "2024-04", 160)
+    assert raw.check_months(paths, "all").ok
+    month(paths, "trades_v2", "2024-05", 180)
+    out = raw.check_months(paths, "all")
+    assert not out.ok and "trades_v2: month 2024-05 is outside its months" in out.examples
+
+
+@pytest.mark.usefixtures("window")
+@pytest.mark.unit
 def test_a_download_that_stopped_fails(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """Once the current month is 2024-04, exchange V2 fills that end in 2024-03 fail, and every
     month folder is a scope of the unit and log checks."""

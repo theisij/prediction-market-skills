@@ -58,7 +58,8 @@ def check_gate(paths: DataPaths, scope: str) -> Outcome:
     """raw.deep: every raw month has a deep PASS."""
     months = lacking(paths)
     bad = {m: why for m, why in months.items() if why}
-    observed = {"months": len(months), "months_lacking": len(bad)}
+    # the months themselves, not their count, so an accepted failure covers only these months
+    observed = {"months": len(months), "months_lacking": sorted(bad)}
     if bad:
         examples = [w for why in bad.values() for w in why]
         detail = f"{len(bad)} of {len(months)} months lack a deep PASS (pmskills validate --deep)"

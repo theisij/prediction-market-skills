@@ -6,6 +6,7 @@ import os
 from datetime import UTC, date, datetime
 from pathlib import Path
 
+import polars as pl
 import pytest
 
 from pmskills.contracts import (
@@ -187,6 +188,133 @@ def test_fetch_range_with_every_unit_done_starts_no_pool(
     manifest(tmp_path, [(0, 9, "ok"), (10, 19, "ok"), (20, 23, "ok")])
     summary = fetch.fetch_range("x", 0, 23, 10, 4, str(tmp_path))
     assert summary["units"] == 0 and summary["failed_units"] == 0
+
+
+def test_fetch_range_stops_when_every_unit_fails(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """With the node down, the run stops after twice `workers` failed units in a row instead of
+    failing every unit of the month; the failures are in the manifest, for the next run."""
+
+    class DeadPool:
+        """A pool whose every unit fails, as when the node refuses connections."""
+
+        def __init__(self, *a: object) -> None:
+            pass
+
+        def __enter__(self) -> "DeadPool":
+            return self
+
+        def __exit__(self, *a: object) -> None:
+            pass
+
+        def imap_unordered(self, fn: object, jobs: list) -> object:
+            for a, b, _, _ in jobs:
+                yield {"first": a, "last": b, "status": "failed", "error": "ConnectionError()"}
+
+    monkeypatch.setattr(fetch, "RPC", lambda url: None)
+    monkeypatch.setattr(fetch, "check_range", lambda rpc, start, end: None)
+    monkeypatch.setattr(fetch, "Pool", DeadPool)
+    with pytest.raises(RuntimeError, match="4 units in a row failed"):
+        fetch.fetch_range("x", 0, 99, 10, 2, str(tmp_path))
+    assert [r["status"] for r in fetch.latest_records(tmp_path).values()] == ["failed"] * 4
+
+
+@pytest.mark.unit
+def test_a_run_after_a_cut_off_record_keeps_its_own_records(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The run after a kill ends the cut-off line before it appends, so its first record is not
+    glued to it and lost."""
+
+    class OkPool:
+        """A pool whose every unit succeeds."""
+
+        def __init__(self, *a: object) -> None:
+            pass
+
+        def __enter__(self) -> "OkPool":
+            return self
+
+        def __exit__(self, *a: object) -> None:
+            pass
+
+        def imap_unordered(self, fn: object, jobs: list) -> object:
+            for a, b, _, _ in jobs:
+                yield {"first": a, "last": b, "status": "ok", "logs": 0}
+
+    monkeypatch.setattr(fetch, "RPC", lambda url: None)
+    monkeypatch.setattr(fetch, "check_range", lambda rpc, start, end: None)
+    monkeypatch.setattr(fetch, "Pool", OkPool)
+    (tmp_path / "_manifest.jsonl").write_text('{"first": 0, "la')
+    fetch.fetch_range("x", 0, 19, 10, 2, str(tmp_path))
+    assert sorted(fetch.latest_records(tmp_path)) == [unit_name(0, 9), unit_name(10, 19)]
+
+
+class UnitNode:
+    """The node of one unit: eth_getLogs gives a log with and one without blockTimestamp, or fails
+    when `down`; eth_getBlockByNumber gives the missing timestamp."""
+
+    url, bytes_in = "fake", 0
+
+    def __init__(self, down: bool = False) -> None:
+        self.down, self.latencies = down, []
+
+    def call(self, method: str, params: list) -> list[dict]:
+        self.latencies.append(0.5)
+        if self.down:
+            raise ConnectionError("refused")
+        return [
+            {"blockNumber": "0xa", "blockTimestamp": "0x64", "logIndex": "0x0", "topics": ["0x1"]},
+            {"blockNumber": "0xb", "logIndex": "0x2", "topics": [], "extra": "dropped"},
+        ]
+
+    def batch(self, calls: list[tuple[str, list]]) -> list[dict]:
+        return [{"number": p[0], "timestamp": "0x65"} for _, p in calls]
+
+
+@pytest.mark.unit
+def test_fetch_unit_writes_the_logs_as_received(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A unit is written under its final name with the raw schema, the node's hex strings kept and
+    missing timestamps taken from the headers; its record is "ok" with the file's SHA-256."""
+    monkeypatch.setattr(fetch, "_rpc", UnitNode())
+    rec = fetch.fetch_unit((10, 19, str(tmp_path), "order_filled_v2"))
+    path = tmp_path / unit_name(10, 19)
+    assert (rec["status"], rec["logs"], rec["path"]) == ("ok", 2, str(path))
+    assert rec["sha256"] == fetch.sha256(str(path))
+    assert os.listdir(tmp_path) == [path.name]  # no temp file left
+    df = pl.read_parquet(path)
+    assert dict(df.schema) == fetch.RAW_SCHEMA
+    assert df.select("blockNumber", "blockTimestamp", "logIndex").rows() == [
+        ("0xa", "0x64", "0x0"),
+        ("0xb", "0x65", "0x2"),
+    ]
+
+
+@pytest.mark.unit
+def test_fetch_unit_records_a_failure_and_writes_no_file(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A unit whose calls keep failing is recorded as failed with its error, never as an empty
+    file."""
+    monkeypatch.setattr(fetch, "_rpc", UnitNode(down=True))
+    monkeypatch.setattr(fetch.time, "sleep", lambda s: None)
+    rec = fetch.fetch_unit((10, 10, str(tmp_path), "order_filled_v2"))
+    assert rec["status"] == "failed" and "eth_getLogs failed 8 times" in rec["error"]
+    assert rec["attempts"] == 8
+    assert os.listdir(tmp_path) == []
+
+
+def test_a_manifest_line_cut_off_is_skipped(tmp_path: Path) -> None:
+    """A record cut off mid-write, and the record appended after it on the same line, are skipped,
+    so their units count as not fetched; the records before them stand."""
+    manifest(tmp_path, [(0, 9, "ok")])
+    with open(tmp_path / "_manifest.jsonl", "a") as f:
+        f.write('{"first": 10, "last": 19, "sta')
+        f.write(json.dumps({"first": 20, "last": 29, "status": "ok"}) + "\n")
+    assert list(fetch.latest_records(tmp_path)) == [unit_name(0, 9)]
 
 
 def test_next_month() -> None:

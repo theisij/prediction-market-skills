@@ -12,6 +12,7 @@ import pytest
 from pmskills.config import BUILD_VERSIONS
 from pmskills.paths import (
     DataPaths,
+    default_data_dir,
     fs_now,
     is_current,
     rebuilt_since,
@@ -154,3 +155,16 @@ def test_fs_now_is_the_file_clock(tmp_path: Path) -> None:
     (tmp_path / "f").touch()
     assert before <= (tmp_path / "f").stat().st_mtime <= fs_now(tmp_path)
     assert [f.name for f in tmp_path.iterdir()] == ["f"]
+
+
+@pytest.mark.unit
+def test_default_data_dir_is_the_checkouts_or_the_working_folders(tmp_path: Path) -> None:
+    """From a checkout the default is the repo's data/; from an installed package (no pyproject.toml
+    two levels up, as in site-packages) it is data/ in the working folder, not in the environment."""
+    repo = tmp_path / "repo"
+    (repo / "src" / "pmskills").mkdir(parents=True)
+    (repo / "pyproject.toml").touch()
+    assert default_data_dir(repo / "src/pmskills/paths.py", tmp_path) == repo / "data"
+    site = tmp_path / "venv/lib/python3.12/site-packages/pmskills"
+    site.mkdir(parents=True)
+    assert default_data_dir(site / "paths.py", tmp_path / "work") == tmp_path / "work" / "data"

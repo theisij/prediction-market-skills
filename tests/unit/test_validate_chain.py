@@ -282,6 +282,38 @@ def test_sampled_receipts_give_their_roots_and_logs(
 
 
 @pytest.mark.unit
+def test_a_log_in_an_uncommitted_last_receipt_fails(
+    paths: DataPaths, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """When the receiptsRoot commits to all receipts but the last (Bor's state-sync receipt before
+    the fork), a stored fill found only in that last receipt is not backed by the header: fail."""
+    extra = fill(115, 7) | {"transactionHash": "0x" + "ee" * 32}
+
+    class Uncommitted(FakeNode):
+        def receipts(self, n: int) -> list[dict]:
+            out = super().receipts(n)
+            if n != 115:
+                return out
+            last = {"status": "0x1", "cumulativeGasUsed": "0x5208", "type": "0x0",
+                    "logsBloom": bloom_of([extra]), "logs": [extra]}  # fmt: skip
+            return [*out, last]
+
+        def call(self, method: str, params: list) -> Any:
+            h = super().call(method, params)
+            if method == "eth_getHeaderByNumber" and int(params[0], 16) == 115:
+                h["receiptsRoot"] = chain.receipts_root(super().receipts(115))
+            return h
+
+    logs = fills()
+    unit(paths.raw_dir / SCOPE, 110, 119, [*logs[2:], extra])
+    node = Uncommitted(logs)
+    monkeypatch.setattr(chain, "node", lambda: node)
+    out = chain.check_receipts(paths, SCOPE)
+    assert out.observed["root_matches"]["last_excluded"] == 1
+    assert not out.ok and out.observed["log_mismatches"] == 1
+
+
+@pytest.mark.unit
 def test_sample_has_the_ends_the_busiest_blocks_and_a_seeded_spread(tmp_path: Path) -> None:
     """The sample holds the first and last blocks, the block with the most logs, and the same
     random blocks on every run of a scope."""

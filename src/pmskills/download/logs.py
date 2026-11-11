@@ -65,7 +65,8 @@ def add_timestamps(rpc: RPC, logs: list[dict]) -> None:
     heads = rpc.batch([("eth_getBlockByNumber", [n, False]) for n in missing])
     ts = {h["number"]: h["timestamp"] for h in heads}
     for lg in logs:
-        lg.setdefault("blockTimestamp", ts[lg["blockNumber"]])
+        if "blockTimestamp" not in lg:
+            lg["blockTimestamp"] = ts[lg["blockNumber"]]
 
 
 def init(url: str) -> None:
@@ -177,7 +178,8 @@ def fetch_range(
     once it is written.
 
     Raises ValueError, before fetching anything, if the node cannot serve the range or `out` holds
-    units of another grid.
+    units of another grid; RuntimeError once twice `workers` units in a row have failed, as when
+    the node went down (the failures are in the manifest, so a rerun fetches them).
     """
     if why := check_range(RPC(url), start, end):
         raise ValueError(why)
@@ -200,10 +202,16 @@ def fetch_range(
             "logs_per_s": 0.0,
             "failed_units": 0,
         }
-    t0, n, failed = time.time(), 0, 0
+    manifest = Path(out) / "_manifest.jsonl"
+    if manifest.exists() and manifest.stat().st_size:
+        with open(manifest, "rb+") as f:  # a record cut off by a kill: end its line first
+            f.seek(-1, os.SEEK_END)
+            if f.read(1) != b"\n":
+                f.write(b"\n")
+    t0, n, failed, streak = time.time(), 0, 0, 0
     with (
         Pool(workers, init, (url,)) as pool,
-        open(os.path.join(out, "_manifest.jsonl"), "a") as st,
+        open(manifest, "a") as st,
     ):
         for rec in pool.imap_unordered(fetch_unit, jobs):
             rec.update(workers=workers, unit=unit)
@@ -211,7 +219,13 @@ def fetch_range(
             st.flush()
             n += rec.get("logs", 0)
             failed += rec["status"] != "ok"
+            streak = streak + 1 if rec["status"] != "ok" else 0
             on_unit(rec)
+            if streak >= 2 * workers:  # each unit spends ~2 min failing: stop rather than go on
+                raise RuntimeError(
+                    f"{streak} units in a row failed ({rec['error']}): is the node up? "
+                    "A rerun fetches the failed units"
+                )
     dt = time.time() - t0
     return {
         "workers": workers,
@@ -224,12 +238,16 @@ def fetch_range(
 
 
 def latest_records(out: Path) -> dict[str, dict]:
-    """Each unit's latest manifest record in `out`, by file name."""
+    """Each unit's latest manifest record in `out`, by file name. A line cut off (a run killed, or a
+    full disk, mid-write) is skipped: its unit then has no record and is fetched again."""
     latest = {}
     if (out / "_manifest.jsonl").exists():
         with open(out / "_manifest.jsonl") as f:
             for line in f:
-                rec = json.loads(line)
+                try:
+                    rec = json.loads(line)
+                except json.JSONDecodeError:
+                    continue
                 latest[unit_name(rec["first"], rec["last"])] = rec
     return latest
 

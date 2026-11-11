@@ -222,10 +222,15 @@ def baseline(paths: DataPaths, check: str, scope: str) -> dict | None:
 
 def accepted_before(paths: DataPaths, result: Result) -> bool:
     """Whether the newest accepted failure of the result's check and scope is this same failure:
-    the same detail and numbers."""
+    the same detail, numbers and examples, so another failure with the same counts is not
+    accepted. A failure of the runner (no fingerprint: the scopes or inputs could not be read, or
+    the classification files changed during the run) is never carried over."""
+    if not result.fingerprint:
+        return False
     for r in results_of(paths, result.check, result.scope):
         if r.get("accepted"):
-            return (r.get("detail"), r.get("observed")) == (result.detail, result.observed)
+            same = (r.get("detail"), r.get("observed"), r.get("examples"))
+            return same == (result.detail, result.observed, result.examples)
     return False
 
 

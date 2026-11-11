@@ -8,6 +8,7 @@ from pmskills.skill import (
     MASK,
     _true_divide,
     _u64,
+    mix,
     pvalue,
     skill_test,
     with_draw_bits,
@@ -60,6 +61,18 @@ def test_draws_match_reference_hash() -> None:
     row = [(account, event, 1.0)]
     assert with_draw_key(table(row)).collect()["key"][0] == key
     assert list(signs(row, 128).row(0)) == expected
+
+
+@pytest.mark.unit
+def test_draws_match_published_values() -> None:
+    """Known answers, so a wrong constant cannot hide in both the code and the Python reference:
+    the first three outputs of splitmix64 from seed 0 (Vigna's reference implementation,
+    https://prng.di.unimi.it/splitmix64.c), and the draw key of one account and event, which every
+    published classification depends on."""
+    first = pl.select(mix(_u64(j * GOLDEN & MASK)).alias(str(j)) for j in (1, 2, 3)).row(0)
+    assert first == (0xE220A8397B1DCDAF, 0x6E789E6AA1B965F4, 0x06C45D188009454F)
+    row = [("0x" + "f0e1d2c3b4a59687" * 2 + "0123abcd", 903799, 1.0)]
+    assert with_draw_key(table(row)).collect()["key"][0] == 0x76008E97063D4FBC
 
 
 @pytest.mark.unit

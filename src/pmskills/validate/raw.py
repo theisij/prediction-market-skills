@@ -197,6 +197,12 @@ def this_month() -> date:
     return (datetime.now(UTC) - timedelta(days=1)).date().replace(day=1)
 
 
+def now_month() -> date:
+    """The first day of the current UTC month: on its first day its folder may already exist (the
+    download makes it once a whole unit is final), though this_month() does not require it yet."""
+    return datetime.now(UTC).date().replace(day=1)
+
+
 def expected_months(layer: str) -> list[str]:
     """The months `layer` should have: exchange V1 fills and fee refunds from the sample start to
     the cutover, exchange V2 fills from the cutover month to the current month."""
@@ -227,8 +233,9 @@ def check_months(paths: DataPaths, scope: str) -> Outcome:
     for layer in LAYERS:
         dirs = month_dirs(paths, layer)
         want = expected_months(layer)
+        allowed = {*want, f"{now_month():%Y-%m}"} if layer == "trades_v2" else set(want)
         problems += [f"{layer}: no month {m}" for m in want if m not in dirs]
-        problems += [f"{layer}: month {m} is outside its months" for m in dirs if m not in want]
+        problems += [f"{layer}: month {m} is outside its months" for m in dirs if m not in allowed]
         ranges[layer] = {}
         for month, d in dirs.items():
             if not (d / "_range.json").exists():

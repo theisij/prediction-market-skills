@@ -16,4 +16,6 @@ set -euo pipefail
 source slurm/env.sh
 time uv run --no-sync pmskills "$@" run
 time uv run --no-sync pmskills "$@" validate
+# publish uploads to the maintainers' dataset, which needs their token: for a run of your own,
+# add `--repo YOU/DATASET` after `publish`, or delete the line.
 time uv run --no-sync pmskills "$@" publish
