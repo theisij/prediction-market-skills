@@ -99,7 +99,9 @@ and each release is tagged `vX.Y.Z`.
 - `validate --accept` carries an accepted failure over only to the same failure (detail, numbers and examples,
   the examples in any order), and never a failure of the runner itself; before, a new failure with the same
   counts passed as accepted. `raw.deep` lists the months that lack their deep PASS, so accepting it covers only
-  those months. A failure accepted before this change needs `--accept` once more.
+  those months. An accepted `raw.deep` from before this change needs `--accept` once more (its numbers now
+  list the months), as may a failure of `outputs.monotone` or `trades.unmatched`, whose examples came in no fixed
+  order.
 - `raw.months` accepts the current month's `trades_v2` folder on the first day of a month, when the download may
   already have made it.
 - `deep.receipts` compares the stored logs with the receipts the header commits to: when the root matches with the
