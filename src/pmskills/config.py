@@ -102,7 +102,7 @@ DRIFT_MAX_CHANGE: float = 0.05
 # a rebuild of the layer starts (`paths.start_rebuild`). A code change that alters a layer's output bumps its number here, and `process`
 # rebuilds that layer whole; later layers follow because their inputs are then newer.
 BUILD_VERSIONS: dict[str, int] = {
-    "markets": 2,
+    "markets": 3,
     "trades_v1": 2,
     "trades_v2": 2,
     "trades": 1,

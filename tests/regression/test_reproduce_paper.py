@@ -22,6 +22,8 @@ What differs, and why (Yale, 2026-10-22):
   0.05 or 0.95. Accounts at p = 0 or 1 differ by a draw or two.
 - PnLs are summed exactly (nano-dollars), so ties between the actual and a random PnL are
   counted where float sums missed them; the paper's legacy zero rule set near-zero sums to 0.
+- 14 markets resolved 50-50, which Gamma reports as 1/1, pay 0.5 per token here and 1 in the
+  paper (#76), which changes the PnL of about 900 accounts.
 - There is no market-maker class: the paper's market makers are compared on their own p-value
   and PnL, as the paper's other accounts.
 """
