@@ -137,7 +137,7 @@ The output is licensed [CC BY-NC 4.0](../DATA_LICENSE); cite the paper as descri
 | `raw.logs` | Logs must have the expected event and contract, valid non-null fields, a block inside their unit, and no removed or duplicate records. |
 | `raw.months` | Required months must be present without extras or gaps, and layers must cover matching block ranges. V2 is expected through the current month, counted from one day ago. |
 | `raw.deep` | Each raw month needs current passes from the deep checks below. |
-| `markets.payoffs` | Warning: resolved markets should pay 1/0, 0/1, or 0.5/0.5 after payoffs are scaled to sum to 1. Markets at 0/0 or in between, probably closed but not resolved on chain, are listed by volume. |
+| `markets.payoffs` | Warning: the number of resolved markets that pay other than 1/0, 0/1, or 0.5/0.5 after payoffs are scaled to sum to 1 may not rise over its newest accepted run, or its first passing run. Every run lists such markets, at 0/0 or in between and probably closed but not resolved on chain, by volume. |
 | `trades.reconcile` | Converted units must match raw fills by block number and log index, excluding parlays; each trade month must have the expected row count. |
 | `trades.rows` | Required keys, direction, amount, price, address, and month timestamp must be valid. Maker prices must be at most 1; at most `TAKER_ABOVE_ONE_MAX` (100) taker records per month may exceed 1. |
 | `trades.unmatched` | At most `UNMATCHED_MAX_SHARE` (0.05%) of all fills may have no market. |

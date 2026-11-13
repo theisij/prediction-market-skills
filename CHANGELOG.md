@@ -15,7 +15,7 @@ User-visible code changes are recorded here; changes to classification data are 
 - `process --force` and its market and trade subcommands rebuild outputs regardless of freshness. `config.BUILD_VERSIONS` triggers whole-layer rebuilds after output-changing code edits; interrupted rebuilds resume, and `status` marks affected tables stale.
 - Trade fills can join migrated markets through `positionIds`. (#39)
 - `pmskills validate` checks raw, trade, and classification layers, writes JSON reports, and exits nonzero on failed error checks. `status` shows the latest result, and `slurm/pipeline.sbatch` validates before publishing. (#55)
-- The `markets.payoffs` warning lists resolved markets that pay other than 1/0, 0/1 or 0.5/0.5, such as 0/0, without failing the run. (#76)
+- The `markets.payoffs` warning lists resolved markets that pay other than 1/0, 0/1 or 0.5/0.5, such as 0/0, and warns when their number rises; it never fails the run. (#76)
 
 ### Changed
 
