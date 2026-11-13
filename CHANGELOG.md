@@ -29,7 +29,7 @@ User-visible code changes are recorded here; changes to classification data are 
 
 ### Fixed
 
-- Market payoffs are scaled to sum to 1, as the chain pays. Gamma reports 14 markets resolved 50–50 as 1/1; their tokens now pay 0.5 each instead of 1. The market table is rebuilt under its new build version. This departs from the paper, which used Gamma's values. (#76)
+- Market payoffs are scaled to sum to 1, as the chain pays. Gamma reports 14 markets resolved 50–50 as 1/1, but the CTF contract pays them 0.5 per token (payout numerators 1 and 1 over 2), so Gamma's value overstated every buy in them and understated every sell by 0.5 × shares; their tokens now pay 0.5 each instead of 1. The market table is rebuilt under its new build version. This departs from the paper, which used Gamma's values. (#76)
 - `validate --accept` carries an accepted failure only when its detail, numbers, and examples match, regardless of example order; a failure of the runner itself is never carried over. `raw.deep` identifies the covered months. Previously accepted failures may need acceptance once more after this change.
 - Validation reports include the process id in their names, so concurrent `validate --deep --month` runs, as `slurm/node_validate.sh` starts them, no longer overwrite each other's reports.
 - `deep.receipts` compares all stored logs with receipts committed by the header, including logs in the final receipt. Its changed check code requires deep receipt checks to run again.
