@@ -131,7 +131,6 @@ def test_tokens_payoffs_and_times(table: pl.DataFrame) -> None:
     assert (open_["payoff_first"], open_["payoff_second"]) == (None, None)
 
 
-
 @pytest.mark.unit
 def test_payoffs_scale_to_sum_to_one(table: pl.DataFrame) -> None:
     """Payoffs are scaled to sum to 1, as the chain pays (#76): 1/1 pays 0.5 each; 1/0 and
@@ -143,6 +142,7 @@ def test_payoffs_scale_to_sum_to_one(table: pl.DataFrame) -> None:
     assert payoffs[1] == (1.0, 0.0)
     assert payoffs[2] == (0.5, 0.5)
     assert payoffs[7] == (None, None)
+
 
 @pytest.mark.unit
 def test_event_fields_and_topic(table: pl.DataFrame) -> None:
