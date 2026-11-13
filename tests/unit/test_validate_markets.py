@@ -10,24 +10,24 @@ from pmskills.paths import DataPaths
 from pmskills.validate import CHECKS, markets
 
 CLOSED = datetime(2024, 7, 1, tzinfo=UTC)
+Row = tuple[int, float, float | None, float | None]
 
 
-def write_markets(tmp_path: Path, *rows: tuple[int, float, float | None, float | None]) -> DataPaths:
+def write_markets(tmp_path: Path, *rows: Row) -> DataPaths:
     """A market table of (market id, volume, first payoff, second payoff) rows, closed on CLOSED,
     or open (no closing time) where both payoffs are null."""
     paths = DataPaths(tmp_path)
-    ids, volumes, first, second = zip(*rows, strict=True)
     paths.interim_markets_file.parent.mkdir(parents=True)
     pl.DataFrame(
-        {
-            "market_id": ids,
-            "closed_at": [None if f is None and s is None else CLOSED for f, s in zip(first, second)],
-            "volume": volumes,
-            "payoff_first": first,
-            "payoff_second": second,
+        [(i, None if f is None and s is None else CLOSED, v, f, s) for i, v, f, s in rows],
+        schema={
+            "market_id": pl.Int64,
+            "closed_at": pl.Datetime("us", "UTC"),
+            "volume": pl.Float64,
+            "payoff_first": pl.Float64,
+            "payoff_second": pl.Float64,
         },
-        schema_overrides={"closed_at": pl.Datetime("us", "UTC"), "payoff_first": pl.Float64,
-                          "payoff_second": pl.Float64},  # fmt: skip
+        orient="row",
     ).write_parquet(paths.interim_markets_file)
     return paths
 
@@ -35,8 +35,9 @@ def write_markets(tmp_path: Path, *rows: tuple[int, float, float | None, float |
 @pytest.mark.unit
 def test_usual_payoffs_pass(tmp_path: Path) -> None:
     """1/0, 0/1 and 0.5/0.5 pass; open markets are not counted."""
-    paths = write_markets(tmp_path, (1, 10.0, 1, 0), (2, 10.0, 0, 1), (3, 10.0, 0.5, 0.5),
-                          (4, 10.0, None, None))  # fmt: skip
+    paths = write_markets(
+        tmp_path, (1, 10.0, 1, 0), (2, 10.0, 0, 1), (3, 10.0, 0.5, 0.5), (4, 10.0, None, None)
+    )
     out = markets.check_payoffs(paths, "all")
     assert out.ok and out.observed == {"resolved": 3, "odd": 0, "zero": 0}
 

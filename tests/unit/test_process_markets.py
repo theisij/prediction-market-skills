@@ -136,7 +136,8 @@ def test_tokens_payoffs_and_times(table: pl.DataFrame) -> None:
 def test_payoffs_scale_to_sum_to_one(table: pl.DataFrame) -> None:
     """Payoffs are scaled to sum to 1, as the chain pays (#76): 1/1 pays 0.5 each; 1/0 and
     0.5/0.5 are unchanged, and 0/0 stays 0/0."""
-    payoffs = {r[0]: r[1:] for r in table.select("market_id", "payoff_first", "payoff_second").rows()}
+    columns = "market_id", "payoff_first", "payoff_second"
+    payoffs = {r[0]: r[1:] for r in table.select(columns).rows()}
     assert payoffs[13] == (0.5, 0.5)
     assert payoffs[14] == (0.0, 0.0)
     assert payoffs[1] == (1.0, 0.0)
