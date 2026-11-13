@@ -81,6 +81,11 @@ def table(tmp_path: Path) -> pl.DataFrame:
             market(10, outcomes="[Yes, No]"),
             market(11, event=50, clobTokenIds=' ["111", "112"] ', outcomes='["A\\u00e9", "B"]'),
             market(12, outcomes='["A\\x", "B"]'),  # not a JSON escape: dropped, not a crash
+            market(13, event=None, outcomePrices='["1", "1"]'),  # a 50-50 market as Gamma has it
+            market(14, event=None, outcomePrices='["0", "0"]'),
+            market(15, event=None, outcomePrices='["0.3", "0.3"]'),
+            market(16, event=None, outcomePrices='["2", "0"]'),
+            market(17, event=None, outcomePrices='["1"]'),  # no second payoff
         ],
     )
     write(raw / f"markets_{NEW}.jsonl.gz", [market(1, updatedAt="2026-10-21T00:00:00Z")])
@@ -105,7 +110,7 @@ def table(tmp_path: Path) -> pl.DataFrame:
 @pytest.mark.unit
 def test_keeps_binary_markets_since_sample_start(table: pl.DataFrame) -> None:
     """Non-binary, token-less, malformed and pre-2023 markets are dropped; the rest kept once."""
-    assert table["market_id"].to_list() == [1, 2, 6, 7, 8, 9, 11]
+    assert table["market_id"].to_list() == [1, 2, 6, 7, 8, 9, 11, 13, 14, 15, 16, 17]
 
 
 @pytest.mark.unit
@@ -127,6 +132,23 @@ def test_tokens_payoffs_and_times(table: pl.DataFrame) -> None:
     open_ = table.filter(market_id=7).row(0, named=True)
     assert open_["closed_at"] is None
     assert (open_["payoff_first"], open_["payoff_second"]) == (None, None)
+
+
+@pytest.mark.unit
+def test_payoffs_scale_to_sum_to_one(table: pl.DataFrame) -> None:
+    """Payoffs are scaled to sum to 1, as the chain pays (#76): 1/1 and 0.3/0.3 pay 0.5 each and
+    2/0 pays 1/0; 1/0 and 0.5/0.5 are unchanged, 0/0 stays 0/0, and a market with a payoff
+    missing keeps the other as it is."""
+    columns = "market_id", "payoff_first", "payoff_second"
+    payoffs = {r[0]: r[1:] for r in table.select(columns).rows()}
+    assert payoffs[13] == (0.5, 0.5)
+    assert payoffs[14] == (0.0, 0.0)
+    assert payoffs[15] == (0.5, 0.5)
+    assert payoffs[16] == (1.0, 0.0)
+    assert payoffs[17] == (1.0, None)
+    assert payoffs[1] == (1.0, 0.0)
+    assert payoffs[2] == (0.5, 0.5)
+    assert payoffs[7] == (None, None)
 
 
 @pytest.mark.unit

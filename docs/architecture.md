@@ -31,7 +31,7 @@ Tests mirror the source modules: `src/pmskills/X.py` usually maps to `tests/unit
 | --- | --- | --- | --- |
 | Gamma ID scan, then `updatedAt` passes | `download/markets.py`: `scan_ids`, `fetch_updated` | `config.GAMMA_*` | `test_download_markets.py` |
 | Node month grid, units, resume, manifest | `download/logs.py`: `month_range`, `fetch_range`, `fetch_unit` | `config.NODE_*`, `contracts.LOG_SOURCES` | `test_download_logs.py` |
-| Market tokens, payoffs (`outcomePrices` unchanged), closing time, topics | `process/markets.py`: `build_markets`, `market_tokens` | `config.SAMPLE_START`, `TAGS_MAIN` | `test_process_markets.py` |
+| Market tokens, payoffs (`outcomePrices` scaled to sum to 1), closing time, topics | `process/markets.py`: `build_markets`, `market_tokens` | `config.SAMPLE_START`, `TAGS_MAIN` | `test_process_markets.py` |
 | V1/V2 log decoding; parlay exclusion | `process/fills.py`: `convert_v1_unit`, `convert_v2_unit`, `v2_fills` | `contracts.py` | `test_process_fills.py` |
 | Maker direction, price, taker flag, V1 fee refunds, market join | `process/trades.py`: `v1_fills_sql`, `build_month`; `process/fills.py`: `refunds_sql` | `contracts.EXCHANGES_V1/V2` | `test_process_trades.py` |
 | Fill PnL: `direction × shares × (payoff − price)` in nano-dollars, aggregated by account and event | `process/account_events.py`: `account_events_sql` | `config.PNL_SCALE` | `test_process_account_events.py` |
@@ -41,7 +41,7 @@ Tests mirror the source modules: `src/pmskills/X.py` usually maps to `tests/unit
 | Month-end output, columns, final complete month | `monthly.write_classifications`, `last_complete_month` | `monthly.COLUMNS` | `test_monthly.py` |
 | Validation scopes, cached passes, `--accept` | `validate/core.py`: `run_checks`, `fingerprint`, `accepted_before` | `config` thresholds | `test_validate_core.py` |
 | Code dependencies of a cached check | `validate/source.py`: `closure` | — | `test_validate_source.py` |
-| Layer checks and registry | `validate/raw.py`, `trades.py`, `outputs.py`; `validate/__init__.py`: `CHECKS` | — | `test_validate_<layer>.py` |
+| Layer checks and registry | `validate/raw.py`, `markets.py`, `trades.py`, `outputs.py`; `validate/__init__.py`: `CHECKS` | — | `test_validate_<layer>.py` |
 | Chain checks and `raw.deep` gate | `validate/chain.py`, `canonical.py`, `freezer.py`, `deep.py` | — | `test_validate_chain.py`, `_canonical`, `_freezer`, `_deep` |
 | Upload gate and dataset card | `publish.py`: `publish` | `publish.DEFAULT_REPO` | `test_publish.py` |
 | Commands, options, status | `cli.py` | — | `test_cli.py` |

@@ -36,7 +36,7 @@ The intermediate data can also be used independently: `data/raw/` contains Gamma
 
 ## Method
 
-For each account, let $e$ index events and $k$ index fills in an event. Let $q_k$ be shares, $d_k$ be $+1$ for a buy or $-1$ for a sell, $Y_k$ be the token payoff, and $p_k$ be the fill price. A token pays its market's resolved price from Gamma's `outcomePrices`: 1 or 0, or a split such as 0.5 when a market resolves 50–50. For 14 markets resolved 50–50, Gamma reports 1 for both outcomes where the chain pays 0.5, and the files use Gamma's value; see [#76](https://github.com/theisij/prediction-market-skills/issues/76). Realized PnL is
+For each account, let $e$ index events and $k$ index fills in an event. Let $q_k$ be shares, $d_k$ be $+1$ for a buy or $-1$ for a sell, $Y_k$ be the token payoff, and $p_k$ be the fill price. A token pays its market's resolved price from Gamma's `outcomePrices`: 1 or 0, or a split such as 0.5 when a market resolves 50–50. The two payoffs are scaled to sum to 1, as the chain pays: Gamma reports 14 markets resolved 50–50 as 1 for both outcomes, and their tokens pay 0.5 each. The paper used Gamma's value; see [#76](https://github.com/theisij/prediction-market-skills/issues/76). Realized PnL is
 
 $$
 \text{Actual PnL} = \sum_e \sum_{k \in e} q_k d_k (Y_k-p_k).

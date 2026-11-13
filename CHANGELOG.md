@@ -15,6 +15,7 @@ User-visible code changes are recorded here; changes to classification data are 
 - `process --force` and its market and trade subcommands rebuild outputs regardless of freshness. `config.BUILD_VERSIONS` triggers whole-layer rebuilds after output-changing code edits; interrupted rebuilds resume, and `status` marks affected tables stale.
 - Trade fills can join migrated markets through `positionIds`. (#39)
 - `pmskills validate` checks raw, trade, and classification layers, writes JSON reports, and exits nonzero on failed error checks. `status` shows the latest result, and `slurm/pipeline.sbatch` validates before publishing. (#55)
+- The `markets.payoffs` warning lists resolved markets that pay other than 1/0, 0/1 or 0.5/0.5, such as 0/0, and warns when their number rises; it never fails the run. (#76)
 
 ### Changed
 
@@ -28,6 +29,7 @@ User-visible code changes are recorded here; changes to classification data are 
 
 ### Fixed
 
+- Market payoffs are scaled to sum to 1, as the chain pays. Gamma reports 14 markets resolved 50–50 as 1/1; their tokens now pay 0.5 each instead of 1. The market table is rebuilt under its new build version. This departs from the paper, which used Gamma's values. (#76)
 - `validate --accept` carries an accepted failure only when its detail, numbers, and examples match, regardless of example order; a failure of the runner itself is never carried over. `raw.deep` identifies the covered months. Previously accepted failures may need acceptance once more after this change.
 - Validation reports include the process id in their names, so concurrent `validate --deep --month` runs, as `slurm/node_validate.sh` starts them, no longer overwrite each other's reports.
 - `deep.receipts` compares all stored logs with receipts committed by the header, including logs in the final receipt. Its changed check code requires deep receipt checks to run again.

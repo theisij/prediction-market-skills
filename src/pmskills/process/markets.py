@@ -5,8 +5,11 @@ Reproduces legacy `load_markets`, `load_event_tags` and `build_market_tokens`
 download run writes new files, so a market can appear in several; its latest `updatedAt` wins.
 
 As in legacy, the first token of `clobTokenIds` is the first outcome, and a token's payoff is its
-final `outcomePrices` entry, used as is (1/0, 0.5/0.5, 0/0). Unlike legacy, open markets stay in,
-with null payoffs and closing time: which events count as resolved is decided per output file.
+final `outcomePrices` entry. Unlike legacy, the two payoffs are scaled to sum to 1, as the CTF
+contract pays (a numerator over their sum): Gamma reports 14 markets resolved 50-50 as 1/1, which
+pay 0.5 each on chain (#76); 1/0, 0/1 and 0.5/0.5 stay as they are, and 0/0 stays 0/0. Unlike
+legacy too, open markets stay in, with null payoffs and closing time: which events count as
+resolved is decided per output file.
 
 A market's `positionIds` are its token ids in Protocol V2's PositionManager, in the same order
 (outcome index 0 is the first). A market that migrates there trades under them on ExchangeV3, so
@@ -133,6 +136,7 @@ def build_markets(markets: pl.LazyFrame, tags: pl.LazyFrame) -> pl.LazyFrame:
         json_list("outcomePrices"),
     )
     payoff = prices.cast(pl.List(pl.Float64))
+    total = pl.col("payoff_first") + pl.col("payoff_second")
     return (
         markets.select(
             market_id=pl.col("id").cast(pl.Int64),
@@ -159,6 +163,11 @@ def build_markets(markets: pl.LazyFrame, tags: pl.LazyFrame) -> pl.LazyFrame:
             event_volume=event.struct.field("volume"),
             n_outcomes=outcomes.list.len(),
             n_tokens=tokens.list.len(),
+        )
+        # Payoffs scaled to sum to 1 (#76); a null or zero sum leaves them as they are.
+        .with_columns(
+            pl.when(total > 0).then(pl.col(c) / total).otherwise(pl.col(c)).alias(c)
+            for c in ("payoff_first", "payoff_second")
         )
         .filter(pl.col("created_at") >= pl.lit(SAMPLE_START).cast(pl.Datetime("us", "UTC")))
         .with_columns(
