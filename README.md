@@ -8,7 +8,7 @@ The pipeline produces one Parquet file per month-end from 2023-01-31. A snapshot
 
 ## Outputs
 
-The default Hugging Face publication target is [`FFRDLL/prediction-market-skills`](https://huggingface.co/datasets/FFRDLL/prediction-market-skills). Locally, snapshots are written to `data/processed/classification_YYYY-MM-DD.parquet`. The [data changelog](CHANGELOG_DATA.md) records revisions to existing snapshots; routine new month-ends are not listed.
+The default Hugging Face publication target is [`theisij-data/prediction-market-skills`](https://huggingface.co/datasets/theisij-data/prediction-market-skills). Locally, snapshots are written to `data/processed/classification_YYYY-MM-DD.parquet`. The [data changelog](CHANGELOG_DATA.md) records revisions to existing snapshots; routine new month-ends are not listed.
 
 Each file has one row per account with a resolved market by its snapshot date. Only fills on markets resolved by then contribute to its values.
 

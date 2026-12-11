@@ -20,7 +20,7 @@ from pmskills.download.logs import sha256
 from pmskills.paths import DataPaths
 from pmskills.validate.core import read_report
 
-DEFAULT_REPO = "FFRDLL/prediction-market-skills"
+DEFAULT_REPO = "theisij-data/prediction-market-skills"
 FILE = re.compile(r"classification_(\d{4}-\d\d-\d\d)\.parquet")
 CONFIGS = re.compile(r"configs:\n(?:(?:- |  ).*\n)*")
 DEFAULT = re.compile(r"- config_name: '(\S+)'\n  data_files: \S+\n  default: true")
