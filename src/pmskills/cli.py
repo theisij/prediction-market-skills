@@ -567,7 +567,7 @@ def publish_command(
     ] = False,
     repo: Annotated[
         str, typer.Option("--repo", help="The Hugging Face dataset to publish to.")
-    ] = "FFRDLL/prediction-market-skills",
+    ] = "theisij-data/prediction-market-skills",
 ) -> None:
     """Upload the classification files that are new or changed to the Hugging Face dataset, and
     bring its card up to date. Refuses unless the last `validate` is a PASS that recorded each

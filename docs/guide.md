@@ -165,7 +165,7 @@ Each ordinary run writes `validation/<run id>.json` and `validation/latest.json`
 
 ## Publish
 
-`publish` sends new or changed classification files and the dataset card to the Hugging Face dataset `FFRDLL/prediction-market-skills` in one commit. Authenticate with `hf auth login` or `HF_TOKEN`. Use `--repo OWNER/NAME` for another dataset; it must already have a card with the same layout. `--dry-run` lists planned file and card changes without uploading.
+`publish` sends new or changed classification files and the dataset card to the Hugging Face dataset `theisij-data/prediction-market-skills` in one commit. Authenticate with `hf auth login` or `HF_TOKEN`. Use `--repo OWNER/NAME` for another dataset; it must already have a card with the same layout. `--dry-run` lists planned file and card changes without uploading.
 
 Publication requires the latest ordinary validation to be a PASS and to record the current SHA-256 of **every** classification file in `processed/`, including files that need no upload. Revalidate after adding or changing a file. Changed files are identified against hashes on the hub, so an unchanged rerun uploads nothing. A concurrent hub edit causes the commit to fail instead of overwriting it.
 

@@ -19,6 +19,7 @@ User-visible code changes are recorded here; changes to classification data are 
 
 ### Changed
 
+- The published dataset is now `theisij-data/prediction-market-skills` on Hugging Face, and `pmskills publish` uploads there by default.
 - Classification files count an event on markets resolved by each file's month-end. The account-event table records resolution months, and the skill test counts distinct events. Previously an event waited until all its markets had resolved. (#32)
 - The trade table combines V1 and V2 fills, including both in April 2026. Market and trade tables rebuild only when inputs or build versions require it; a trade month is rebuilt when its file is older than its raw files or the market table, and `process trades` stops before building when a month has failed or missing V1, V2, or fee-refund units (#44). `classify` defaults to the month-end before the latest trade-table month. (#13)
 - ExchangeV3 parlay fills are excluded from the trade table. Processing stops when a month with V1 fills lacks fee refunds. (#40)
