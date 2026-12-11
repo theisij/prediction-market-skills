@@ -23,7 +23,18 @@ Each file has one row per account with a resolved market by its snapshot date. O
 | `p` | Skill-test p-value from 1,000 event-level sign draws |
 | `class` | `skilled`, `lucky`, `unlucky`, or `anti-skilled` |
 
-For a local snapshot:
+To read a snapshot directly from Hugging Face, without cloning the repository or running the pipeline:
+
+```python
+import polars as pl
+
+df = pl.read_parquet(
+    "hf://datasets/theisij-data/prediction-market-skills/classification_2026-10-31.parquet"
+)
+print(df.group_by("class").len())
+```
+
+The `hf://` path needs the `huggingface_hub` package. For a local snapshot:
 
 ```python
 import polars as pl
